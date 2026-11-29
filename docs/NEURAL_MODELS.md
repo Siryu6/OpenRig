@@ -35,8 +35,9 @@ a Raspberry Pi.
 
 - `third_party/NeuralAudio` is a git submodule pinned to a commit:
   `git submodule update --init --recursive`.
-- `native/nam_wrapper.cpp` is a small C interface: UTF-8 paths, loading
-  errors returned as text, no C++ exception crossing into Rust.
+- `native/nam_wrapper.cpp` is a small C interface: it loads the JSON text
+  the Rust side read from the file, returns loading errors as text, and lets
+  no C++ exception cross into Rust.
 - `build.rs` builds `native/` with CMake, **always in Release**: a debug
   build of the model is far too slow for real time.
 - Needs `cmake` and a C++20 compiler (GCC 10+, Clang 12+). Build without the
@@ -80,6 +81,13 @@ word typed, e.g. `5150 red`.
 
 Supported model files: `.nam` (WaveNet, LSTM, A2), RTNeural keras `.json` and
 AIDA-X `.aidax`. Free captures: [Tone3000](https://www.tone3000.com).
+
+Model files are JSON text, UTF-8 with or without a byte order mark. Files
+saved as UTF-16 (Windows PowerShell 5.1 `Out-File` and `Set-Content` write
+it) are converted on load. A file that cannot hold a model gets an error
+naming what it is: empty, unreadable (with the system's reason, such as
+"Permission denied"), gzip or zip archive, UTF-32 text, or a web page saved
+in place of the model.
 
 Presets store the path relative to the models directory, so presets and
 models can be copied to another pedalboard together.
