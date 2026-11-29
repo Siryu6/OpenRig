@@ -10,7 +10,9 @@ use anyhow::{anyhow, Result};
 // passed is one `pb_nam_load` returned and `pb_nam_free` has not freed.
 extern "C" {
     fn pb_nam_load(
-        path: *const c_char,
+        data: *const c_char,
+        len: usize,
+        extension: *const c_char,
         sample_rate: c_int,
         max_block: c_int,
         error: *mut c_char,
@@ -43,13 +45,23 @@ unsafe impl Send for NamModel {}
 impl NamModel {
     /// Load and prewarm a model. Not real-time safe.
     pub fn load(path: &Path, sample_rate: f32, max_block: usize) -> Result<Self> {
-        let c_path = CString::new(path.to_string_lossy().as_bytes())
+        let text = read_model_text(path)
+            .map_err(|e| anyhow!("Cannot load model {}: {e}", path.display()))?;
+        // The loader picks the format from the extension, dot included
+        let extension = path
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+            .unwrap_or_default();
+        let c_extension = CString::new(extension)
             .map_err(|_| anyhow!("Invalid model path {}", path.display()))?;
         let mut error = [0 as c_char; 512];
-        // SAFETY: a NUL-terminated path, and an error buffer of its length
+        // SAFETY: `text.len()` bytes at `text`, a NUL-terminated extension,
+        // and an error buffer of its length
         let handle = unsafe {
             pb_nam_load(
-                c_path.as_ptr(),
+                text.as_ptr().cast(),
+                text.len(),
+                c_extension.as_ptr(),
                 sample_rate.round() as c_int,
                 max_block as c_int,
                 error.as_mut_ptr(),
@@ -121,10 +133,55 @@ pub fn file_has_quality(path: &Path) -> bool {
     struct Header {
         architecture: String,
     }
-    std::fs::read(path)
+    read_model_text(path)
         .ok()
-        .and_then(|data| serde_json::from_slice::<Header>(&data).ok())
+        .and_then(|text| serde_json::from_slice::<Header>(&text).ok())
         .is_some_and(|h| h.architecture == "SlimmableContainer")
+}
+
+/// The JSON text of a model file, as UTF-8 without a byte order mark.
+/// Files saved as UTF-16 (Windows PowerShell 5.1 `Out-File` and
+/// `Set-Content` write it) are converted; other files that cannot hold a
+/// model get an error naming what they are, since the JSON parser only
+/// says "parse error at line 1, column 1" for all of them.
+fn read_model_text(path: &Path) -> Result<Vec<u8>> {
+    let data = std::fs::read(path)?;
+    decode_model_text(data)
+}
+
+fn decode_model_text(data: Vec<u8>) -> Result<Vec<u8>> {
+    match data.as_slice() {
+        [] => Err(anyhow!("the file is empty")),
+        [0x1f, 0x8b, ..] => Err(anyhow!(
+            "the file is compressed with gzip: decompress it first"
+        )),
+        [b'P', b'K', 0x03, 0x04, ..] => Err(anyhow!(
+            "the file is a zip archive: extract the model from it first"
+        )),
+        [0x00, 0x00, 0xfe, 0xff, ..] | [0xff, 0xfe, 0x00, 0x00, ..] => {
+            Err(anyhow!("the file is UTF-32 text: save it as UTF-8"))
+        }
+        [0xef, 0xbb, 0xbf, rest @ ..] => Ok(rest.to_vec()),
+        [0xff, 0xfe, rest @ ..] => utf16_to_utf8(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => utf16_to_utf8(rest, u16::from_be_bytes),
+        // UTF-16 without a byte order mark: a JSON text starts with ASCII
+        [first, 0x00, ..] if *first != 0 => utf16_to_utf8(&data, u16::from_le_bytes),
+        [0x00, second, ..] if *second != 0 => utf16_to_utf8(&data, u16::from_be_bytes),
+        _ if data.trim_ascii_start().first() == Some(&b'<') => Err(anyhow!(
+            "the file is a web page, not a model: download it again"
+        )),
+        _ => Ok(data),
+    }
+}
+
+fn utf16_to_utf8(data: &[u8], unit: fn([u8; 2]) -> u16) -> Result<Vec<u8>> {
+    // An odd last byte is dropped, as by any UTF-16 reader
+    let (pairs, _) = data.as_chunks::<2>();
+    let units = pairs.iter().map(|pair| unit(*pair));
+    char::decode_utf16(units)
+        .collect::<Result<String, _>>()
+        .map(String::into_bytes)
+        .map_err(|_| anyhow!("the file is not valid UTF-16 text"))
 }
 
 impl Drop for NamModel {
@@ -213,5 +270,48 @@ mod tests {
         std::fs::write(&bad, "{ not json").unwrap();
         let error = NamModel::load(&bad, 48000.0, 128).err().unwrap();
         assert!(error.to_string().contains("broken.nam"));
+        assert!(error.to_string().contains("invalid model file"));
+
+        let empty = dir.join("empty.nam");
+        std::fs::write(&empty, "").unwrap();
+        let error = NamModel::load(&empty, 48000.0, 128).err().unwrap();
+        assert!(error.to_string().contains("empty"));
+    }
+
+    #[test]
+    fn names_files_that_cannot_hold_a_model() {
+        let error = |data: &[u8]| decode_model_text(data.to_vec()).unwrap_err().to_string();
+        assert!(error(&[0x1f, 0x8b, 0x08, 0x00]).contains("gzip"));
+        assert!(error(b"PK\x03\x04rest").contains("zip"));
+        assert!(error(&[0xff, 0xfe, 0x00, 0x00, b'{', 0, 0, 0]).contains("UTF-32"));
+        assert!(error(b"\n  <!DOCTYPE html><html>").contains("web page"));
+        assert!(error(&[0xff, 0xfe, 0x00, 0xd8]).contains("UTF-16"));
+    }
+
+    #[test]
+    fn loads_a_model_saved_as_utf16_or_with_a_bom() {
+        let source = example("slimmable_container.nam");
+        let text = std::fs::read_to_string(&source).unwrap();
+        let dir = std::env::temp_dir().join("pedalboard-nam-encodings");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let utf16le: Vec<u8> = [0xff, 0xfe]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        let utf16be_no_bom: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let utf8_bom: Vec<u8> = [0xef, 0xbb, 0xbf].into_iter().chain(text.bytes()).collect();
+
+        for (name, data) in [
+            ("utf16le.nam", utf16le),
+            ("utf16be.nam", utf16be_no_bom),
+            ("utf8-bom.nam", utf8_bom),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, data).unwrap();
+            assert!(file_has_quality(&path), "{name}");
+            let model = NamModel::load(&path, 48000.0, 128);
+            assert!(model.is_ok_and(|m| m.has_quality()), "{name}");
+        }
     }
 }

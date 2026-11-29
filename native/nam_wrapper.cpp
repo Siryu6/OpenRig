@@ -1,11 +1,13 @@
 // C interface to NeuralAudio for the Rust side (src/plugins/nam.rs).
 //
-// Unlike the C API shipped with NeuralAudio, paths are UTF-8 and no C++
-// exception crosses the FFI boundary: loading errors are returned as text.
+// Unlike the C API shipped with NeuralAudio, the Rust side reads the file
+// (so it can name why a file is unreadable) and hands over its JSON text,
+// and no C++ exception crosses the FFI boundary: loading errors are
+// returned as text.
 
+#include <algorithm>
 #include <cstring>
 #include <exception>
-#include <filesystem>
 #include <string>
 
 #include "NeuralAudio/NeuralModel.h"
@@ -25,10 +27,11 @@ namespace
 
 extern "C"
 {
-	// Load a model (.nam, or keras .json/.aidax). Returns null on failure,
-	// with the reason in `error`. Not real-time safe.
-	NeuralAudio::NeuralModel* pb_nam_load(const char* path, int sample_rate, int max_block,
-		char* error, size_t error_len)
+	// Load a model from the JSON text of a file (.nam, or keras
+	// .json/.aidax: `extension` with its dot picks the format). Returns null
+	// on failure, with the reason in `error`. Not real-time safe.
+	NeuralAudio::NeuralModel* pb_nam_load(const char* data, size_t len, const char* extension,
+		int sample_rate, int max_block, char* error, size_t error_len)
 	{
 		try
 		{
@@ -36,11 +39,15 @@ extern "C"
 			loader.SetDefaultMaxAudioBufferSize(max_block);
 			loader.SetExternalSampleRate(sample_rate);
 
-			std::filesystem::path model_path(reinterpret_cast<const char8_t*>(path));
-			NeuralAudio::NeuralModel* model = loader.CreateFromFile(model_path);
+			nlohmann::json model_json = nlohmann::json::parse(data, data + len);
+			NeuralAudio::NeuralModel* model = loader.CreateFromJson(model_json, extension);
 			if (model == nullptr)
-				copy_error("unsupported or missing model file", error, error_len);
+				copy_error("unsupported model file", error, error_len);
 			return model;
+		}
+		catch (const nlohmann::json::exception& e)
+		{
+			copy_error(std::string("invalid model file: ") + e.what(), error, error_len);
 		}
 		catch (const std::exception& e)
 		{
