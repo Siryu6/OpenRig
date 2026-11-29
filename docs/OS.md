@@ -307,6 +307,10 @@ cat /etc/pedalboard-release   # version of the image
 pedalboard-report > /tmp/report.txt   # everything a bug report needs
 ```
 
+syslogd keeps up to 1024 bytes of a message
+(`board/common/busybox.fragment`; BusyBox defaults to 256, which cut the
+reason off warnings about files with long paths).
+
 `pedalboard-report` gathers the versions, settings, the display (outputs
 and their modes, drivers, touch devices; on a Pi the bootloader and the
 display overlays applied), sound cards and how JACK opened them, the HAT
