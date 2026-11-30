@@ -1248,7 +1248,7 @@ export component App inherits Window {
             current-view-name: root.current-view == View.editor ? root.selected-plugin-name :
                 root.current-view == View.settings ? "Settings" :
                 root.current-view == View.tone3000 ? "TONE3000" :
-                root.current-view == View.routing ? "Routing" :
+                root.current-view == View.routing ? "Routing & EQ" :
                 root.current-view == View.hardware ? "Hardware" :
                 root.current-view == View.store ? (root.catalog-open >= 0 ? "Plugin" : "Store") : "Add effect";
             preset-name: root.current-preset-name;
