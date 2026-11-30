@@ -48,21 +48,6 @@ pub enum SceneEdits {
     Discard,
 }
 
-impl SceneEdits {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Keep => "keep",
-            Self::Discard => "discard",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Keep, Self::Discard]
-            .into_iter()
-            .find(|e| e.name() == name)
-    }
-}
-
 pub fn default_scene_name(slot: usize) -> String {
     format!("Scene {}", slot.saturating_add(1))
 }
@@ -649,7 +634,6 @@ mod tests {
         assert_eq!(chain.stored_scenes().len(), SCENE_COUNT);
         chain.rename_scene(0, "Intro").unwrap();
         assert_eq!(chain.saved_scenes().len(), SCENE_COUNT);
-        assert!(SceneEdits::from_name("discard") == Some(SceneEdits::Discard));
-        assert_eq!(SceneEdits::default().name(), "keep");
+        assert_eq!(SceneEdits::default(), SceneEdits::Keep);
     }
 }
