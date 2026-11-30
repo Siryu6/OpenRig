@@ -176,13 +176,18 @@ impl Context {
             .port
             .and_then(|p| editor.routing.strip(p))
             .map(|s| s.eq);
-        let before = editor.profiles.saved.clone();
+        let (saved, last) = (editor.profiles.saved.clone(), editor.profiles.last.clone());
         let result = edit(&mut editor.profiles, eq.as_ref()).and_then(|()| {
-            match editor.profiles.saved == before {
+            match editor.profiles.saved == saved {
                 true => Ok(()),
                 false => editor.profiles.saved.save(&pedalboard::state::data_dir()),
             }
         });
+        // Not saved: the list stays as the file has it
+        if result.is_err() {
+            editor.profiles.saved = saved;
+            editor.profiles.last = last;
+        }
         show_master(&app, editor);
         match result {
             Ok(()) => String::new(),
