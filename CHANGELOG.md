@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0](https://github.com/Siryu6/OpenRig/compare/v0.21.1...v0.22.0) - 2026-11-30
+
+### Added
+
+- openrig.eu account in Settings, with your board's hardware ([#276](https://github.com/Siryu6/OpenRig/pull/276))
+
+### Fixed
+
+- *(rigs)* word the board result for a site that always makes the board ([#278](https://github.com/Siryu6/OpenRig/pull/278))
+
 ## [0.21.1](https://github.com/Siryu6/OpenRig/compare/v0.21.0...v0.21.1) - 2026-11-30
 
 ### Fixed
