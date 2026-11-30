@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Badge, Button, Card, Chip, EmptyState, Icon, Knob, Segmented, Stepper, Toggle } from "../components/controls.slint";
-import { VirtualKeyboard } from "../components/virtual_keyboard.slint";
+import { TextDialog } from "../components/text_dialog.slint";
 import { LedBar } from "../components/level_meter.slint";
 import { EqGraph } from "../components/eq_graph.slint";
 import { EqView, PlotHandle, RoutingBlock, RoutingMaster, RoutingOutput } from "../types.slint";
@@ -788,56 +788,28 @@ component MasterPanel inherits Rectangle {
     }
 
     // Name a profile: the EQ saved under it, or a new name for one
-    if root.naming: Rectangle {
-        background: Theme.scrim;
-        TouchArea { }
-
-        VerticalLayout {
-            Rectangle {
-                vertical-stretch: 1;
-                background: Theme.panel;
-                VerticalLayout {
-                    alignment: center;
-                    padding-left: Theme.space-lg;
-                    padding-right: Theme.space-lg;
-                    spacing: 2px;
-                    Text {
-                        text: root.renaming == "" ? "Save EQ profile" : "Rename \"" + root.renaming + "\"";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-headline;
-                        font-weight: Theme.weight-bold;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: root.naming-error != "" ? root.naming-error
-                            : root.renaming == "" ? "The bands of " + root.edit.title + ", to recall on any output. Saving under an existing name updates that profile."
-                            : "Outputs set from it keep their EQ.";
-                        color: root.naming-error != "" ? Theme.danger : Theme.text-secondary;
-                        font-size: Theme.font-small;
-                        overflow: elide;
-                    }
-                }
+    if root.naming: TextDialog {
+        title: root.renaming == "" ? "Save EQ profile" : "Rename \"" + root.renaming + "\"";
+        hint: root.renaming == ""
+            ? "The bands of " + root.edit.title + ", to recall on any output. Saving under an existing name updates that profile."
+            : "Outputs set from it keep their EQ.";
+        error: root.naming-error;
+        placeholder: "Profile name, e.g. Club PA";
+        submit-label: root.renaming == "" ? "Save" : "Rename";
+        text <=> root.draft;
+        edited => {
+            root.naming-error = "";
+        }
+        submit(name) => {
+            root.naming-error = root.renaming == ""
+                ? OutputMaster.save-profile(name)
+                : OutputMaster.rename-profile(root.renaming, name);
+            if root.naming-error == "" {
+                root.naming = false;
             }
-            VirtualKeyboard {
-                current-text: root.draft;
-                placeholder: "Profile name, e.g. Club PA";
-                submit-label: root.renaming == "" ? "Save" : "Rename";
-                text-changed(t) => {
-                    root.draft = t;
-                    root.naming-error = "";
-                }
-                submit => {
-                    root.naming-error = root.renaming == ""
-                        ? OutputMaster.save-profile(root.draft)
-                        : OutputMaster.rename-profile(root.renaming, root.draft);
-                    if root.naming-error == "" {
-                        root.naming = false;
-                    }
-                }
-                cancel => {
-                    root.naming = false;
-                }
-            }
+        }
+        cancel => {
+            root.naming = false;
         }
     }
 }

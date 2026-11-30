@@ -11,6 +11,7 @@ import { PlateLed, PlateName, Screw } from "../components/plate.slint";
 import { Features } from "../features.slint";
 import { T3kMark, T3kPicture } from "../components/tone3000_brand.slint";
 import { VirtualKeyboard } from "../components/virtual_keyboard.slint";
+import { TextDialog } from "../components/text_dialog.slint";
 
 // Search in a long list of models (Rust: every word in the title or subtitle)
 export global ChoiceSearch {
@@ -556,59 +557,6 @@ component SettingsSheet inherits Rectangle {
         running: root.armed >= 0;
         triggered => {
             root.armed = -1;
-        }
-    }
-}
-
-// Name a block setting: what it is for above, the keyboard below
-component NameDialog inherits Rectangle {
-    in property <string> title;
-    in property <string> hint;
-    in property <string> submit-label: "Save";
-    in-out property <string> name;
-    callback done(string);
-    callback cancel();
-
-    background: Theme.scrim;
-    TouchArea { }
-
-    VerticalLayout {
-        Rectangle {
-            vertical-stretch: 1;
-            background: Theme.panel;
-            VerticalLayout {
-                alignment: center;
-                padding-left: Theme.space-lg;
-                padding-right: Theme.space-lg;
-                spacing: 2px;
-                Text {
-                    text: root.title;
-                    color: Theme.text-primary;
-                    font-size: Theme.font-headline;
-                    font-weight: Theme.weight-bold;
-                    overflow: elide;
-                }
-                Text {
-                    text: root.hint;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        VirtualKeyboard {
-            current-text: root.name;
-            placeholder: "Setting name";
-            submit-label: root.submit-label;
-            text-changed(t) => {
-                root.name = t;
-            }
-            submit => {
-                root.done(root.name);
-            }
-            cancel => {
-                root.cancel();
-            }
         }
     }
 }
@@ -1874,14 +1822,15 @@ export component PluginEditor {
         }
     }
 
-    if root.naming != "": NameDialog {
+    if root.naming != "": TextDialog {
         title: root.naming == "save" ? "Save settings" : "Rename " + root.renaming;
         hint: root.naming == "save"
             ? "Any " + root.plugin-name + " block can then load them, in any preset. A saved setting of the same name is replaced."
             : "Renamed for every " + root.plugin-name + " block.";
+        placeholder: "Setting name";
         submit-label: root.naming == "save" ? "Save" : "Rename";
-        name <=> root.setting-name;
-        done(name) => {
+        text <=> root.setting-name;
+        submit(name) => {
             if (name != "") {
                 if (root.naming == "save") {
                     root.setting-saved(name);

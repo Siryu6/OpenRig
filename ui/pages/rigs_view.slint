@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Badge, Button, EmptyState, Icon, SectionHeader, Segmented, Toggle } from "../components/controls.slint";
-import { VirtualKeyboard } from "../components/virtual_keyboard.slint";
+import { TextDialog } from "../components/text_dialog.slint";
 import { Drives } from "../drives.slint";
 import { RigsOnline, RigsOnlineOverlays, RigsOnlinePane } from "rigs_online.slint";
 
@@ -471,46 +471,17 @@ export component RigsPanel inherits Rectangle {
     if !Rigs.plan-open && Rigs.tab == 1: RigsOnlineOverlays { }
 
     // Author name: title + keyboard
-    if root.editing-author: Rectangle {
-        background: Theme.scrim;
-        TouchArea { }
-
-        VerticalLayout {
-            Rectangle {
-                vertical-stretch: 1;
-                background: Theme.panel;
-                VerticalLayout {
-                    alignment: center;
-                    padding-left: Theme.space-lg;
-                    spacing: 2px;
-                    Text {
-                        text: "Author of your rigs";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-headline;
-                        font-weight: Theme.weight-bold;
-                    }
-                    Text {
-                        text: "Written in every rig you export. Leave it empty to stay anonymous.";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                    }
-                }
-            }
-            VirtualKeyboard {
-                current-text: root.author-text;
-                placeholder: "Your name";
-                submit-label: "Save";
-                text-changed(t) => {
-                    root.author-text = t;
-                }
-                submit => {
-                    Rigs.set-author(root.author-text);
-                    root.editing-author = false;
-                }
-                cancel => {
-                    root.editing-author = false;
-                }
-            }
+    if root.editing-author: TextDialog {
+        title: "Author of your rigs";
+        hint: "Written in every rig you export. Leave it empty to stay anonymous.";
+        placeholder: "Your name";
+        text <=> root.author-text;
+        submit(name) => {
+            Rigs.set-author(name);
+            root.editing-author = false;
+        }
+        cancel => {
+            root.editing-author = false;
         }
     }
 }

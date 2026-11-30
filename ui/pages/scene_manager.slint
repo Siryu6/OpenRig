@@ -2,7 +2,7 @@ import { Features } from "../features.slint";
 import { Theme } from "../theme.slint";
 import { SceneInfo, SceneSlotInfo, PresetInfo } from "../types.slint";
 import { Badge, Button, Card, EmptyState, Icon, SectionHeader, Segmented } from "../components/controls.slint";
-import { VirtualKeyboard } from "../components/virtual_keyboard.slint";
+import { TextDialog } from "../components/text_dialog.slint";
 
 export { SceneInfo, SceneSlotInfo }
 
@@ -414,48 +414,20 @@ export component SceneManager inherits Rectangle {
     }
 
     // New scene dialog
-    if root.show-create-dialog: Rectangle {
-        background: Theme.scrim;
-        TouchArea { }
-
-        VerticalLayout {
-            Rectangle {
-                vertical-stretch: 1;
-                background: Theme.panel;
-                VerticalLayout {
-                    alignment: center;
-                    padding-left: Theme.space-lg;
-                    spacing: 2px;
-                    Text {
-                        text: "New setlist";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-headline;
-                        font-weight: Theme.weight-bold;
-                    }
-                    Text {
-                        text: "Name the setlist, then put presets on its footswitches.";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                    }
-                }
+    if root.show-create-dialog: TextDialog {
+        title: "New setlist";
+        hint: "Name the setlist, then put presets on its footswitches.";
+        placeholder: "Setlist name";
+        submit-label: "Create";
+        text <=> root.new-scene-name;
+        submit(name) => {
+            if (name != "") {
+                root.create-scene(name);
             }
-            VirtualKeyboard {
-                current-text: root.new-scene-name;
-                placeholder: "Setlist name";
-                submit-label: "Create";
-                text-changed(t) => {
-                    root.new-scene-name = t;
-                }
-                submit => {
-                    if (root.new-scene-name != "") {
-                        root.create-scene(root.new-scene-name);
-                    }
-                    root.show-create-dialog = false;
-                }
-                cancel => {
-                    root.show-create-dialog = false;
-                }
-            }
+            root.show-create-dialog = false;
+        }
+        cancel => {
+            root.show-create-dialog = false;
         }
     }
 }

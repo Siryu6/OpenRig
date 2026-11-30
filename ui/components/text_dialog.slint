@@ -1,0 +1,77 @@
+import { Theme } from "../theme.slint";
+import { VirtualKeyboard } from "virtual_keyboard.slint";
+
+// Full-screen text entry (a name, a password, a key): what it is for at the
+// top, the on-screen keyboard below. A USB keyboard types in it too, and
+// Escape (a long press of the encoder) cancels. The caller closes it.
+export component TextDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    // Shown instead of the hint, in red (a name refused); "" for none
+    in property <string> error;
+    in property <string> placeholder;
+    in property <string> submit-label: "Save";
+    in property <bool> secret: false;          // password: dots, Show/Hide
+    in property <bool> code: false;            // monospace (keys, codes)
+    in-out property <string> text;
+    callback edited(string);                   // each change of `text`
+    callback submit(string);
+    callback cancel();
+
+    background: Theme.scrim;
+    TouchArea { }
+
+    FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancel();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.panel;
+                VerticalLayout {
+                    alignment: center;
+                    padding-left: Theme.space-lg;
+                    padding-right: Theme.space-lg;
+                    spacing: 2px;
+                    Text {
+                        text: root.title;
+                        color: Theme.text-primary;
+                        font-size: Theme.font-headline;
+                        font-weight: Theme.weight-bold;
+                        overflow: elide;
+                    }
+                    if root.error != "" || root.hint != "": Text {
+                        text: root.error != "" ? root.error : root.hint;
+                        color: root.error != "" ? Theme.danger : Theme.text-secondary;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            VirtualKeyboard {
+                current-text: root.text;
+                placeholder: root.placeholder;
+                submit-label: root.submit-label;
+                secret: root.secret;
+                code: root.code;
+                text-changed(t) => {
+                    root.text = t;
+                    root.edited(t);
+                }
+                submit => {
+                    root.submit(root.text);
+                }
+                cancel => {
+                    root.cancel();
+                }
+            }
+        }
+    }
+}
