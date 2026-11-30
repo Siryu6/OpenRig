@@ -984,6 +984,8 @@ pub struct AppState {
     param_layouts: Mutex<super::param_layout::Layouts>,
     /// Settings of each block type saved under a name
     block_presets: Mutex<BlockPresets>,
+    /// Effects starred on the Add effect page
+    favorites: Mutex<super::favorites::Favorites>,
     light_theme: AtomicBool,
     /// Cores the effect chain runs on (0: as many as useful)
     dsp_cores: AtomicUsize,
@@ -1103,6 +1105,7 @@ impl AppState {
         info!(dir = %data_dir.display(), "Initializing application state");
         let param_layouts = Mutex::new(super::param_layout::Layouts::load(&data_dir));
         let block_presets = Mutex::new(BlockPresets::load(&data_dir));
+        let favorites = Mutex::new(super::favorites::Favorites::load(&data_dir));
         Ok(Self {
             lv2_host,
             effect_chain: Arc::new(Mutex::new(EffectChainState::new())),
@@ -1126,6 +1129,7 @@ impl AppState {
             tap: Mutex::default(),
             param_layouts,
             block_presets,
+            favorites,
             light_theme: AtomicBool::new(false),
             dsp_cores: AtomicUsize::new(0),
             rig_author: Mutex::default(),
@@ -1142,6 +1146,22 @@ impl AppState {
         let mut layouts = self.param_layouts.locked();
         layouts.set(uri, layout);
         layouts.save(&self.data_dir)
+    }
+
+    /// Whether the effect `uri` is starred on the Add effect page
+    pub fn is_favorite(&self, uri: &str) -> bool {
+        self.favorites.locked().contains(uri)
+    }
+
+    /// Star or unstar the effect `uri` and save; true when it is now a
+    /// favorite. Left unchanged when it cannot be saved.
+    pub fn toggle_favorite(&self, uri: &str) -> Result<bool> {
+        let mut favorites = self.favorites.locked();
+        let mut changed = favorites.clone();
+        let favorite = changed.toggle(uri);
+        changed.save(&self.data_dir)?;
+        *favorites = changed;
+        Ok(favorite)
     }
 
     /// Where the files loaded by blocks (NAM models, impulse responses) are
@@ -3427,6 +3447,19 @@ mod tests {
         // New ids never collide with loaded ones
         assert!(state.add_plugin(DELAY).unwrap() > od);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn favorite_effects_are_kept_for_the_pedalboard() {
+        let (state, dir) = state();
+        assert!(!state.is_favorite(OD));
+        assert!(state.toggle_favorite(OD).unwrap());
+        assert!(state.is_favorite(OD));
+        // Not part of the preset: a new state on the same folder has it
+        let again = AppState::with_host(Arc::new(Lv2Host::demo()), dir.clone()).unwrap();
+        assert!(again.is_favorite(OD));
+        assert!(!again.toggle_favorite(OD).unwrap());
+        assert!(!again.is_favorite(OD));
     }
 
     #[test]

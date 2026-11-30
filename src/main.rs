@@ -1978,7 +1978,7 @@ fn main() -> Result<()> {
         headless::install().map_err(|e| anyhow::anyhow!("Headless UI: {e}"))?;
     }
     let app = App::new()?;
-    browser_ui::setup(&app);
+    browser_ui::setup(&app, &state);
     browser_ui::set_plugins(&app, &state);
     app.set_audio_running(engine.is_some());
     if engine.is_none() {

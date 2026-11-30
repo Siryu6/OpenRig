@@ -22,14 +22,16 @@ export global CategoryCode {
     }
 }
 
-// Plugin browser: search, category filter chips and the plugins that
-// match them (Rust filters: `plugins` is already narrowed, out of `total`).
+// Plugin browser: search, category filter chips (and Favorites, the
+// starred effects) and the plugins that match them (Rust filters:
+// `plugins` is already narrowed, out of `total`). The star of a row
+// makes the effect a favorite.
 // A computer keyboard types into the search from anywhere on the page
 // (app.slint); a tap on the field opens the on-screen keyboard.
 export component PluginBrowser {
     in property <[PluginItem]> plugins: [];
     in property <int> total: 0;
-    in property <int> selected-index: 0;
+    in property <int> selected-index: 0;    // the encoder's row; -1: the Favorites chip
     in property <string> target-label: "Main chain";
     in property <bool> demo-plugins: false;
     in-out property <string> query: "";
@@ -40,8 +42,9 @@ export component PluginBrowser {
     callback plugin-selected(int, string); // index, uri
     callback open-store();
     callback search-store(string);         // look for the search in the store
+    callback toggle-favorite(string);      // uri
 
-    private property <[string]> categories: ["All", "Distortion", "Dynamics", "Filter", "Modulation",
+    private property <[string]> categories: ["Distortion", "Dynamics", "Filter", "Modulation",
         "Pitch", "Delay", "Reverb", "Simulator", "Utility", "Generator", "Routing", "Unknown"];
 
     width: 100%;
@@ -174,6 +177,22 @@ export component PluginBrowser {
                 padding-left: Theme.space-lg;
                 padding-right: Theme.space-lg;
                 spacing: Theme.space-sm;
+                Chip {
+                    text: "All";
+                    selected: root.category-filter == "All";
+                    clicked => {
+                        root.category-filter = "All";
+                    }
+                }
+                Chip {
+                    text: "Favorites";
+                    icon: root.category-filter == "Favorites" ? "star-filled" : "star";
+                    selected: root.category-filter == "Favorites";
+                    focused: root.selected-index == -1;
+                    clicked => {
+                        root.category-filter = root.category-filter == "Favorites" ? "All" : "Favorites";
+                    }
+                }
                 for c in root.categories: Chip {
                     text: c == "Unknown" ? "Other" : c;
                     selected: root.category-filter == c;
@@ -200,9 +219,12 @@ export component PluginBrowser {
             alignment: center;
             spacing: Theme.space-md;
             EmptyState {
-                icon: "search";
-                title: root.query != "" ? "No effect matches “" + root.query + "”" : "No effect in this family";
-                message: root.query != "" && root.category-filter != "All" ? "Try another word, or All families."
+                icon: root.category-filter == "Favorites" && root.query == "" ? "star" : "search";
+                title: root.category-filter == "Favorites" && root.query != "" ? "No favorite matches “" + root.query + "”"
+                    : root.category-filter == "Favorites" ? "No favorites yet"
+                    : root.query != "" ? "No effect matches “" + root.query + "”" : "No effect in this family";
+                message: root.category-filter == "Favorites" && root.query == "" ? "Tap the star of an effect to keep it here."
+                    : root.query != "" && root.category-filter != "All" ? "Try another word, or All families."
                     : root.query != "" ? "Try another word." : "Pick another family.";
             }
             if Features.store && root.query != "": HorizontalLayout {
@@ -226,7 +248,7 @@ export component PluginBrowser {
                 self.content-y = 0;
             }
             // Keeps the row picked with the encoder or the arrows in sight
-            private property <int> picked: root.selected-index;
+            private property <int> picked: max(0, root.selected-index);
             changed picked => {
                 let y = self.picked * (64px + Theme.space-sm);
                 if (y < -self.content-y) {
@@ -326,6 +348,11 @@ export component PluginBrowser {
                                 }
                             }
 
+                            // Room for the star, drawn over the row below
+                            Rectangle {
+                                width: Theme.touch-target;
+                            }
+
                             VerticalLayout {
                                 alignment: center;
                                 Rectangle {
@@ -345,6 +372,25 @@ export component PluginBrowser {
                         row-ta := TouchArea {
                             clicked => {
                                 root.plugin-selected(idx, plugin.uri);
+                            }
+                        }
+
+                        // The star, over the row's touch area
+                        Rectangle {
+                            x: parent.width - Theme.space-md - 32px - Theme.space-md - self.width;
+                            width: Theme.touch-target;
+                            height: Theme.touch-target;
+                            border-radius: Theme.radius-md;
+                            background: star-ta.pressed ? Theme.surface-hover : transparent;
+                            Icon {
+                                name: plugin.favorite ? "star-filled" : "star";
+                                size: 22px;
+                                color: plugin.favorite ? Theme.accent : Theme.text-muted;
+                            }
+                            star-ta := TouchArea {
+                                clicked => {
+                                    root.toggle-favorite(plugin.uri);
+                                }
                             }
                         }
                     }

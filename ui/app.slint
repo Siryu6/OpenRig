@@ -224,6 +224,7 @@ export component App inherits Window {
     // of browser-total
     in property <[PluginItem]> browser-plugins: [];
     in property <int> browser-total: 0;
+    callback browser-toggle-favorite(string);         // star or unstar an effect (uri)
     in-out property <[PositionedNode]> positioned-nodes: [];
     in-out property <[Connector]> connectors: [];
     in-out property <[DropSlotView]> drop-slots: [];
@@ -1560,6 +1561,9 @@ export component App inherits Window {
                     root.current-view = View.store;
                     root.catalog-opened();
                 }
+                toggle-favorite(uri) => {
+                    root.browser-toggle-favorite(uri);
+                }
             }
 
             if root.current-view == View.store: CatalogView {
@@ -2338,7 +2342,8 @@ export component App inherits Window {
                     }
                     root.add-focused = next == n;
                 } else if (root.current-view == View.browser) {
-                    root.browser-selected-index = max(0, min(root.browser-plugins.length - 1, root.browser-selected-index + d));
+                    // The Favorites chip, then the list
+                    root.browser-selected-index = max(-1, min(root.browser-plugins.length - 1, root.browser-selected-index + d));
                 }
                 root.encoder-used();
                 return accept;
@@ -2397,7 +2402,10 @@ export component App inherits Window {
                 } else if (root.page-slots > 0) {
                     root.page-press();
                 } else if (root.current-view == View.browser) {
-                    if (root.browser-selected-index >= 0 && root.browser-selected-index < root.browser-plugins.length) {
+                    if (root.browser-selected-index == -1) {
+                        // The Favorites chip: the favorites, or all again
+                        root.browser-category = root.browser-category == "Favorites" ? "All" : "Favorites";
+                    } else if (root.browser-selected-index < root.browser-plugins.length) {
                         root.add-plugin(root.browser-plugins[root.browser-selected-index].uri);
                     }
                 }
