@@ -5,7 +5,7 @@ import { BlockShape } from "../components/block_shape.slint";
 import { Button, Icon, Knob, Segmented, Slider, Toggle, VDivider } from "../components/controls.slint";
 import { ParamFormat } from "plugin_editor.slint";
 
-// A list field of the knob strip (factory presets, model): its name, what
+// A list field of the knob strip (block settings, model): its name, what
 // it shows, tap for its list
 component ListField inherits Rectangle {
     in property <string> name;
@@ -101,12 +101,13 @@ export component PluginRack {
     in property <string> file-title: "";
     in property <string> file-label: "Model";
     in property <string> preset-name: "";           // preset of the loaded tone
-    // List fields after the parameters: the plugin's factory presets, and
+    // List fields after the parameters: the block's settings (saved, then
+    // the plugin's factory presets), and
     // its model ("Choose another…", then the presets of the loaded tone)
-    in property <[string]> factory-labels: [];
+    in property <[string]> setting-labels: [];
     in property <[string]> model-labels: [];
     in property <int> model-current: -1;            // row of the loaded preset
-    callback factory-preset-picked(int);            // position
+    callback setting-picked(int);                   // position
     callback model-picked(int);                     // row of `model-labels`
     callback parameter-changed(int, float);           // param index, value
     // Long-press on a plugin node (instance-id) -> toggle bypass
@@ -140,13 +141,13 @@ export component PluginRack {
     private property <int> per-page: 5;
     in-out property <int> page: 0;
     // Fields: the parameters in the strip, then the list fields
-    private property <int> factory-pos: root.factory-labels.length > 0 ? root.strip-count : -1;
-    private property <int> model-pos: root.uses-file ? root.strip-count + (root.factory-labels.length > 0 ? 1 : 0) : -1;
-    private property <int> fields: root.strip-count + (root.factory-labels.length > 0 ? 1 : 0) + (root.uses-file ? 1 : 0);
+    private property <int> settings-pos: root.setting-labels.length > 0 ? root.strip-count : -1;
+    private property <int> model-pos: root.uses-file ? root.strip-count + (root.setting-labels.length > 0 ? 1 : 0) : -1;
+    private property <int> fields: root.strip-count + (root.setting-labels.length > 0 ? 1 : 0) + (root.uses-file ? 1 : 0);
     private property <int> pages: max(1, ceil(root.fields / root.per-page));
 
     // The strip's open option list: row in `parameters` (-1: none, -2 the
-    // factory presets, -3 the model), the
+    // block settings, -3 the model), the
     // option an external encoder is on (-1: none) and the field's x
     in-out property <int> list-row: -1;
     in-out property <int> list-focus: -1;
@@ -705,12 +706,12 @@ export component PluginRack {
                         }
                     }
 
-                    if root.factory-pos >= 0: factory := ListField {
-                        visible: floor(root.factory-pos / root.per-page) == root.page;
-                        x: mod(root.factory-pos, root.per-page) * knobs.cell-width;
+                    if root.settings-pos >= 0: settings := ListField {
+                        visible: floor(root.settings-pos / root.per-page) == root.page;
+                        x: mod(root.settings-pos, root.per-page) * knobs.cell-width;
                         width: knobs.cell-width;
                         name: "PRESETS";
-                        text: root.factory-labels.length == 1 ? "1 preset" : root.factory-labels.length + " presets";
+                        text: root.setting-labels.length == 1 ? "1 preset" : root.setting-labels.length + " presets";
                         open: root.list-row == -2;
                         tint: root.sel.tint;
                         changed open => {
@@ -1054,7 +1055,7 @@ export component PluginRack {
         property <bool> is-param: root.list-row >= 0;
         property <ParameterInfo> param: root.parameters[max(0, root.list-row)];
         property <[string]> labels: self.is-param ? self.param.options
-            : root.list-row == -2 ? root.factory-labels : root.model-labels;
+            : root.list-row == -2 ? root.setting-labels : root.model-labels;
         property <length> row-height: Theme.touch-target;
 
         TouchArea {
@@ -1124,7 +1125,7 @@ export component PluginRack {
                         clicked => {
                             if (!pull.is-param) {
                                 if (root.list-row == -2) {
-                                    root.factory-preset-picked(k);
+                                    root.setting-picked(k);
                                 } else {
                                     root.model-picked(k);
                                 }

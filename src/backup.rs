@@ -101,7 +101,7 @@ impl Part {
                 "routing.json",
                 "network-midi.json",
             ],
-            Part::Presets => &["presets"],
+            Part::Presets => &["presets", crate::presets::block::DIR],
             Part::Setlists => &["scenes"],
             Part::Rigs => &["rigs"],
             Part::Loops => &["loops"],
@@ -874,6 +874,11 @@ mod tests {
         put(dir, "hardware.json", b"{}");
         put(dir, "presets/Lead.json", b"{\"name\":\"Lead\"}");
         put(dir, "presets/Clean.json", b"{\"name\":\"Clean\"}");
+        put(
+            dir,
+            "block-presets/nam-0123.json",
+            br#"{"uri":"urn:pedalboard:nam"}"#,
+        );
         put(dir, "scenes/gig.json", b"{}");
         put(dir, "rigs/Lead.openrig", b"{}");
         put(dir, "loops/l1.wav", &[1u8; 5000]);
@@ -987,7 +992,8 @@ mod tests {
             }]
         );
         assert_eq!(manifest.local_models, vec!["Mine/own.nam".to_string()]);
-        assert_eq!(manifest.count(Part::Presets), 2);
+        // Two presets and the block settings of one plugin
+        assert_eq!(manifest.count(Part::Presets), 3);
 
         // Restored on a fresh pedalboard: those are missing until downloaded
         let fresh = temp("needs-fresh");

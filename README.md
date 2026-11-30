@@ -155,7 +155,7 @@ with audio disabled.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PEDALBOARD_DATA_DIR` | platform data dir (`~/.local/share/pedalboard` on Linux) | Presets, setlists, session, `models/` (NAM models and IRs) |
+| `PEDALBOARD_DATA_DIR` | platform data dir (`~/.local/share/pedalboard` on Linux) | Presets, setlists, block settings (`block-presets/`), session, `models/` (NAM models and IRs) |
 | `PEDALBOARD_TONE3000_CLIENT_ID` | unset | Uses the publishable key (`t3k_pub_…`) of your own TONE3000 application instead of OpenRig's, when none is saved |
 | `OPENRIG_TONE3000_CLIENT_ID` | OpenRig's key | At build time: the publishable key built in |
 | `PEDALBOARD_MEDIA_DIR` | unset | Folder whose subfolders are taken as USB drives (rigs and backups), instead of the system's mount points |

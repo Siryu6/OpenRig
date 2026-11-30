@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import {
     View, PositionedNode, Connector, ParameterInfo, PluginItem, PresetInfo, SceneInfo, SceneSlotInfo, MenuItem, LooperState, SavedLoopInfo, ResourceStatus,
-    BlockFace, T3kTone, T3kModel, ModelChoice, DropSlotView, ColorChoice, WifiNetwork, Levels, LiveTile, RoutingOutput, RoutingBlock, CatalogItem, CatalogFamily, EqView, PlotHandle, Spectrum, DynView, DynLive, ScopeView, ScopeLive, StepView, StepLive, StepBox, EchoTap, FileSlot, SystemSetting, NetMidiDevice
+    BlockFace, T3kTone, T3kModel, ModelChoice, DropSlotView, ColorChoice, WifiNetwork, Levels, LiveTile, RoutingOutput, RoutingBlock, CatalogItem, CatalogFamily, EqView, PlotHandle, Spectrum, DynView, DynLive, ScopeView, ScopeLive, StepView, StepLive, StepBox, EchoTap, FileSlot, BlockSetting, SystemSetting, NetMidiDevice
 } from "types.slint";
 // Pages
 import { PluginRack } from "pages/rack.slint";
@@ -37,7 +37,7 @@ import { PlotEvents } from "components/plot.slint";
 
 // Re-export the data types used by the Rust side
 export { Backup, BackupFile, BackupPart, ChoiceSearch, Drives, Encoder, Features, ParamFormat, RemoteControl, PlotEvents, OutputMaster, Rigs, RigFileInfo, RigItem, RigsOnline, OnlineRig, OnlineDep, TextEdit, TextEditing, Theme }
-export { View, PositionedNode, Connector, ParameterInfo, PluginItem, PresetInfo, SceneInfo, SceneSlotInfo, MenuItem, LooperState, SavedLoopInfo, ResourceStatus, T3kTone, T3kModel, ModelChoice, DropSlotView, ColorChoice, CatalogItem, CatalogFamily, EqView, PlotHandle, Spectrum, DynView, DynLive, ScopeView, ScopeLive, StepView, StepLive, StepBox, EchoTap, FileSlot, SystemSetting }
+export { View, PositionedNode, Connector, ParameterInfo, PluginItem, PresetInfo, SceneInfo, SceneSlotInfo, MenuItem, LooperState, SavedLoopInfo, ResourceStatus, T3kTone, T3kModel, ModelChoice, DropSlotView, ColorChoice, CatalogItem, CatalogFamily, EqView, PlotHandle, Spectrum, DynView, DynLive, ScopeView, ScopeLive, StepView, StepLive, StepBox, EchoTap, FileSlot, BlockSetting, SystemSetting }
 
 // A control the encoder stops on: its name, its row in a list
 struct EncoderStop {
@@ -265,11 +265,13 @@ export component App inherits Window {
     in-out property <image> selected-file-image;       // its picture, saved with it
     in-out property <[ModelChoice]> selected-presets: [];
     in-out property <[FileSlot]> selected-file-slots: [];  // files of an LV2 plugin
-    in-out property <[ModelChoice]> selected-factory-presets: [];  // presets of its bundle
+    // Settings it can load: saved ones, then its bundle's presets
+    in-out property <[BlockSetting]> selected-settings: [];
+    in-out property <string> selected-settings-summary: "";
     in-out property <string> selected-preset-name: "";
-    // The knob strip's list fields: factory presets, and the model's
+    // The knob strip's list fields: block settings, and the model's
     // ("Choose another…", then the loaded tone's presets)
-    in-out property <[string]> selected-strip-factory: [];
+    in-out property <[string]> selected-strip-settings: [];
     in-out property <[string]> selected-strip-models: [];
     in-out property <int> selected-strip-model-current: -1;
     // The block editor opens on its model picker
@@ -464,7 +466,10 @@ export component App inherits Window {
     callback set-model(int, string);                 // instance-id, file ("" = none)
     callback refresh-slot-files(string);             // files a FileSlot can load, into available-packs
     callback set-param-file(int, string, string);    // instance-id, parameter, file ("" = none)
-    callback apply-factory-preset(int, int);         // instance-id, position of the preset
+    callback apply-block-setting(int, int);          // instance-id, position in selected-settings
+    callback save-block-setting(int, string);        // instance-id, name
+    callback rename-block-setting(int, string, string); // instance-id, name, new name
+    callback delete-block-setting(int, string);      // instance-id, name
 
     callback add-split(string);                      // "ab", "mix" or "lr"
     callback add-plugin-to-split(int, bool, string); // split instance-id, top lane, plugin uri
@@ -632,17 +637,17 @@ export component App inherits Window {
         root.selected-file = "";
         root.selected-presets = [];
         root.selected-file-slots = [];
-        root.selected-factory-presets = [];
-        root.selected-strip-factory = [];
+        root.selected-settings = [];
+        root.selected-strip-settings = [];
         root.selected-strip-models = [];
         root.select-node(root.positioned-nodes[idx].instance-id);
     }
 
-    // The strip's list fields, by touch or encoder: a factory preset, and
+    // The strip's list fields, by touch or encoder: a block setting, and
     // the model (row 0 opens the editor's model picker, the others load a
     // preset of the loaded tone)
-    public function strip-factory-picked(preset: int) {
-        root.apply-factory-preset(root.selected-instance-id, preset);
+    public function strip-setting-picked(preset: int) {
+        root.apply-block-setting(root.selected-instance-id, preset);
     }
     public function strip-model-picked(row: int) {
         if (row == 0) {
@@ -1269,11 +1274,11 @@ export component App inherits Window {
                 file-title: root.selected-file-title;
                 file-label: root.selected-file-label;
                 preset-name: root.selected-preset-name;
-                factory-labels: root.selected-strip-factory;
+                setting-labels: root.selected-strip-settings;
                 model-labels: root.selected-strip-models;
                 model-current: root.selected-strip-model-current;
-                factory-preset-picked(preset) => {
-                    root.strip-factory-picked(preset);
+                setting-picked(preset) => {
+                    root.strip-setting-picked(preset);
                 }
                 model-picked(row) => {
                     root.strip-model-picked(row);
@@ -1414,9 +1419,19 @@ export component App inherits Window {
                 models-dir: root.models-dir;
                 file-slots: root.selected-file-slots;
                 model-picker-open <=> root.editor-model-picker;
-                factory-presets: root.selected-factory-presets;
-                factory-preset-chosen(preset) => {
-                    root.apply-factory-preset(root.selected-instance-id, preset);
+                settings: root.selected-settings;
+                settings-summary: root.selected-settings-summary;
+                setting-chosen(position) => {
+                    root.apply-block-setting(root.selected-instance-id, position);
+                }
+                setting-saved(name) => {
+                    root.save-block-setting(root.selected-instance-id, name);
+                }
+                setting-renamed(name, new-name) => {
+                    root.rename-block-setting(root.selected-instance-id, name, new-name);
+                }
+                setting-deleted(name) => {
+                    root.delete-block-setting(root.selected-instance-id, name);
                 }
                 colors: root.block-colors;
                 color: root.selected-color;

@@ -1,5 +1,5 @@
 import { PlotColors, Theme } from "../theme.slint";
-import { BlockFace, ParameterInfo, ModelChoice, FileSlot, ColorChoice, EqView, PlotHandle, Spectrum, DynView, DynLive, ScopeView, ScopeLive, StepView, StepLive } from "../types.slint";
+import { BlockFace, BlockSetting, ParameterInfo, ModelChoice, FileSlot, ColorChoice, EqView, PlotHandle, Spectrum, DynView, DynLive, ScopeView, ScopeLive, StepView, StepLive } from "../types.slint";
 import { EqGraph } from "../components/eq_graph.slint";
 import { PlotEvents } from "../components/plot.slint";
 import { DynamicsGraph } from "../components/dynamics_graph.slint";
@@ -399,6 +399,220 @@ component ChoiceSheet inherits Rectangle {
     }
 }
 
+// The settings a block can load: the user's saved ones (rename, delete)
+// then the plugin's factory ones. Tap a row to load it.
+component SettingsSheet inherits Rectangle {
+    in property <string> title;
+    in property <[BlockSetting]> settings;
+    callback chosen(int);                   // position in `settings`
+    callback save();
+    callback rename(string);
+    callback deleted(string);
+    callback close();
+
+    // Delete: the first press arms it, the second deletes
+    private property <int> armed: -1;
+    private property <length> row-height: 56px;
+
+    background: Theme.scrim;
+
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+    }
+
+    Card {
+        x: (parent.width - self.width) / 2;
+        y: Theme.space-lg;
+        width: min(600px, parent.width - 2 * Theme.space-lg);
+        height: parent.height - 2 * Theme.space-lg;
+        background: Theme.surface-raised;
+
+        TouchArea { }
+
+        VerticalLayout {
+            padding: Theme.space-lg;
+            spacing: Theme.space-md;
+
+            HorizontalLayout {
+                spacing: Theme.space-sm;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.title;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-title;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    horizontal-stretch: 0;
+                    width: 168px;
+                    icon: "save";
+                    text: "Save current";
+                    clicked => {
+                        root.save();
+                    }
+                }
+                Button {
+                    icon: "close";
+                    variant: "ghost";
+                    clicked => {
+                        root.close();
+                    }
+                }
+            }
+
+            if root.settings.length == 0: Text {
+                vertical-stretch: 1;
+                text: "No settings yet.\nSave the current one to load it in any preset.";
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+
+            if root.settings.length > 0: Flickable {
+                vertical-stretch: 1;
+                content-height: root.settings.length * root.row-height;
+                interactive: self.content-height > self.height;
+
+                for setting[k] in root.settings: Rectangle {
+                    y: k * root.row-height;
+                    height: root.row-height - 4px;
+                    border-radius: Theme.radius-md;
+                    background: row-ta.pressed ? Theme.surface-hover : transparent;
+
+                    row-ta := TouchArea {
+                        clicked => {
+                            root.armed = -1;
+                            root.chosen(k);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: Theme.space-md;
+                        padding-right: Theme.space-sm;
+                        spacing: Theme.space-sm;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                text: setting.name;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-body;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: (setting.user ? "SAVED" : "FACTORY") + (setting.detail != "" ? "  ·  " + setting.detail.to-uppercase() : "");
+                                color: setting.user ? Theme.accent : Theme.text-muted;
+                                font-size: Theme.font-caption;
+                                font-weight: Theme.weight-semibold;
+                                letter-spacing: 0.8px;
+                                overflow: elide;
+                            }
+                        }
+                        if setting.user: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                width: Theme.touch-target;
+                                icon: "edit";
+                                variant: "ghost";
+                                clicked => {
+                                    root.armed = -1;
+                                    root.rename(setting.name);
+                                }
+                            }
+                        }
+                        if setting.user: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                width: root.armed == k ? 120px : Theme.touch-target;
+                                icon: "trash";
+                                text: root.armed == k ? "Delete" : "";
+                                variant: root.armed == k ? "danger" : "ghost";
+                                clicked => {
+                                    if (root.armed == k) {
+                                        root.armed = -1;
+                                        root.deleted(setting.name);
+                                    } else {
+                                        root.armed = k;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Disarms by itself
+    Timer {
+        interval: 4s;
+        running: root.armed >= 0;
+        triggered => {
+            root.armed = -1;
+        }
+    }
+}
+
+// Name a block setting: what it is for above, the keyboard below
+component NameDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in property <string> submit-label: "Save";
+    in-out property <string> name;
+    callback done(string);
+    callback cancel();
+
+    background: Theme.scrim;
+    TouchArea { }
+
+    VerticalLayout {
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.panel;
+            VerticalLayout {
+                alignment: center;
+                padding-left: Theme.space-lg;
+                padding-right: Theme.space-lg;
+                spacing: 2px;
+                Text {
+                    text: root.title;
+                    color: Theme.text-primary;
+                    font-size: Theme.font-headline;
+                    font-weight: Theme.weight-bold;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.hint;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        VirtualKeyboard {
+            current-text: root.name;
+            placeholder: "Setting name";
+            submit-label: root.submit-label;
+            text-changed(t) => {
+                root.name = t;
+            }
+            submit => {
+                root.done(root.name);
+            }
+            cancel => {
+                root.cancel();
+            }
+        }
+    }
+}
+
 // Plugin parameter editor: header with bypass + scrollable grid of controls
 // generated from the plugin's parameter list.
 export component PluginEditor {
@@ -461,15 +675,19 @@ export component PluginEditor {
     in property <string> models-dir: "";
     // Files of an LV2 plugin (NAM LV2, Ratatouille…), one card each
     in property <[FileSlot]> file-slots: [];
-    // Presets the plugin's bundle ships; `file` is their position
-    in property <[ModelChoice]> factory-presets: [];
+    // Settings it can load: saved ones, then the plugin's factory ones
+    in property <[BlockSetting]> settings: [];
+    in property <string> settings-summary: "";      // "2 saved · 12 factory"
 
     callback parameter-changed(int, float); // LV2 param index, value
     callback bypass-toggled();
     callback models-requested();            // refresh `models` before showing them
     callback model-chosen(string);          // "" unloads the model
     callback browse-tone3000();
-    callback factory-preset-chosen(int);
+    callback setting-chosen(int);           // position in `settings`
+    callback setting-saved(string);         // name
+    callback setting-renamed(string, string); // name, new name
+    callback setting-deleted(string);       // name
     callback slot-files-requested(string);  // refresh `packs` with what a slot can load
     callback slot-file-chosen(string, string); // parameter, file ("" clears it)
     // MIDI learn: tap MIDI, then touch a control and move a controller
@@ -501,7 +719,10 @@ export component PluginEditor {
     private property <length> header-height: root.short ? 56px : 72px;
     private property <length> card-height: root.short ? 52px : 64px;
     private property <length> card-pad: root.short ? 4px : Theme.space-sm;
-    private property <int> cards: (root.uses-file ? 1 : 0) + (root.factory-presets.length > 0 ? 1 : 0) + root.file-slots.length;
+    private property <int> cards: (root.uses-file ? 1 : 0) + (root.has-settings ? 1 : 0) + root.file-slots.length;
+    // Anything to save: values or files
+    private property <bool> has-settings: root.instance-id >= 0
+        && (root.parameters.length > 0 || root.uses-file || root.file-slots.length > 0);
     private property <bool> has-graph: root.step.shown || root.scope.shown || root.dyn.shown || root.eq.shown;
     private property <bool> faced: root.face.look != "";
     private property <bool> signature: root.face.look == "signature";
@@ -532,7 +753,11 @@ export component PluginEditor {
     in-out property <bool> model-picker-open: false;
     private property <bool> preset-picker-open: false;
     private property <int> slot-picking: -1;   // file slot whose picker is open
-    private property <bool> factory-picker-open: false;
+    private property <bool> settings-open: false;
+    // Naming a setting: "save", "rename" (of `renaming`), "" when not
+    private property <string> naming: "";
+    private property <string> renaming: "";
+    private property <string> setting-name: "";
     private property <bool> color-picker-open: false;
 
     width: 100%;
@@ -947,8 +1172,8 @@ export component PluginEditor {
             }
         }
 
-        // ---------------- Presets of the plugin's bundle ----------------
-        if root.factory-presets.length > 0: Card {
+        // ---------------- Settings: saved and factory ----------------
+        if root.has-settings: Card {
             height: root.card-height;
             HorizontalLayout {
                 padding: root.card-pad;
@@ -960,13 +1185,13 @@ export component PluginEditor {
                     alignment: center;
                     spacing: 2px;
                     Text {
-                        text: "FACTORY SETTINGS";
+                        text: "SETTINGS";
                         color: Theme.text-muted;
                         font-size: Theme.font-small;
                         font-weight: Theme.weight-semibold;
                     }
                     Text {
-                        text: root.factory-presets.length == 1 ? "1 setting from the plugin" : root.factory-presets.length + " settings from the plugin";
+                        text: root.settings-summary;
                         color: Theme.text-secondary;
                         font-size: Theme.font-body;
                         overflow: elide;
@@ -976,10 +1201,19 @@ export component PluginEditor {
                 Button {
                     horizontal-stretch: 0;
                     width: 110px;
-                    text: "Load";
-                    enabled: root.instance-id >= 0;
+                    icon: "save";
+                    text: "Save";
                     clicked => {
-                        root.factory-picker-open = true;
+                        root.setting-name = "";
+                        root.naming = "save";
+                    }
+                }
+                Button {
+                    horizontal-stretch: 0;
+                    width: 110px;
+                    text: "Load";
+                    clicked => {
+                        root.settings-open = true;
                     }
                 }
             }
@@ -1616,15 +1850,49 @@ export component PluginEditor {
         }
     }
 
-    if root.factory-picker-open: ChoiceSheet {
-        title: "Factory settings";
-        choices: root.factory-presets;
-        chosen(file) => {
-            root.factory-preset-chosen(file.to-float());
-            root.factory-picker-open = false;
+    if root.settings-open: SettingsSheet {
+        title: "Settings: " + root.plugin-name;
+        settings: root.settings;
+        chosen(position) => {
+            root.setting-chosen(position);
+            root.settings-open = false;
+        }
+        save => {
+            root.setting-name = "";
+            root.naming = "save";
+        }
+        rename(name) => {
+            root.renaming = name;
+            root.setting-name = name;
+            root.naming = "rename";
+        }
+        deleted(name) => {
+            root.setting-deleted(name);
         }
         close => {
-            root.factory-picker-open = false;
+            root.settings-open = false;
+        }
+    }
+
+    if root.naming != "": NameDialog {
+        title: root.naming == "save" ? "Save settings" : "Rename " + root.renaming;
+        hint: root.naming == "save"
+            ? "Any " + root.plugin-name + " block can then load them, in any preset. A saved setting of the same name is replaced."
+            : "Renamed for every " + root.plugin-name + " block.";
+        submit-label: root.naming == "save" ? "Save" : "Rename";
+        name <=> root.setting-name;
+        done(name) => {
+            if (name != "") {
+                if (root.naming == "save") {
+                    root.setting-saved(name);
+                } else {
+                    root.setting-renamed(root.renaming, name);
+                }
+            }
+            root.naming = "";
+        }
+        cancel => {
+            root.naming = "";
         }
     }
 
