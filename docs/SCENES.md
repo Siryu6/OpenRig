@@ -116,8 +116,9 @@ average of the last four intervals between taps, restarting after a 2 s pause), 
 
 The tempo is sent to every LV2 control port designated
 `time:beatsPerMinute`, or whose unit is BPM, and new blocks start at the
-current tempo. A MIDI clock can drive the tempo too (see
-[MIDI.md](MIDI.md)).
+current tempo. Those ports take the new tempo in every scene too: the tempo
+belongs to the preset, so recalling a scene never brings an old one back. A
+MIDI clock can drive the tempo too (see [MIDI.md](MIDI.md)).
 
 The pedalboard also keeps a running bar and beat position, in 4/4. It
 starts with the audio and always rolls. Plugins that follow the host

@@ -281,8 +281,10 @@ impl EffectChainState {
         Some((block, mode))
     }
 
-    /// Set every parameter that follows the tempo to `bpm`; the commands
-    /// for the audio chain
+    /// Set every parameter that follows the tempo to `bpm`, in the live
+    /// chain and in every scene (the tempo is the preset's, not a scene's:
+    /// recalling a scene must not bring an old tempo back); the commands for
+    /// the audio chain
     pub fn apply_tempo(
         &mut self,
         bpm: f32,
@@ -301,10 +303,20 @@ impl EffectChainState {
             .collect();
         let mut commands = Vec::new();
         for (instance_id, uri) in plugins {
+            let indexes = tempo_params(&uri);
+            for scene in self.scenes.iter_mut().flatten() {
+                if let Some(values) = scene.params.get_mut(&instance_id) {
+                    for index in &indexes {
+                        if let Some(value) = values.get_mut(*index) {
+                            *value = bpm;
+                        }
+                    }
+                }
+            }
             let Some(values) = self.params.get_mut(&instance_id) else {
                 continue;
             };
-            for index in tempo_params(&uri) {
+            for index in indexes {
                 if let Some(value) = values.get_mut(index) {
                     if *value != bpm {
                         *value = bpm;
@@ -419,5 +431,18 @@ mod tests {
         assert_eq!(chain.parameters(0), &[0.5, 90.0]);
         assert_eq!(chain.bpm, 90.0);
         assert!(chain.apply_tempo(90.0, |_| vec![1]).is_empty());
+    }
+    #[test]
+    fn scenes_follow_the_tempo() {
+        let mut chain = chain();
+        let tempo = |uri: &str| if uri == "urn:a" { vec![1] } else { vec![] };
+        chain.store_scene();
+        chain.select_scene(1).unwrap();
+        chain.apply_tempo(90.0, tempo);
+        // Recalling a scene stored before the tempo change keeps the new tempo
+        chain.select_scene(0).unwrap();
+        assert_eq!(chain.parameters(0), &[0.5, 90.0]);
+        chain.select_scene(1).unwrap();
+        assert_eq!(chain.parameters(0), &[0.5, 90.0]);
     }
 }
