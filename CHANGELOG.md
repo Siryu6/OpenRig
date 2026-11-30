@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1](https://github.com/Siryu6/OpenRig/compare/v0.20.0...v0.20.1) - 2026-11-30
+
+### Fixed
+
+- *(os)* keep long log messages whole in /var/log/messages ([#252](https://github.com/Siryu6/OpenRig/pull/252))
+- *(nam)* load models saved as UTF-16 and say why a file cannot load ([#251](https://github.com/Siryu6/OpenRig/pull/251))
+
 ## [0.20.0](https://github.com/Siryu6/OpenRig/compare/v0.19.0...v0.20.0) - 2026-11-20
 
 ### Added
