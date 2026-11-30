@@ -46,8 +46,9 @@ of bus or input fades out, switches, then fades in.
 
 ## Output EQ and limiter
 
-They set how the rig sounds on a given system, whatever the preset. Open
-them from **EQ** or **LIMIT** on an output card.
+They set how the rig sounds on a given system, whatever the preset: the
+global EQ. Open them from **EQ** or **LIMIT** on an output card (⋮ →
+Routing & EQ).
 
 - The **EQ** has 6 bands: low cut, low shelf, mid 1, mid 2, high shelf and
   high cut. The cuts are 12 dB/octave. The responses are those of the RBJ
@@ -65,6 +66,47 @@ them from **EQ** or **LIMIT** on an output card.
   realign them.
 - The **GR** meter under each output shows how much the limiter takes off.
 - Turning the EQ, a band or the limiter on or off fades over 10 ms.
+
+### EQ profiles
+
+An output EQ can be saved under a name ("Club PA", "Headphones") and
+recalled in one tap on any output, from the **PROFILES** row of the EQ
+panel. **SAVE** names the EQ of the output edited (an existing name, case
+aside, updates that profile); the pencil lists the profiles to rename or
+delete them.
+
+- A profile is a shared library entry, not tied to the output it was saved
+  from.
+- It holds the six bands only. The limiter is left out: its ceiling depends
+  on the device after the output, not on the speaker's voicing.
+- Recalling copies the bands into the output's EQ and turns the EQ on. The
+  output keeps no link to the profile, so renaming, changing or deleting a
+  profile never changes what an output plays.
+- The profile lit in the row is the first one whose bands equal the
+  output's, while its EQ is on. It is worked out, not stored: after a
+  change, no profile is lit, and SAVE offers the name of the profile last
+  recalled or saved.
+
+They are kept in `eq-profiles.json` in the data directory, written
+atomically on each save, rename or delete, and backed up with the
+settings:
+
+```json
+{
+  "profiles": [
+    { "name": "Club PA",
+      "eq": { "on": true,
+              "low_cut": { "on": true, "freq": 90.0 },
+              "mid_1": { "on": true, "freq": 400.0, "gain_db": -3.0, "q": 1.4 } } }
+  ]
+}
+```
+
+`eq` has the fields of a strip's `eq` (below), with the same defaults;
+its `on` is not used. Names are trimmed, at most 40 characters, and unique
+case aside. A profile without a name, with a value that is not a number, or
+with the name of one before it is left out with a warning; a file that
+cannot be read loads as no profiles.
 
 All of this runs without allocation or locks: the inputs and buses are
 arrays on the stack or buffers sized when JACK's buffer size changes, and
@@ -175,6 +217,7 @@ when it has some.
 
 - `src/audio/routing.rs`: `Routing`, `Strip`, and `OutputRouter` (the
   audio-thread side).
+- `src/audio/eq_profiles.rs`: the EQ profiles (`EqProfiles`).
 - `src/audio/master.rs`: the output EQ and limiter (`OutputEq`, `Limiter`,
   `MasterProc`).
 - `src/plugins/scanner.rs`: the Send and Return blocks (`SEND_URI`,

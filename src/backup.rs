@@ -99,6 +99,7 @@ impl Part {
                 "param-layout.json",
                 "hardware.json",
                 "routing.json",
+                "eq-profiles.json",
                 "network-midi.json",
             ],
             Part::Presets => &["presets", crate::presets::block::DIR],

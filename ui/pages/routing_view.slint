@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
-import { Button, Card, EmptyState, Icon, Knob, Segmented, Stepper, Toggle } from "../components/controls.slint";
+import { Badge, Button, Card, Chip, EmptyState, Icon, Knob, Segmented, Stepper, Toggle } from "../components/controls.slint";
+import { VirtualKeyboard } from "../components/virtual_keyboard.slint";
 import { LedBar } from "../components/level_meter.slint";
 import { EqGraph } from "../components/eq_graph.slint";
 import { EqView, PlotHandle, RoutingBlock, RoutingMaster, RoutingOutput } from "../types.slint";
@@ -19,6 +20,12 @@ export global OutputMaster {
     callback drag(int, float, float);            // band point dragged to x, y (0..1)
     callback toggle-band(int);                   // band point double-tapped
     callback resized(length, length);            // the curve's plot was laid out
+    // Named EQ settings, shared by every output (src/audio/eq_profiles.rs)
+    in-out property <[string]> profiles: [];
+    callback recall-profile(string);             // its bands on the output edited, EQ on
+    callback save-profile(string) -> string;     // the output's EQ under a name; error text, "" if saved
+    callback rename-profile(string, string) -> string;
+    callback delete-profile(string);
 }
 
 // Gain reduction of a limiter: a bar hanging from the right, and its value
@@ -371,7 +378,21 @@ component Caption inherits Text {
 // EQ and limiter of one output or pair, over the Routing view
 component MasterPanel inherits Rectangle {
     private property <RoutingMaster> edit: OutputMaster.edit;
+    // EQ profiles: the list to rename and delete them, and the keyboard
+    private property <bool> managing: false;
+    private property <string> confirm-delete: "";
+    private property <bool> naming: false;
+    private property <string> renaming: "";      // profile renamed, "" = saving the EQ
+    private property <string> draft: "";
+    private property <string> naming-error: "";
     background: Theme.background;
+
+    function start-naming(from: string, text: string) {
+        root.renaming = from;
+        root.draft = text;
+        root.naming-error = "";
+        root.naming = true;
+    }
 
     // Taps on the backdrop do not reach the view under it
     TouchArea { }
@@ -435,7 +456,168 @@ component MasterPanel inherits Rectangle {
                 }
             }
 
-            if root.edit.tab == 0: VerticalLayout {
+            // EQ profiles: one tap recalls one on this output
+            if root.edit.tab == 0 && !root.managing: HorizontalLayout {
+                height: Theme.touch-target;
+                spacing: Theme.space-sm;
+                Caption {
+                    text: "PROFILES";
+                    vertical-alignment: center;
+                }
+                if OutputMaster.profiles.length == 0: Text {
+                    horizontal-stretch: 1;
+                    text: "Save this EQ to recall it on any output: PA, headphones, monitors…";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if OutputMaster.profiles.length > 0: Flickable {
+                    horizontal-stretch: 1;
+                    content-width: chips.preferred-width;
+                    interactive: chips.preferred-width > self.width;
+                    chips := HorizontalLayout {
+                        alignment: start;
+                        spacing: Theme.space-xs;
+                        for name in OutputMaster.profiles: Chip {
+                            text: name;
+                            selected: name == root.edit.profile;
+                            clicked => {
+                                OutputMaster.recall-profile(name);
+                            }
+                        }
+                    }
+                }
+                Button {
+                    horizontal-stretch: 0;
+                    icon: "save";
+                    text: "SAVE";
+                    font-size: Theme.font-small;
+                    clicked => {
+                        root.start-naming("", root.edit.profile-draft);
+                    }
+                }
+                if OutputMaster.profiles.length > 0: Button {
+                    horizontal-stretch: 0;
+                    icon: "edit";
+                    clicked => {
+                        root.confirm-delete = "";
+                        root.managing = true;
+                    }
+                }
+            }
+
+            // Rename or delete the profiles
+            if root.edit.tab == 0 && root.managing: VerticalLayout {
+                spacing: Theme.space-sm;
+                HorizontalLayout {
+                    height: Theme.touch-target;
+                    spacing: Theme.space-sm;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+                        Caption {
+                            text: "EQ PROFILES";
+                            horizontal-alignment: left;
+                        }
+                        Text {
+                            text: "Shared by every output. Changing or deleting one leaves the outputs as they are.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-small;
+                            overflow: elide;
+                        }
+                    }
+                    Button {
+                        horizontal-stretch: 0;
+                        text: "DONE";
+                        font-size: Theme.font-small;
+                        variant: "primary";
+                        clicked => {
+                            root.confirm-delete = "";
+                            root.managing = false;
+                        }
+                    }
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: rows.preferred-height;
+                    interactive: rows.preferred-height > self.height;
+                    rows := VerticalLayout {
+                        alignment: start;
+                        spacing: Theme.space-xs;
+                        for name in OutputMaster.profiles: prow := Rectangle {
+                            property <bool> confirming: root.confirm-delete == name;
+                            height: Theme.touch-target + 4px;
+                            border-radius: Theme.radius-md;
+                            background: self.confirming ? Theme.danger-soft : Theme.surface;
+                            border-width: 1px;
+                            border-color: self.confirming ? Theme.danger : name == root.edit.profile ? Theme.accent : Theme.border;
+                            HorizontalLayout {
+                                padding: 2px;
+                                padding-left: Theme.space-md;
+                                spacing: Theme.space-sm;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: prow.confirming ? "Delete \"" + name + "\"?" : name;
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-body;
+                                    font-weight: Theme.weight-semibold;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if name == root.edit.profile && !prow.confirming: VerticalLayout {
+                                    horizontal-stretch: 0;
+                                    alignment: center;
+                                    Badge {
+                                        text: "ON THIS OUTPUT";
+                                        tone: "accent";
+                                    }
+                                }
+                                if !prow.confirming: Button {
+                                    horizontal-stretch: 0;
+                                    icon: "edit";
+                                    variant: "ghost";
+                                    clicked => {
+                                        root.start-naming(name, name);
+                                    }
+                                }
+                                if !prow.confirming: Button {
+                                    horizontal-stretch: 0;
+                                    icon: "trash";
+                                    variant: "ghost";
+                                    clicked => {
+                                        root.confirm-delete = name;
+                                    }
+                                }
+                                if prow.confirming: Button {
+                                    horizontal-stretch: 0;
+                                    text: "Cancel";
+                                    font-size: Theme.font-small;
+                                    clicked => {
+                                        root.confirm-delete = "";
+                                    }
+                                }
+                                if prow.confirming: Button {
+                                    horizontal-stretch: 0;
+                                    text: "Delete";
+                                    font-size: Theme.font-small;
+                                    variant: "solid-danger";
+                                    clicked => {
+                                        root.confirm-delete = "";
+                                        OutputMaster.delete-profile(name);
+                                        if OutputMaster.profiles.length == 0 {
+                                            root.managing = false;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.edit.tab == 0 && !root.managing: VerticalLayout {
                 spacing: Theme.space-sm;
 
                 EqGraph {
@@ -604,6 +786,60 @@ component MasterPanel inherits Rectangle {
             }
         }
     }
+
+    // Name a profile: the EQ saved under it, or a new name for one
+    if root.naming: Rectangle {
+        background: Theme.scrim;
+        TouchArea { }
+
+        VerticalLayout {
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.panel;
+                VerticalLayout {
+                    alignment: center;
+                    padding-left: Theme.space-lg;
+                    padding-right: Theme.space-lg;
+                    spacing: 2px;
+                    Text {
+                        text: root.renaming == "" ? "Save EQ profile" : "Rename \"" + root.renaming + "\"";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-headline;
+                        font-weight: Theme.weight-bold;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.naming-error != "" ? root.naming-error
+                            : root.renaming == "" ? "The bands of " + root.edit.title + ", to recall on any output. Saving under an existing name updates that profile."
+                            : "Outputs set from it keep their EQ.";
+                        color: root.naming-error != "" ? Theme.danger : Theme.text-secondary;
+                        font-size: Theme.font-small;
+                        overflow: elide;
+                    }
+                }
+            }
+            VirtualKeyboard {
+                current-text: root.draft;
+                placeholder: "Profile name, e.g. Club PA";
+                submit-label: root.renaming == "" ? "Save" : "Rename";
+                text-changed(t) => {
+                    root.draft = t;
+                    root.naming-error = "";
+                }
+                submit => {
+                    root.naming-error = root.renaming == ""
+                        ? OutputMaster.save-profile(root.draft)
+                        : OutputMaster.rename-profile(root.renaming, root.draft);
+                    if root.naming-error == "" {
+                        root.naming = false;
+                    }
+                }
+                cancel => {
+                    root.naming = false;
+                }
+            }
+        }
+    }
 }
 
 // Routing: the input feeding the effects, what each output of the interface plays, and
@@ -732,7 +968,7 @@ export component RoutingView inherits Rectangle {
                     CardTitle {
                         icon: "volume";
                         title: "Outputs";
-                        text: "What each output of the interface plays: the main mix of the effects, a send, or an input as it comes in. Kept for the whole pedalboard, whatever the preset.";
+                        text: "What each output of the interface plays: the main mix of the effects, a send, or an input as it comes in. Kept for the whole pedalboard, whatever the preset. EQ fits an output to the PA, headphones or monitors, and saves that EQ as a profile to recall later.";
                     }
 
                     Flickable {

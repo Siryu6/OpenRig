@@ -1,6 +1,7 @@
 pub mod chain_switcher;
 pub mod dsp_pool;
 pub mod engine;
+pub mod eq_profiles;
 pub mod jack_client;
 pub mod latency;
 pub mod loop_files;
