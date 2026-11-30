@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { LiveTile, MenuItem } from "../types.slint";
 import { Button, Card, Display, EmptyState, FocusHighlight, Icon, Segmented } from "../components/controls.slint";
-import { VirtualKeyboard } from "../components/virtual_keyboard.slint";
+import { TextDialog } from "../components/text_dialog.slint";
 
 export { LiveTile }
 
@@ -622,46 +622,18 @@ export component LiveView inherits Rectangle {
     }
 
     // ---------------- Scene name ----------------
-    if root.renaming: Rectangle {
-        background: Theme.scrim;
-        TouchArea { }
-
-        VerticalLayout {
-            Rectangle {
-                vertical-stretch: 1;
-                background: Theme.panel;
-                VerticalLayout {
-                    alignment: center;
-                    padding-left: Theme.space-lg;
-                    spacing: 2px;
-                    Text {
-                        text: "Scene " + (root.scene-index + 1);
-                        color: Theme.text-primary;
-                        font-size: Theme.font-headline;
-                        font-weight: Theme.weight-bold;
-                    }
-                    Text {
-                        text: "Name the part of the song it plays: Verse, Chorus, Solo…";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                    }
-                }
-            }
-            VirtualKeyboard {
-                current-text: root.new-name;
-                placeholder: "Scene name";
-                submit-label: "Rename";
-                text-changed(t) => {
-                    root.new-name = t;
-                }
-                submit => {
-                    root.rename-scene(root.scene-index, root.new-name);
-                    root.renaming = false;
-                }
-                cancel => {
-                    root.renaming = false;
-                }
-            }
+    if root.renaming: TextDialog {
+        title: "Scene " + (root.scene-index + 1);
+        hint: "Name the part of the song it plays: Verse, Chorus, Solo…";
+        placeholder: "Scene name";
+        submit-label: "Rename";
+        text <=> root.new-name;
+        submit(name) => {
+            root.rename-scene(root.scene-index, name);
+            root.renaming = false;
+        }
+        cancel => {
+            root.renaming = false;
         }
     }
 }
