@@ -152,6 +152,9 @@ export component VirtualKeyboard inherits Rectangle {
                     selection-background-color: Theme.accent-soft;
                     init => {
                         self.focus();
+                        // Caret after the text given (a name to edit), not before it
+                        self.select-all();
+                        self.clear-selection();
                     }
                     edited => {
                         root.text-changed(self.text);
