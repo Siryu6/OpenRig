@@ -282,6 +282,14 @@ pub struct Detail {
     pub favourited: Option<bool>,
 }
 
+/// A 404 from an endpoint the site does not have yet, in words
+fn not_yet<T>(result: Result<T, ApiError>) -> Result<T, ApiError> {
+    result.map_err(|e| match e {
+        ApiError::NotFound(_) => ApiError::NotFound(NOT_YET.into()),
+        e => e,
+    })
+}
+
 /// The signed-in account
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -289,7 +297,45 @@ pub struct Me {
     pub login: String,
     pub name: String,
     pub url: String,
+    /// The TONE3000 username the profile links to (sites before it: none)
+    pub tone3000: Option<String>,
 }
+
+/// The board a hardware report updated
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct BoardRef {
+    pub url: String,
+    pub version: u32,
+}
+
+/// A part of the site's community hardware list
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Part {
+    pub id: i64,
+    pub category: String,
+    pub name: String,
+    pub url: String,
+}
+
+/// What the site made of the hardware this pedalboard sent
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct HardwareReport {
+    /// The parts were put on the account's board (false: no board yet,
+    /// `review_url` proposes them)
+    pub applied: bool,
+    pub board: Option<BoardRef>,
+    /// The parts recognised
+    pub parts: Vec<Part>,
+    /// Identifiers the site does not know yet; moderators name them
+    pub unknown: Vec<super::detect::HardwareId>,
+    pub review_url: String,
+}
+
+/// What a site without an endpoint says, in words
+pub const NOT_YET: &str = "openrig.eu does not support this yet: try again after its next update";
 
 /// A favourite, after a toggle
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -633,6 +679,34 @@ impl Client {
             request = request.query("changelog", changelog);
         }
         Self::json(request.content_type(MEDIA_TYPE).send(file))
+    }
+
+    /// Send the hardware of this pedalboard: the site recognises the parts
+    /// it knows and puts them on the account's board
+    pub fn send_hardware(
+        &self,
+        ids: &[super::detect::HardwareId],
+    ) -> Result<HardwareReport, ApiError> {
+        self.token()?;
+        let ids = &ids[..ids.len().min(super::detect::IDS_MAX)];
+        let body = serde_json::json!({ "ids": ids });
+        not_yet(Self::json(
+            self.authorized(self.agent.post(self.url("/me/hardware")))
+                .send_json(&body),
+        ))
+    }
+
+    /// Show a TONE3000 profile on the account's profile, or no more (None)
+    pub fn set_tone3000(&self, username: Option<&str>) -> Result<(), ApiError> {
+        self.token()?;
+        let url = self.url("/me/tone3000");
+        let result = match username {
+            Some(username) => self
+                .authorized(self.agent.put(url))
+                .send_json(serde_json::json!({ "username": username })),
+            None => self.authorized(self.agent.delete(url)).call(),
+        };
+        not_yet(Self::check(result)).map(|_| ())
     }
 
     /// Revoke the token of this client (unlinks the device)
