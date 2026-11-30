@@ -159,6 +159,8 @@ pub struct Manifest {
     /// CPU architecture of the pedalboard ("aarch64", "x86_64"): plugins
     /// built for another one are not restored
     pub arch: String,
+    /// Parts this version knows; a newer one's are left out
+    #[serde(deserialize_with = "known_parts")]
     pub parts: Vec<Part>,
     /// Every file of the archive, relative to the data directory
     pub files: Vec<String>,
@@ -180,6 +182,18 @@ pub struct Manifest {
     /// The data a restore replaced, kept for its undo
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub undo: bool,
+}
+
+/// The parts of a manifest this version knows, so a backup made by a newer
+/// OpenRig with a new part still restores the rest
+fn known_parts<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<Part>, D::Error> {
+    let names = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(names
+        .into_iter()
+        .filter_map(|name| serde_json::from_value(name).ok())
+        .collect())
 }
 
 impl Manifest {
@@ -524,10 +538,32 @@ fn manifest_of<R: Read>(mut entry: tar::Entry<R>) -> Result<Manifest> {
         .take(MAX_MANIFEST_BYTES)
         .read_to_end(&mut json)
         .context("Not a backup file")?;
-    let manifest: Manifest =
+    let mut manifest: Manifest =
         serde_json::from_slice(&json).map_err(|e| anyhow!("Unreadable manifest: {e}"))?;
+    let skipped: Vec<String> = manifest
+        .files
+        .iter()
+        .filter(|f| unknown(f))
+        .cloned()
+        .collect();
+    if !skipped.is_empty() {
+        warn!(
+            app_version = %manifest.app_version,
+            files = ?skipped,
+            "Backup files this version does not know: not restored"
+        );
+        manifest.files.retain(|f| !unknown(f));
+    }
     check_manifest(&manifest)?;
     Ok(manifest)
+}
+
+/// A file a newer OpenRig added to its backups (a new settings file or
+/// folder): a safe path outside every part and never a secret. A restore
+/// leaves it out rather than refusing the whole backup.
+fn unknown(path: &str) -> bool {
+    is_safe_relative_path(path)
+        && top(path).is_some_and(|first| !EXCLUDED.contains(&first) && Part::of(first).is_none())
 }
 
 fn check_manifest(manifest: &Manifest) -> Result<()> {
@@ -639,13 +675,25 @@ fn unpack(staging: &Path, archive: impl Read) -> Result<Manifest> {
         match entry.header().entry_type() {
             tar::EntryType::Regular | tar::EntryType::Continuous => {}
             tar::EntryType::Directory => {
-                allowed(&path, &manifest.parts)?;
+                if !unknown(&path) {
+                    allowed(&path, &manifest.parts)?;
+                }
                 continue;
             }
             other => bail!(
                 "The backup holds a link or a special file ({other:?}): {}",
                 path.escape_debug()
             ),
+        }
+        if unknown(&path) && !expected.contains(path.as_str()) {
+            // Left out of the manifest above: read past it
+            total += entry.size();
+            if total > MAX_TOTAL_BYTES {
+                bail!("The backup is too large");
+            }
+            std::io::copy(&mut entry, &mut std::io::sink())
+                .with_context(|| format!("The backup file is damaged ({path})"))?;
+            continue;
         }
         allowed(&path, &manifest.parts)?;
         if !expected.contains(path.as_str()) {
@@ -1174,6 +1222,64 @@ mod tests {
         let e = refused(&newer);
         assert!(e.contains("newer OpenRig"), "{e}");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn files_of_a_newer_version_are_left_out() {
+        // A newer OpenRig added a settings file, a folder and a whole part
+        let json = format!(
+            r#"{{"format":{FORMAT},"app_version":"9.0","created":"","arch":"x","parts":["settings","presets","sounds"],"files":["session.json","eq-profiles.json","block-presets/nam.json","presets/Lead.json","sounds/a.wav"]}}"#
+        );
+        let mut bytes = Vec::new();
+        {
+            let gz = flate2::write::GzEncoder::new(&mut bytes, flate2::Compression::fast());
+            let mut tar = tar::Builder::new(gz);
+            tar.append_data(
+                &mut file_header(json.len() as u64),
+                MANIFEST,
+                json.as_bytes(),
+            )
+            .unwrap();
+            for (path, data) in [
+                ("session.json", &b"new session"[..]),
+                ("eq-profiles.json", b"{}"),
+                ("block-presets/nam.json", b"{}"),
+                ("presets/Lead.json", b"lead"),
+                ("sounds/a.wav", b"wav"),
+            ] {
+                tar.append_data(&mut file_header(data.len() as u64), path, data)
+                    .unwrap();
+            }
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+        let shown = read_manifest(bytes.as_slice()).unwrap();
+        assert_eq!(shown.parts, vec![Part::Settings, Part::Presets]);
+        assert_eq!(shown.files, vec!["session.json", "presets/Lead.json"]);
+
+        let dst = temp("newer");
+        put(&dst, "session.json", b"old session");
+        let staged = stage(&dst, bytes.as_slice()).unwrap();
+        assert_eq!(staged.files, shown.files);
+        apply_pending(&dst).unwrap();
+        assert_eq!(fs::read(dst.join("session.json")).unwrap(), b"new session");
+        assert_eq!(fs::read(dst.join("presets/Lead.json")).unwrap(), b"lead");
+        assert!(!dst.join("eq-profiles.json").exists());
+        assert!(!dst.join("block-presets").exists());
+        assert!(!dst.join("sounds").exists());
+        fs::remove_dir_all(dst).unwrap();
+
+        // Still refused: a secret or an unsafe path, known or not
+        use tar::EntryType::Regular;
+        let e = refused(&crafted(
+            &["new/../../x"],
+            &[("new/../../x", Regular, b"x")],
+        ));
+        assert!(e.contains("Unsafe path"), "{e}");
+        let e = refused(&crafted(
+            &["tone3000.json"],
+            &[("tone3000.json", Regular, b"x")],
+        ));
+        assert!(e.contains("must not"), "{e}");
     }
 
     #[test]

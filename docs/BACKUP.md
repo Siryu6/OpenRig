@@ -95,6 +95,9 @@ Every archive is checked in full before anything changes:
 - Paths must be plain relative paths (no `..`, no absolute paths), inside
   a part the manifest names. Excluded files (passwords, accounts) are
   refused.
+- Files and parts this version does not know, added by a newer OpenRig
+  (a new settings file or folder), are left out with a warning in the log
+  and the rest is restored. Their paths must still be safe.
 - Only regular files and folders: links and devices are refused.
 - Every file must be in the manifest, once, and every file of the manifest
   must be in the archive.
