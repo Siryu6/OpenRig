@@ -12,6 +12,7 @@ export component PresetManager inherits Rectangle {
     in property <[PresetInfo]> presets: [];
     in property <string> current-preset-name: "Default";
     in property <string> current-preset-id: ""; // empty: unsaved
+    in property <bool> modified: true;          // saving would change it
     in property <int> focused: -1;                // the encoder's preset
 
     callback preset-selected(string); // preset id
@@ -73,11 +74,13 @@ export component PresetManager inherits Rectangle {
                     Rigs.opened();
                 }
             }
+            // Lit when there is something to save
             if root.current-preset-id != "": Button {
                 horizontal-stretch: 0;
                 icon: "save";
                 text: "Save";
                 variant: "primary";
+                enabled: root.modified;
                 clicked => {
                     root.update-preset();
                 }

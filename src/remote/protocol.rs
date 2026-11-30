@@ -152,6 +152,8 @@ pub struct Snapshot {
     pub setlist: Option<Setlist>,
     pub scenes: Vec<SceneTile>,
     pub scene_name: String,
+    /// The scene played has edits the preset has not saved
+    pub scene_edited: bool,
     pub bpm: f32,
     pub blocks: Vec<Block>,
     /// Toast shown on the pedal

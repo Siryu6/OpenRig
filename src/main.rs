@@ -55,7 +55,7 @@ use pedalboard::monitor::{self, Level, SystemMonitor};
 use pedalboard::plugins::guard::{GuardBoard, Trip};
 use pedalboard::plugins::scanner;
 use pedalboard::state::param_layout::Layout;
-use pedalboard::state::{AppState, EffectChainState, ModelPack};
+use pedalboard::state::{AppState, EffectChainState, ModelPack, SceneEdits};
 use pedalboard::ui::slint_bridge as views;
 use pedalboard::ui::{chain_layout, encoder, folders, param_format, search, text_edit};
 
@@ -1343,6 +1343,15 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
         state.set_tap_switch(on);
         live_ui::refresh(&app, state);
     });
+    app.set_scene_edits_discard(state.live_settings().scene_edits == SceneEdits::Discard);
+    on!(app, state, on_scene_edits_changed, |app, state, discard| {
+        state.set_scene_edits(if discard {
+            SceneEdits::Discard
+        } else {
+            SceneEdits::Keep
+        });
+        app.set_scene_edits_discard(discard);
+    });
 
     // === Looper ===
     // (controls run at the current tempo: a recording takes it for its bars)
@@ -1531,6 +1540,11 @@ fn start_poll_timer(
                 }
                 Err(_) => {}
             }
+
+            // Unsaved edits: the Save buttons, the dot by the scene name
+            let edits = state.edit_status();
+            app.set_preset_modified(edits.preset_modified);
+            app.set_scene_edited(edits.scene_edited);
 
             looper_ui::poll(&app, &state);
 

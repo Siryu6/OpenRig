@@ -15,10 +15,26 @@ it is on, its parameter values, and for each split the A/B side, the mix and
 the pans. It does not change the blocks themselves: adding, removing or
 moving a block is done on the preset and applies to every scene.
 
-- The current scene is always being edited: leaving it saves it, so a tweak
-  made in the rack stays with the scene where it was made.
-- Selecting an empty scene copies the current one into it. Build the verse,
-  select scene 2, turn the drive on: that is the chorus.
+- **Settings → Scenes → Scene edits** decides what leaving a scene does with
+  the stomps and tweaks made on it (saved in the session, Keep by default):
+  - **Keep**: leaving a scene keeps them in it, so a tweak made in the rack
+    stays with the scene where it was made, until the preset is loaded again.
+  - **Discard**: leaving a scene (or selecting it again) drops them, so every
+    scene comes back as saved. A footswitch, a MIDI CC or a tap on the screen
+    is a stomp for the song, not an edit of the scene.
+  Switching from Keep to Discard keeps the edits made so far.
+- Selecting an empty scene copies what is heard into it, stomps included.
+  Build the verse, select scene 2, turn the drive on: that is the chorus.
+- Saving the preset stores the current scene as it sounds now: Save means
+  what I hear. The other scenes are saved as they are kept.
+- Unsaved edits show: the Save button of the Presets page is greyed when
+  nothing changed and amber when something did, and a small amber dot sits
+  next to the scene name on the Live page (and a • on the web remote) while
+  the scene played differs from the saved one. In Scenes mode the Live page
+  has its own **Save** button, which updates the current preset. Playing
+  another scene is not a change; a tempo or a new block is.
+- The session keeps the scenes as they are kept, not as saved: after a
+  restart, edits are still edits, and Discard still drops them.
 - Switching scenes sends only the differences to the audio thread as live
   commands (bypass with its 10 ms ramp, parameters, A/B, mix). The chain is
   not rebuilt, so delays and reverbs keep ringing. The one exception: in
@@ -170,8 +186,9 @@ average of the last four intervals between taps, restarting after a 2 s pause), 
 The tempo is sent to every LV2 control port designated
 `time:beatsPerMinute`, or whose unit is BPM, and new blocks start at the
 current tempo. Those ports take the new tempo in every scene too: the tempo
-belongs to the preset, so recalling a scene never brings an old one back. A
-MIDI clock can drive the tempo too (see [MIDI.md](MIDI.md)).
+belongs to the preset, so recalling a scene never brings an old one back,
+and a tempo change is not an edit of the scene. A MIDI clock can drive the
+tempo too (see [MIDI.md](MIDI.md)).
 
 The pedalboard also keeps a running bar and beat position, in 4/4. It
 starts with the audio and always rolls. Plugins that follow the host

@@ -248,8 +248,11 @@ What OpenRig does, in more technical detail than the
   parameter values by port symbol, so plugin updates keep them, block
   colours) with 8 scenes and a tempo. A scene
   recalls bypass, parameters and split settings instantly, without
-  rebuilding the chain; a setlist maps footswitch slots to presets, all
-  preloaded in memory.
+  rebuilding the chain. Settings → Scenes chooses whether stomps and tweaks
+  stay in a scene when leaving it (Keep) or every scene comes back as saved
+  (Discard); saving stores the scene as heard, and unsaved edits show on the
+  Save button and as a dot by the scene name. A setlist maps footswitch
+  slots to presets, all preloaded in memory.
 - **Block settings** (block presets): the editor's Settings card saves a
   block's values (and its model or files) under a name, for every block of
   that plugin, and loads them in any preset. The list shows the saved ones

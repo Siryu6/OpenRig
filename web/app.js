@@ -426,7 +426,8 @@ function renderLive() {
     if (!s.preset) select.prepend(el("option", { value: "", text: "Unsaved" }));
   }
   select.value = s.preset ? s.preset.id : "";
-  $("scene-name").textContent = s.scene_name + (s.audio ? "" : " · audio off");
+  // The dot: edits the preset has not saved
+  $("scene-name").textContent = s.scene_name + (s.scene_edited ? " •" : "") + (s.audio ? "" : " · audio off");
 
   // Setlist
   $("setlist").hidden = !s.setlist;
