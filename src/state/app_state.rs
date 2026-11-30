@@ -30,10 +30,6 @@ pub struct BlockSetting {
     pub files: usize,
 }
 
-/// More changed values than this load with a rebuild rather than flood the
-/// command queue
-const MAX_LIVE_VALUES: usize = 512;
-
 /// Models of one tone: the files of a folder of the models directory (a
 /// TONE3000 download or a folder the user made). A file at the top of the
 /// directory is a tone of its own.
@@ -1779,7 +1775,7 @@ impl AppState {
             .collect();
         let live = !new_file
             && c.parameters(instance_id).len() == values.len()
-            && changed.len() <= MAX_LIVE_VALUES;
+            && changed.len() <= super::scenes::MAX_COMMANDS;
         if live {
             for (index, value) in changed {
                 c.set_parameter(instance_id, index, value)?;
