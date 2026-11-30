@@ -1,0 +1,3 @@
+# syslogd keeps 256 bytes of a message by default: the app's warnings with a
+# long path (a model in a nested folder) lost their reason
+CONFIG_FEATURE_SYSLOGD_READ_BUFFER_SIZE=1024
