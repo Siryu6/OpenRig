@@ -766,3 +766,89 @@ fn reads_the_base_url() {
     assert_eq!(base_url_from(Some(" ".into())), DEFAULT_URL);
     assert_eq!(base_url_from(None), DEFAULT_URL);
 }
+
+#[test]
+fn sends_the_hardware_and_reads_what_the_site_made_of_it() {
+    use crate::rigs::detect::HardwareId;
+    let server = Server::start(|r| {
+        assert_eq!(r.header("authorization"), Some("Bearer orc_T"));
+        match (r.method.as_str(), r.target.as_str()) {
+            ("POST", "/api/v1/me/hardware") => {
+                let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+                assert_eq!(body["ids"][0]["kind"], "usb");
+                assert_eq!(body["ids"][0]["value"], "1397:0508");
+                assert_eq!(body["ids"][0]["label"], "BEHRINGER UMC204HD 192k");
+                // No label: no field
+                assert!(body["ids"][1].get("label").is_none());
+                json(
+                    200,
+                    serde_json::json!({
+                        "applied": true,
+                        "board": {"url": "https://openrig.eu/u/marta", "version": 4},
+                        "parts": [{"id": 12, "category": "audio", "maker": "Behringer", "model": "UMC204HD",
+                                   "name": "Behringer UMC204HD", "url": "u", "boards": 0, "ids": []}],
+                        "unknown": [{"kind": "usb", "value": "1234:abcd"}],
+                        "review_url": "https://openrig.eu/settings/board"
+                    }),
+                )
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    });
+    let ids = vec![
+        HardwareId {
+            kind: "usb".into(),
+            value: "1397:0508".into(),
+            label: "BEHRINGER UMC204HD 192k".into(),
+        },
+        HardwareId {
+            kind: "usb".into(),
+            value: "1234:abcd".into(),
+            label: String::new(),
+        },
+    ];
+    let report = server
+        .client()
+        .with_token("orc_T")
+        .send_hardware(&ids)
+        .unwrap();
+    assert!(report.applied);
+    assert_eq!(report.board.unwrap().version, 4);
+    assert_eq!(report.parts[0].name, "Behringer UMC204HD");
+    assert_eq!(report.unknown[0].value, "1234:abcd");
+    assert!(matches!(
+        server.client().send_hardware(&ids),
+        Err(ApiError::Unauthorized)
+    ));
+}
+
+#[test]
+fn a_site_without_the_endpoints_says_so() {
+    let server = Server::start(|_| error(404, "not_found", "Not found"));
+    let client = server.client().with_token("orc_T");
+    let e = client.send_hardware(&[]).unwrap_err();
+    assert_eq!(e.to_string(), NOT_YET);
+    let e = client.set_tone3000(Some("marta")).unwrap_err();
+    assert_eq!(e.to_string(), NOT_YET);
+}
+
+#[test]
+fn shows_and_hides_the_tone3000_profile() {
+    let server = Server::start(|r| match (r.method.as_str(), r.target.as_str()) {
+        ("PUT", "/api/v1/me/tone3000") => {
+            let body: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+            assert_eq!(body["username"], "mattfig");
+            json(200, serde_json::json!({"tone3000": "mattfig"}))
+        }
+        ("DELETE", "/api/v1/me/tone3000") => (204, "text/plain", Vec::new()),
+        ("GET", "/api/v1/me") => json(
+            200,
+            serde_json::json!({"login": "marta", "name": "", "url": "u", "tone3000": "mattfig"}),
+        ),
+        other => panic!("unexpected {other:?}"),
+    });
+    let client = server.client().with_token("orc_T");
+    client.set_tone3000(Some("mattfig")).unwrap();
+    client.set_tone3000(None).unwrap();
+    assert_eq!(client.me().unwrap().tone3000.as_deref(), Some("mattfig"));
+}

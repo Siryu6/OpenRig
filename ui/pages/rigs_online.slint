@@ -51,14 +51,25 @@ export global RigsOnline {
     in-out property <string> detail-url: "";
     in-out property <string> progress: "";       // downloading, or why it failed
 
-    // The account link
-    in-out property <bool> account-open: false;
+    // The account link (its card is in Settings)
     in-out property <string> link-status: "signed-out"; // "signed-out" | "starting" | "waiting" | "linked"
     in-out property <string> login: "";
     in-out property <string> user-code: "";
     in-out property <string> link-url: "";
     in-out property <image> link-qr;
     in-out property <string> link-error: "";
+    in-out property <bool> confirm-unlink: false;
+
+    // The board's hardware (Linux only): sent to the account's board on its own
+    // when it changed or the app was updated
+    in-out property <bool> board-available: false;
+    in-out property <string> board-status: "";   // "" | "sending" | "retry"
+    in-out property <string> board-message: "";  // what the site made of the last report
+    in-out property <string> board-when: "";     // "Sent on 30 Nov at 21:05"
+
+    // The TONE3000 link shown on the openrig.eu profile
+    in-out property <bool> t3k-shown: false;
+    in-out property <bool> t3k-busy: false;
 
     // Publishing the current preset
     in-out property <bool> publish-open: false;
@@ -88,6 +99,8 @@ export global RigsOnline {
     callback link();
     callback cancel-link();
     callback unlink();
+    callback open-account();                     // the openrig.eu card in Settings
+    callback show-t3k(bool);
     callback open-publish();
     callback publish();
 }
@@ -326,7 +339,7 @@ export component RigsOnlinePane inherits Rectangle {
                 font-size: Theme.font-small;
                 clicked => {
                     RigsOnline.link-error = "";
-                    RigsOnline.account-open = true;
+                    RigsOnline.open-account();
                 }
             }
         }
@@ -446,7 +459,7 @@ export component RigsOnlinePane inherits Rectangle {
 }
 
 // The screens of openrig.eu over the whole Rigs panel: one rig, the
-// account link, publishing, and the keyboard
+// publishing, and the keyboard
 export component RigsOnlineOverlays inherits Rectangle {
     private property <[string]> style-ids: ["", "clean", "crunch", "rock", "metal", "blues", "jazz", "funk", "country", "ambient", "acoustic", "bass", "other"];
     private property <[string]> style-names: ["All", "Clean", "Crunch", "Rock", "Metal", "Blues", "Jazz", "Funk", "Country", "Ambient", "Acoustic", "Bass", "Other"];
@@ -587,165 +600,6 @@ export component RigsOnlineOverlays inherits Rectangle {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    // ---------------- Account link ----------------
-    if RigsOnline.account-open: Rectangle {
-        background: Theme.scrim;
-        TouchArea {
-            clicked => {
-                if RigsOnline.link-status != "waiting" {
-                    RigsOnline.account-open = false;
-                }
-            }
-        }
-
-        Card {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: min(parent.width - 2 * Theme.space-lg, 640px);
-            height: 280px;
-            background: Theme.surface-raised;
-            TouchArea { }
-
-            VerticalLayout {
-                padding: Theme.space-lg;
-                spacing: Theme.space-md;
-
-                HorizontalLayout {
-                    spacing: Theme.space-md;
-                    Text {
-                        horizontal-stretch: 1;
-                        text: root.linked ? "Linked to " + RigsOnline.site : "Link this pedalboard";
-                        color: Theme.text-primary;
-                        font-size: Theme.font-title;
-                        font-weight: Theme.weight-semibold;
-                        vertical-alignment: center;
-                    }
-                    if RigsOnline.link-status != "waiting": Button {
-                        horizontal-stretch: 0;
-                        icon: "close";
-                        variant: "ghost";
-                        clicked => {
-                            RigsOnline.account-open = false;
-                        }
-                    }
-                }
-
-                if RigsOnline.link-status == "signed-out" || RigsOnline.link-status == "starting": VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: Theme.space-md;
-                    Text {
-                        text: "Link it to your " + RigsOnline.site + " account to see your favourites here and publish your presets. Browsing and installing rigs need no account.";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        Button {
-                            icon: "plug";
-                            text: RigsOnline.link-status == "starting" ? "Asking for a code…" : "Link this pedalboard";
-                            variant: "primary";
-                            enabled: RigsOnline.link-status == "signed-out";
-                            clicked => {
-                                RigsOnline.link();
-                            }
-                        }
-                    }
-                }
-
-                if RigsOnline.link-status == "waiting": HorizontalLayout {
-                    vertical-stretch: 1;
-                    spacing: Theme.space-xl;
-                    Rectangle {
-                        width: 152px;
-                        height: 152px;
-                        border-radius: Theme.radius-md;
-                        background: white;
-                        Image {
-                            width: 140px;
-                            height: 140px;
-                            source: RigsOnline.link-qr;
-                            image-rendering: pixelated;
-                        }
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        spacing: Theme.space-xs;
-                        Text {
-                            text: "Scan the QR code with your phone, or go to";
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-small;
-                        }
-                        Text {
-                            text: RigsOnline.link-url;
-                            color: Theme.accent;
-                            font-size: Theme.font-body;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: "and enter the code";
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-small;
-                        }
-                        Text {
-                            text: RigsOnline.user-code;
-                            color: Theme.text-primary;
-                            font-size: Theme.font-display;
-                            font-weight: Theme.weight-bold;
-                            letter-spacing: 3px;
-                        }
-                        HorizontalLayout {
-                            spacing: Theme.space-md;
-                            Text {
-                                horizontal-stretch: 1;
-                                text: "Waiting for approval…";
-                                color: Theme.text-muted;
-                                font-size: Theme.font-small;
-                                vertical-alignment: center;
-                            }
-                            Button {
-                                text: "Cancel";
-                                variant: "ghost";
-                                clicked => {
-                                    RigsOnline.cancel-link();
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if root.linked: VerticalLayout {
-                    vertical-stretch: 1;
-                    spacing: Theme.space-md;
-                    Text {
-                        text: "Signed in as @" + RigsOnline.login + ". Unlinking revokes this pedalboard's access; your rigs and favourites stay on the site.";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                        wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        alignment: start;
-                        Button {
-                            text: "Unlink";
-                            variant: "danger";
-                            clicked => {
-                                RigsOnline.unlink();
-                            }
-                        }
-                    }
-                }
-
-                if RigsOnline.link-error != "": Text {
-                    text: RigsOnline.link-error;
-                    color: Theme.danger;
-                    font-size: Theme.font-small;
-                    wrap: word-wrap;
                 }
             }
         }

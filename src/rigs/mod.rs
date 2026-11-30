@@ -11,6 +11,8 @@
 //! Rigs live in `<data>/rigs`; the USB drives (`crate::drives`) are
 //! listed too.
 
+#[cfg(feature = "rigs-online")]
+pub mod detect;
 pub mod export;
 pub mod import;
 #[cfg(feature = "rigs-online")]

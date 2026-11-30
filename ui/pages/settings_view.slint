@@ -6,6 +6,7 @@ import { Tone3000Logo } from "../components/tone3000_brand.slint";
 import { Features } from "../features.slint";
 import { RemoteCard, RemoteControl } from "../remote.slint";
 import { Backup, BackupCard, BackupPanel } from "backup_view.slint";
+import { RigsOnline } from "rigs_online.slint";
 
 // Signal strength as four bars
 component SignalBars inherits Rectangle {
@@ -43,8 +44,9 @@ export component SettingRow inherits HorizontalLayout {
 }
 
 // Settings page, the settings used most first: Wi-Fi, audio, display, scenes, MIDI, remote control,
-// TONE3000 Connect (links a tone3000.com account with the OAuth device flow: code + QR on
-// screen, approval on a phone), processing, and last the entry of the Hardware page.
+// the openrig.eu account (device flow: code + QR on screen, approval on a phone; then the
+// board's hardware and the TONE3000 link of the profile), TONE3000 Connect (links a
+// tone3000.com account with the same kind of flow), processing, and last the entry of the Hardware page.
 // Routing and Updates / About have their own place in the ⋮ menu.
 export component SettingsView inherits Rectangle {
     // Wi-Fi
@@ -1040,6 +1042,301 @@ export component SettingsView inherits Rectangle {
                 encoder-index: root.encoder-index;
                 reveal(y, h) => {
                     root.reveal-at(y, h);
+                }
+            }
+
+            // ---------------------------------------------- openrig.eu
+            if RigsOnline.available: orc-card := Card {
+                // The Rigs page's account button lands here while the cards
+                // above still fill in (Wi-Fi networks…): keep the card in sight
+                // for a moment, until they settled
+                property <bool> landed: root.encoder-what == "orc-link" || root.encoder-what == "orc-cancel"
+                    || root.encoder-what == "orc-t3k"
+                    || root.encoder-what == "orc-keep" || root.encoder-what == "orc-unlink";
+                property <int> settle-ticks: 0;
+                changed landed => {
+                    if (self.landed) {
+                        self.settle-ticks = 8;
+                    }
+                }
+                init => {
+                    if (self.landed) {
+                        self.settle-ticks = 8;
+                    }
+                }
+                // The card grows (QR code, the board's result): keep it in sight
+                property <string> status: RigsOnline.link-status + "/" + RigsOnline.board-status;
+                changed status => {
+                    if (self.landed) {
+                        self.settle-ticks = 2;
+                    }
+                }
+                Timer {
+                    interval: 250ms;
+                    running: orc-card.settle-ticks > 0;
+                    triggered => {
+                        orc-card.settle-ticks -= 1;
+                        if (orc-card.landed) {
+                            root.reveal-at(orc-card.absolute-position.y, orc-card.height);
+                        } else {
+                            orc-card.settle-ticks = 0;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    padding: Theme.space-lg;
+                    spacing: Theme.space-md;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-md;
+                        Icon {
+                            name: "share";
+                            size: 22px;
+                            color: Theme.accent;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: RigsOnline.site;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-title;
+                            font-weight: Theme.weight-semibold;
+                            vertical-alignment: center;
+                        }
+                        if RigsOnline.link-status == "linked": Rectangle {
+                            width: orc-badge.preferred-width + 2 * Theme.space-md;
+                            height: 26px;
+                            border-radius: Theme.radius-sm;
+                            background: Theme.success-soft;
+                            orc-badge := Text {
+                                text: "Linked";
+                                color: Theme.success;
+                                font-size: Theme.font-caption;
+                                font-weight: Theme.weight-bold;
+                            }
+                        }
+                    }
+
+                    // --- Not linked
+                    if RigsOnline.link-status == "signed-out" || RigsOnline.link-status == "starting": HorizontalLayout {
+                        property <bool> focused: root.encoder-what == "orc-link";
+                        changed focused => {
+                            if (self.focused) {
+                                root.reveal-at(self.absolute-position.y, self.height);
+                            }
+                        }
+                        spacing: Theme.space-md;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Link this pedalboard to your " + RigsOnline.site + " account to see your favourite rigs, publish your presets and keep your board up to date. Browsing and installing rigs need no account.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-small;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            horizontal-stretch: 0;
+                            icon: "plug";
+                            text: RigsOnline.link-status == "starting" ? "Asking for a code…" : "Link";
+                            variant: "primary";
+                            enabled: RigsOnline.link-status == "signed-out";
+                            focused: root.encoder-what == "orc-link";
+                            clicked => {
+                                RigsOnline.link-error = "";
+                                RigsOnline.link();
+                            }
+                        }
+                    }
+
+                    // --- Waiting for approval: QR + code
+                    if RigsOnline.link-status == "waiting": HorizontalLayout {
+                        spacing: Theme.space-xl;
+                        Rectangle {
+                            width: 152px;
+                            height: 152px;
+                            border-radius: Theme.radius-md;
+                            background: white;
+                            Image {
+                                width: 140px;
+                                height: 140px;
+                                source: RigsOnline.link-qr;
+                                image-rendering: pixelated;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: Theme.space-xs;
+                            Text {
+                                text: "Scan the QR code with your phone, or go to";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                            }
+                            Text {
+                                text: RigsOnline.link-url;
+                                color: Theme.accent;
+                                font-size: Theme.font-body;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: "and enter the code";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                            }
+                            Text {
+                                text: RigsOnline.user-code;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-display;
+                                font-weight: Theme.weight-bold;
+                                letter-spacing: 3px;
+                            }
+                            HorizontalLayout {
+                                property <bool> focused: root.encoder-what == "orc-cancel";
+                                changed focused => {
+                                    if (self.focused) {
+                                        root.reveal-at(self.absolute-position.y, self.height);
+                                    }
+                                }
+                                spacing: Theme.space-md;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: "Waiting for approval…";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-small;
+                                    vertical-alignment: center;
+                                }
+                                Button {
+                                    text: "Cancel";
+                                    variant: "ghost";
+                                    focused: root.encoder-what == "orc-cancel";
+                                    clicked => {
+                                        RigsOnline.cancel-link();
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // --- Linked: the board's hardware, the TONE3000 link, unlink
+                    if RigsOnline.link-status == "linked": VerticalLayout {
+                        spacing: Theme.space-md;
+                        Text {
+                            text: "Signed in as @" + RigsOnline.login;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-body;
+                            font-weight: Theme.weight-semibold;
+                        }
+
+                        if RigsOnline.board-available: VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: "MY BOARD";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                                letter-spacing: 0.8px;
+                            }
+                            Text {
+                                text: RigsOnline.board-status == "sending" ? "Sending what this pedalboard is made of…"
+                                    : RigsOnline.board-status == "retry" ? "Not sent yet: trying again later."
+                                    : RigsOnline.board-message != "" ? RigsOnline.board-message
+                                    : "Your board on " + RigsOnline.site + " lists this hardware once it is sent.";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                                wrap: word-wrap;
+                            }
+                            if RigsOnline.board-when != "" && RigsOnline.board-status != "sending": Text {
+                                text: RigsOnline.board-when;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                            }
+                        }
+
+                        if root.t3k-status == "connected" || RigsOnline.t3k-shown: HorizontalLayout {
+                            property <bool> focused: root.encoder-what == "orc-t3k";
+                            changed focused => {
+                                if (self.focused) {
+                                    root.reveal-at(self.absolute-position.y, self.height);
+                                }
+                            }
+                            spacing: Theme.space-md;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: "Show my TONE3000 profile";
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-body;
+                                }
+                                Text {
+                                    text: root.t3k-status == "connected"
+                                        ? "Your " + RigsOnline.site + " profile links to tone3000.com/" + root.t3k-username + "."
+                                        : "Connect TONE3000 below to change it.";
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-small;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Toggle {
+                                checked: RigsOnline.t3k-shown;
+                                enabled: !RigsOnline.t3k-busy && (root.t3k-status == "connected" || RigsOnline.t3k-shown);
+                                focused: root.encoder-what == "orc-t3k";
+                                toggled(on) => {
+                                    RigsOnline.show-t3k(on);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            property <bool> focused: root.encoder-what == "orc-keep" || root.encoder-what == "orc-unlink";
+                            changed focused => {
+                                if (self.focused) {
+                                    root.reveal-at(self.absolute-position.y, self.height);
+                                }
+                            }
+                            spacing: Theme.space-md;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: "Unlinking revokes this pedalboard's access; your rigs, favourites and board stay on the site.";
+                                color: Theme.text-muted;
+                                font-size: Theme.font-caption;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                            }
+                            if !RigsOnline.confirm-unlink: Button {
+                                text: "Unlink";
+                                variant: "danger";
+                                focused: root.encoder-what == "orc-unlink";
+                                clicked => {
+                                    RigsOnline.confirm-unlink = true;
+                                }
+                            }
+                            if RigsOnline.confirm-unlink: Button {
+                                text: "Cancel";
+                                focused: root.encoder-what == "orc-keep";
+                                clicked => {
+                                    RigsOnline.confirm-unlink = false;
+                                }
+                            }
+                            if RigsOnline.confirm-unlink: Button {
+                                text: "Unlink";
+                                variant: "solid-danger";
+                                focused: root.encoder-what == "orc-unlink";
+                                clicked => {
+                                    RigsOnline.confirm-unlink = false;
+                                    RigsOnline.unlink();
+                                }
+                            }
+                        }
+                    }
+
+                    if RigsOnline.link-error != "": Text {
+                        text: RigsOnline.link-error;
+                        color: Theme.danger;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
                 }
             }
 

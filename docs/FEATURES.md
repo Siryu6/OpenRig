@@ -277,7 +277,12 @@ What OpenRig does, in more technical detail than the
   new preset. Files live in `<data>/rigs` and on USB drives (the OpenRig
   OS mounts them when plugged in; **Eject** before pulling them out). The
   **openrig.eu** tab browses, installs, favourites and publishes rigs on
-  the community site, with the pedalboard linked to an account by a code.
+  the community site, with the pedalboard linked to an account by a code
+  in **Settings → openrig.eu**. Linking fills your board on the site
+  with the hardware the pedalboard finds (USB devices, sound cards,
+  screen, computer model), and keeps it in step on its own after a
+  hardware change or an app update. With TONE3000 connected, a switch links
+  your TONE3000 profile from your openrig.eu profile.
   See [RIGS.md](RIGS.md).
 - **Live page**: 8 switch tiles in Stomp (block on/off, assignable),
   Scenes or Setlist mode, tempo display with TAP. A stomp switch can also

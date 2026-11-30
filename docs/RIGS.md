@@ -74,11 +74,14 @@ above) and **openrig.eu**, the community site. Builds without the
   pedalboard already has it). **Install** downloads the `.openrig` file
   and runs it through the same import as a file (plan, store, TONE3000,
   new preset), with its progress and errors.
-- **Link**: the account button shows a code and a QR code for
-  `openrig.eu/link`. Approve it on the site, signed in, and the
-  pedalboard shows **Signed in as @login**. The code expires after a few
-  minutes; **Cancel** stops waiting. **Unlink** revokes the token on the
-  site and deletes it here.
+- **Link**: the account lives in **Settings → openrig.eu**, a card like
+  the TONE3000 one, just above it; the account button of the tab opens
+  it. **Link** shows a code and a QR code of `openrig.eu/link?code=…`
+  (`verification_uri_complete`): the site asks to sign in or sign up if
+  needed, then to approve. The card then shows **Signed in as @login**. The code
+  expires after a few minutes; **Cancel** stops waiting. **Unlink** (then
+  **Unlink** again to confirm) revokes the token on the site and deletes
+  it here.
 - When linked, **My favourites** lists your favourite rigs (tap one, then
   **Install**), and **Add to favourites** on a rig detail adds it (tap
   **Favourite** again to remove it). The detail asks the site whether
@@ -94,6 +97,60 @@ above) and **openrig.eu**, the community site. Builds without the
   512 KiB at most (`MAX_PUBLISH_BYTES`); a larger one is refused before
   upload. Items only this pedalboard has (`local` sources below)
   cannot be had by others, so they block publishing and are listed.
+
+### My board (Linux)
+
+The site keeps a page per board: what it is built from (computer, sound
+card, screen, MIDI controllers…). The pedalboard can fill in the parts it
+sees itself (`src/rigs/detect.rs`), read from sysfs and procfs only:
+
+| Kind | Read from | Value | Label |
+|---|---|---|---|
+| `dt` | `/proc/device-tree/model` | the model (`Raspberry Pi 5 Model B Rev 1.0`) | |
+| `dmi` | `/sys/class/dmi/id/sys_vendor`, `product_name` | vendor + product | `product_version` unless a placeholder |
+| `usb` | `/sys/bus/usb/devices/*/idVendor`, `idProduct` | `1397:0508` | manufacturer + product strings |
+| `alsa` | `/proc/asound/cards` | the card's short name | its long name |
+| `edid` | `/sys/class/drm/*/edid` of connected outputs | `gsm:5b09` (PNP id + product code) | the monitor name |
+
+Hubs and root hubs are left out, and so are the cards a part already
+names (USB audio, HDMI audio, the Pi's own audio). The site matches these
+identifiers to the parts of its hardware list and shows each part's
+display name. An identifier it does not know shows raw on the board (the
+label and the identifier) until the owner names it on the site
+(**Register hardware** in the board settings, the report's `review_url`)
+or a moderator does. Other systems find nothing and the section is hidden.
+
+The site makes a board ("<login>'s board", renamed at will) when a
+pedalboard is linked; linking is the user's go for the pedalboard to
+keep that board in step on its own (`POST /api/v1/me/hardware`), with
+no button:
+
+- The hardware is read every 5 s and counts once three reads in a row
+  agree (~10 s), so a hub's devices arriving one by one make one report.
+- It is sent when linked and it differs, labels aside, from what was
+  sent last, or when that was sent by another version of the app (an
+  update reports once more). What was sent is kept in
+  `<data>/board_hardware.json`: identifiers, time, board address, app
+  version (missing in files from before: counted as changed) and the
+  result line; deleted on unlink.
+- A failure (no network, 429) is retried quietly after 1, 2, 4… minutes,
+  up to an hour (at least 20 minutes after a 429); the card says "Not
+  sent yet: trying again later". A 401 unlinks. Never a popup.
+
+The card shows the last result line and when it was sent: how many
+parts the site recognised and, with identifiers it does not know, "N
+not named yet: name them on" the board settings address, otherwise the
+board's address. An account without a board (`applied: false`, a site
+before boards were made at link time) is told to add it on the site,
+where the parts found are proposed.
+
+### TONE3000 on the profile
+
+With TONE3000 connected too, **Show my TONE3000 profile** puts a link to
+`tone3000.com/<username>` on the openrig.eu profile (`PUT` /
+`DELETE /api/v1/me/tone3000`); the switch starts from what the site says
+(`GET /me`, `tone3000`). A site without these endpoints answers 404 and
+the card says it does not support this yet.
 
 The account is kept in `<data>/openrig.json`, readable by its owner only
 (mode 0600 on Linux and macOS), and the token is never logged. A 401 from

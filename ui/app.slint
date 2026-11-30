@@ -131,8 +131,14 @@ export component App inherits Window {
     private property <int> remote-start: root.netmidi-available ? root.netmidi-device-start + root.netmidi-devices.length
         : root.netmidi-start;
     private property <int> remote-lead: RemoteControl.headless ? 0 : 1;
-    private property <int> t3k-start: root.remote-start + (!RemoteControl.available ? 0
+    private property <int> orc-start: root.remote-start + (!RemoteControl.available ? 0
         : root.remote-lead + (RemoteControl.enabled ? (RemoteControl.hotspot != "" ? 3 : 0) + 2 : 0));
+    // The openrig.eu card: Link or Cancel; once linked, the TONE3000 toggle and
+    // Unlink (Cancel + Unlink to confirm)
+    private property <bool> orc-t3k-shown: root.t3k-status == "connected" || RigsOnline.t3k-shown;
+    private property <int> t3k-start: root.orc-start + (!RigsOnline.available ? 0
+        : RigsOnline.link-status != "linked" ? 1
+        : (root.orc-t3k-shown ? 1 : 0) + (RigsOnline.confirm-unlink ? 2 : 1));
     private property <int> dsp-start: root.t3k-start + (!root.t3k-available ? 0
         : root.t3k-status == "signed-out" || root.t3k-status == "starting" ? 2
         : root.t3k-status == "waiting" ? 1
@@ -151,6 +157,23 @@ export component App inherits Window {
     private property <bool> t3k-editing-key: false;
     private property <string> t3k-key-draft: "";
     private property <bool> t3k-confirm-disconnect: false;
+    // Where the encoder lands on the next view change (-1: the first stop)
+    private property <int> focus-after-view: -1;
+    // Settings opened on the openrig.eu card: the stops above it fill in
+    // (Wi-Fi networks, MIDI devices…) and move it; follow it for a moment
+    private property <bool> follow-orc: false;
+    changed orc-start => {
+        if (root.follow-orc && root.current-view == View.settings) {
+            root.page-focus = root.orc-start;
+        }
+    }
+    follow-orc-timer := Timer {
+        interval: 3s;
+        running: root.follow-orc;
+        triggered => {
+            root.follow-orc = false;
+        }
+    }
     // A keyboard of the Settings is open: its text field has the focus
     private property <bool> settings-typing: root.wifi-password-ssid != "" || root.netmidi-renaming
         || root.t3k-editing-key || RemoteControl.editing;
@@ -669,6 +692,12 @@ export component App inherits Window {
     // The strip's list fields, by touch or encoder: a block setting, and
     // the model (row 0 opens the editor's model picker, the others load a
     // preset of the loaded tone)
+    // Settings, the encoder on the openrig.eu card (from the Rigs page's account button)
+    public function open-openrig-account() {
+        root.focus-after-view = root.orc-start;
+        root.follow-orc = true;
+        root.current-view = View.settings;
+    }
     public function strip-setting-picked(preset: int) {
         root.apply-block-setting(root.selected-instance-id, preset);
     }
@@ -936,7 +965,7 @@ export component App inherits Window {
             }
             return { what: "netmidi-remove", index: i - root.netmidi-device-start };
         }
-        if (i < root.t3k-start) {
+        if (i < root.orc-start) {
             let r = i - root.remote-start - root.remote-lead;
             let hotspot = RemoteControl.hotspot != "" ? 3 : 0;
             if (r < 0) {
@@ -946,6 +975,17 @@ export component App inherits Window {
                 return { what: "remote-hotspot", index: r };
             }
             return { what: r == hotspot ? "remote-password" : "remote-sign-out", index: 0 };
+        }
+        if (i < root.t3k-start) {
+            if (RigsOnline.link-status != "linked") {
+                return { what: RigsOnline.link-status == "waiting" ? "orc-cancel" : "orc-link", index: 0 };
+            }
+            let t = i - root.orc-start - (root.orc-t3k-shown ? 1 : 0);
+            return {
+                what: t < 0 ? "orc-t3k"
+                    : RigsOnline.confirm-unlink && t == 0 ? "orc-keep" : "orc-unlink",
+                index: 0
+            };
         }
         if (i < root.dsp-start) {
             let r = i - root.t3k-start;
@@ -1088,6 +1128,28 @@ export component App inherits Window {
                 // On Cancel, the confirmation one stop further
                 root.t3k-confirm-disconnect = true;
             }
+        } else if (s.what == "orc-link") {
+            if (RigsOnline.link-status == "signed-out") {
+                RigsOnline.link-error = "";
+                RigsOnline.link();
+            }
+        } else if (s.what == "orc-cancel") {
+            RigsOnline.cancel-link();
+        } else if (s.what == "orc-t3k") {
+            if (!RigsOnline.t3k-busy && (root.t3k-status == "connected" || RigsOnline.t3k-shown)) {
+                RigsOnline.show-t3k(!RigsOnline.t3k-shown);
+            }
+        } else if (s.what == "orc-keep") {
+            RigsOnline.confirm-unlink = false;
+        } else if (s.what == "orc-unlink") {
+            if (RigsOnline.confirm-unlink) {
+                RigsOnline.confirm-unlink = false;
+                root.page-focus = root.orc-start;
+                RigsOnline.unlink();
+            } else {
+                // On Cancel, the confirmation one stop further
+                RigsOnline.confirm-unlink = true;
+            }
         } else if (s.what == "hardware") {
             root.current-view = View.hardware;
         } else if (s.what != "") {
@@ -1197,7 +1259,8 @@ export component App inherits Window {
         root.adjusting = false;
         root.add-focused = false;
         root.arranging = false;
-        root.page-focus = 0;
+        root.page-focus = max(0, root.focus-after-view);
+        root.focus-after-view = -1;
         root.system-picker = -1;
         // What Settings had open goes with it
         root.wifi-open-ssid = "";
@@ -1206,6 +1269,7 @@ export component App inherits Window {
         root.netmidi-renaming = false;
         root.t3k-editing-key = false;
         root.t3k-confirm-disconnect = false;
+        RigsOnline.confirm-unlink = false;
         // Learning only makes sense in the block editor
         if (root.current-view != View.editor && root.midi-learning) {
             root.midi-learn-toggled(false);
@@ -2488,6 +2552,10 @@ export component App inherits Window {
                         && (root.settings-stop.what == "t3k-keep" || root.settings-stop.what == "t3k-disconnect")) {
                     root.t3k-confirm-disconnect = false;
                     root.page-focus = root.t3k-start;
+                } else if (root.current-view == View.settings && RigsOnline.confirm-unlink
+                        && (root.settings-stop.what == "orc-keep" || root.settings-stop.what == "orc-unlink")) {
+                    RigsOnline.confirm-unlink = false;
+                    root.page-focus = root.orc-start;
                 } else if (root.adjusting) {
                     root.set-page-value(root.adjust-from);
                     root.adjusting = false;
