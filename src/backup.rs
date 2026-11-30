@@ -920,6 +920,7 @@ mod tests {
     fn sample(dir: &Path) {
         put(dir, "session.json", br#"{"preset":"Lead"}"#);
         put(dir, "routing.json", b"{}");
+        put(dir, "eq-profiles.json", br#"{"profiles":[]}"#);
         put(dir, "hardware.json", b"{}");
         put(dir, "presets/Lead.json", b"{\"name\":\"Lead\"}");
         put(dir, "presets/Clean.json", b"{\"name\":\"Clean\"}");
