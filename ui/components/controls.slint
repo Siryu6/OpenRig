@@ -230,7 +230,9 @@ export component Badge inherits Rectangle {
 // ---------------------------------------------------------------------------
 export component Chip inherits Rectangle {
     in property <string> text;
+    in property <string> icon;                    // optional, before the text
     in property <bool> selected: false;
+    in property <bool> focused: false;            // the encoder is on it
     callback clicked();
 
     min-height: Theme.touch-target;
@@ -242,6 +244,15 @@ export component Chip inherits Rectangle {
     HorizontalLayout {
         padding-left: Theme.space-lg;
         padding-right: Theme.space-lg;
+        spacing: Theme.space-xs;
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                size: 16px;
+                color: root.selected ? Theme.accent : Theme.text-secondary;
+            }
+        }
         Text {
             text: root.text;
             color: root.selected ? Theme.accent : Theme.text-secondary;
@@ -256,6 +267,10 @@ export component Chip inherits Rectangle {
         clicked => {
             root.clicked();
         }
+    }
+
+    if root.focused: FocusHighlight {
+        radius: root.border-radius;
     }
 }
 

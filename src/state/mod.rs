@@ -1,4 +1,5 @@
 pub mod app_state;
+pub mod favorites;
 pub mod midi_map;
 pub mod param_layout;
 pub mod scenes;

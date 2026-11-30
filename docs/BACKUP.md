@@ -50,7 +50,7 @@ with models and plugins, use a USB drive.
 
 | Part | Files in `<data>` | In a backup |
 |---|---|---|
-| Settings | `session.json`, `routing.json`, `eq-profiles.json`, `hardware.json`, `network-midi.json`, `param-layout.json` | Always |
+| Settings | `session.json`, `routing.json`, `eq-profiles.json`, `hardware.json`, `network-midi.json`, `param-layout.json`, `favorite-blocks.json` | Always |
 | Presets | `presets/`, `block-presets/` (block settings) | Always |
 | Setlists | `scenes/` | Always |
 | Rigs | `rigs/` | Always |

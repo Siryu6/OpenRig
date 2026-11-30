@@ -97,6 +97,7 @@ impl Part {
             Part::Settings => &[
                 "session.json",
                 "param-layout.json",
+                "favorite-blocks.json",
                 "hardware.json",
                 "routing.json",
                 "eq-profiles.json",

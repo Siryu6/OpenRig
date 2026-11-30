@@ -41,6 +41,13 @@ What OpenRig does, in more technical detail than the
   closes the page; the arrows move through the results and Return adds the
   one in focus, the first match after typing. With no match, the page says
   so and offers to search the store for the same text.
+  The star of a row makes the effect a favorite; the **Favorites** chip,
+  next to All, shows only those (the encoder reaches it by turning back
+  past the first row; a press switches between Favorites and All).
+  Favorites belong to the pedalboard, not to a preset: they are kept by
+  effect URI in `<data>/favorite-blocks.json` (in the Settings part of a
+  backup). A favorite whose plugin is no longer installed is not shown,
+  and comes back if the plugin is installed again.
 - **Plugin views**: above an LV2 block's controls, the editor draws an EQ's
   response, a compressor's level curve or a delay's echoes (each with its
   fading tail, over the beats of the tempo), with points to drag, over the sound measured in and out of that block (spectrum, levels).

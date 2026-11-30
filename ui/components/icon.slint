@@ -13,7 +13,7 @@ export component Icon {
 
     // Icons drawn as solid shapes instead of outlines
     private property <bool> filled: root.name == "play" || root.name == "stop" || root.name == "record"
-        || root.name == "menu" || root.name == "dot";
+        || root.name == "menu" || root.name == "dot" || root.name == "star-filled";
 
     Path {
         width: 100%;
@@ -32,6 +32,7 @@ export component Icon {
             root.name == "tuner" ? "M3.5 17 A8.5 8.5 0 0 1 20.5 17 M12 17 L16 10 M3 20 H21" :
             root.name == "looper" ? "M17 3 L20 6 L17 9 M4 12 V11 Q4 6 9 6 H20 M7 21 L4 18 L7 15 M20 12 V13 Q20 18 15 18 H4" :
             root.name == "menu" ? "M10.5 5 A1.5 1.5 0 1 0 13.5 5 A1.5 1.5 0 1 0 10.5 5 Z M10.5 12 A1.5 1.5 0 1 0 13.5 12 A1.5 1.5 0 1 0 10.5 12 Z M10.5 19 A1.5 1.5 0 1 0 13.5 19 A1.5 1.5 0 1 0 10.5 19 Z" :
+            root.name == "star" || root.name == "star-filled" ? "M12 3.5 L14.6 9 L20.5 9.6 L16.1 13.6 L17.3 19.5 L12 16.5 L6.7 19.5 L7.9 13.6 L3.5 9.6 L9.4 9 Z" :
             root.name == "dot" ? "M8 12 A4 4 0 1 0 16 12 A4 4 0 1 0 8 12 Z" :
             root.name == "back" ? "M15 5 L8 12 L15 19" :
             root.name == "chevron-right" ? "M9 5 L16 12 L9 19" :
