@@ -542,54 +542,57 @@ fn manifest_of<R: Read>(mut entry: tar::Entry<R>) -> Result<Manifest> {
         .context("Not a backup file")?;
     let mut manifest: Manifest =
         serde_json::from_slice(&json).map_err(|e| anyhow!("Unreadable manifest: {e}"))?;
-    let skipped: Vec<String> = manifest
-        .files
-        .iter()
-        .filter(|f| unknown(f))
-        .cloned()
-        .collect();
-    if !skipped.is_empty() {
+    let left_out = check_manifest(&mut manifest)?;
+    if !left_out.is_empty() {
         warn!(
             app_version = %manifest.app_version,
-            files = ?skipped,
+            files = ?left_out,
             "Backup files this version does not know: not restored"
         );
-        manifest.files.retain(|f| !unknown(f));
     }
-    check_manifest(&manifest)?;
     Ok(manifest)
 }
 
-/// A file a newer OpenRig added to its backups (a new settings file or
-/// folder): a safe path outside every part and never a secret. A restore
-/// leaves it out rather than refusing the whole backup.
-fn unknown(path: &str) -> bool {
-    is_safe_relative_path(path)
-        && top(path).is_some_and(|first| !EXCLUDED.contains(&first) && Part::of(first).is_none())
-}
-
-fn check_manifest(manifest: &Manifest) -> Result<()> {
+/// Check a manifest; the files it lists that this version does not know
+/// (see [`Restore::LeaveOut`]) are taken out of it and returned
+fn check_manifest(manifest: &mut Manifest) -> Result<Vec<String>> {
     if manifest.format == 0 || manifest.format > FORMAT {
         bail!(
             "Made by a newer OpenRig ({}): update this one first",
             manifest.app_version
         );
     }
+    let mut left_out = Vec::new();
+    let mut files = Vec::with_capacity(manifest.files.len());
+    for path in std::mem::take(&mut manifest.files) {
+        match restore_of(&path, &manifest.parts)? {
+            Restore::Take => files.push(path),
+            Restore::LeaveOut => left_out.push(path),
+        }
+    }
+    manifest.files = files;
     if manifest.files.len() > MAX_FILES {
         bail!("The backup holds too many files");
     }
     if manifest.parts.is_empty() {
         bail!("The backup holds nothing");
     }
-    for path in &manifest.files {
-        allowed(path, &manifest.parts)?;
-    }
-    Ok(())
+    Ok(left_out)
 }
 
-/// A path of the archive: plain, relative, in one of the parts declared,
-/// never a secret
-fn allowed(path: &str, parts: &[Part]) -> Result<()> {
+/// What a restore does with a path of the archive
+#[derive(Debug, PartialEq, Eq)]
+enum Restore {
+    /// In one of the parts the backup declares
+    Take,
+    /// In no part this version knows: a file or folder a newer OpenRig
+    /// added to its backups, left out rather than refusing the whole backup
+    LeaveOut,
+}
+
+/// What a restore does with `path`; an error refuses the backup: an
+/// unsafe path, a secret, or a file of a part the backup does not declare
+fn restore_of(path: &str, parts: &[Part]) -> Result<Restore> {
     if !is_safe_relative_path(path) {
         bail!("Unsafe path in the backup: {}", path.escape_debug());
     }
@@ -598,8 +601,9 @@ fn allowed(path: &str, parts: &[Part]) -> Result<()> {
         bail!("The backup holds a file it must not: {first}");
     }
     match Part::of(first) {
-        Some(part) if parts.contains(&part) => Ok(()),
-        _ => bail!("Unexpected file in the backup: {}", path.escape_debug()),
+        Some(part) if parts.contains(&part) => Ok(Restore::Take),
+        Some(_) => bail!("Unexpected file in the backup: {}", path.escape_debug()),
+        None => Ok(Restore::LeaveOut),
     }
 }
 
@@ -677,9 +681,7 @@ fn unpack(staging: &Path, archive: impl Read) -> Result<Manifest> {
         match entry.header().entry_type() {
             tar::EntryType::Regular | tar::EntryType::Continuous => {}
             tar::EntryType::Directory => {
-                if !unknown(&path) {
-                    allowed(&path, &manifest.parts)?;
-                }
+                restore_of(&path, &manifest.parts)?;
                 continue;
             }
             other => bail!(
@@ -687,8 +689,8 @@ fn unpack(staging: &Path, archive: impl Read) -> Result<Manifest> {
                 path.escape_debug()
             ),
         }
-        if unknown(&path) && !expected.contains(path.as_str()) {
-            // Left out of the manifest above: read past it
+        if restore_of(&path, &manifest.parts)? == Restore::LeaveOut {
+            // Left out of the manifest too: read past it
             total += entry.size();
             if total > MAX_TOTAL_BYTES {
                 bail!("The backup is too large");
@@ -697,7 +699,6 @@ fn unpack(staging: &Path, archive: impl Read) -> Result<Manifest> {
                 .with_context(|| format!("The backup file is damaged ({path})"))?;
             continue;
         }
-        allowed(&path, &manifest.parts)?;
         if !expected.contains(path.as_str()) {
             bail!("File not in the manifest: {}", path.escape_debug());
         }
@@ -814,9 +815,9 @@ pub fn apply_pending(data_dir: &Path) -> Result<Option<Manifest>> {
         }
         return Ok(None);
     }
-    let manifest: Manifest = crate::persist::load_json(&pending.join(MANIFEST))?
+    let mut manifest: Manifest = crate::persist::load_json(&pending.join(MANIFEST))?
         .ok_or_else(|| anyhow!("Restore manifest missing"))?;
-    check_manifest(&manifest)?;
+    check_manifest(&mut manifest)?;
     let items: Vec<&str> = manifest
         .parts
         .iter()
