@@ -48,8 +48,11 @@ pub struct BlockPresets {
     dir: PathBuf,
     by_uri: BTreeMap<String, Vec<BlockPreset>>,
     /// Files read for a URI under another name (copied by hand, renamed):
-    /// replaced by the file of that URI at its next change
+    /// their settings are in `by_uri`, so the file of that URI holds them
+    /// all at its next change and they go
     strays: BTreeMap<String, Vec<PathBuf>>,
+    /// Files that could not be read: moved aside, never overwritten
+    unreadable: Vec<PathBuf>,
 }
 
 /// The name, trimmed, if it can be used
@@ -70,6 +73,18 @@ fn same_name(a: &str, b: &str) -> bool {
 
 fn sort(presets: &mut [BlockPreset]) {
     presets.sort_by_key(|p| p.name.to_lowercase());
+}
+
+/// `name`, or "name 2", "name 3"… if a setting of `presets` has it
+fn free_name(presets: &[BlockPreset], name: &str) -> String {
+    let taken = |name: &str| presets.iter().any(|p| same_name(&p.name, name));
+    if !taken(name) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|n| format!("{name} {n}"))
+        .find(|name| !taken(name))
+        .unwrap_or_default()
 }
 
 /// File name of a plugin's settings: readable, and unique by a hash of
@@ -98,57 +113,63 @@ pub fn file_name(uri: &str) -> String {
 
 impl BlockPresets {
     /// Every file of `<data_dir>/block-presets`; unreadable ones are left
-    /// out (and left on disk)
+    /// out (and left on disk). Several files of one plugin are merged, its
+    /// own file first; a name met again gets a number rather than be lost.
     pub fn load(data_dir: &Path) -> Self {
-        let dir = data_dir.join(DIR);
-        let mut by_uri: BTreeMap<String, Vec<BlockPreset>> = BTreeMap::new();
-        let mut strays: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
+        let mut presets = Self {
+            dir: data_dir.join(DIR),
+            ..Self::default()
+        };
+        let mut paths: Vec<PathBuf> = match std::fs::read_dir(&presets.dir) {
+            Ok(entries) => entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+                .collect(),
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::NotFound {
-                    warn!(dir = %dir.display(), error = %e, "Block settings unreadable");
+                    warn!(dir = %presets.dir.display(), error = %e, "Block settings unreadable");
                 }
-                return Self {
-                    dir,
-                    by_uri,
-                    strays,
-                };
+                return presets;
             }
         };
-        for path in entries.flatten().map(|e| e.path()) {
-            if path.extension().is_none_or(|ext| ext != "json") {
-                continue;
-            }
+        paths.sort();
+        let mut files = Vec::new();
+        for path in paths {
             match crate::persist::load_json::<PluginFile>(&path) {
                 Ok(Some(file)) if !file.uri.is_empty() => {
-                    if path.file_name() != Some(file_name(&file.uri).as_ref()) {
-                        strays
-                            .entry(file.uri.clone())
-                            .or_default()
-                            .push(path.clone());
-                    }
-                    let presets = by_uri.entry(file.uri).or_default();
-                    for preset in file.presets {
-                        if !presets.iter().any(|p| same_name(&p.name, &preset.name)) {
-                            presets.push(preset);
-                        }
-                    }
-                    sort(presets);
+                    let own = path.file_name() == Some(file_name(&file.uri).as_ref());
+                    files.push((!own, path, file));
                 }
                 Ok(_) => {}
-                Err(e) => warn!(
-                    path = %path.display(),
-                    error = format_args!("{e:#}"),
-                    "Block settings unreadable; left out"
-                ),
+                Err(e) => {
+                    warn!(
+                        path = %path.display(),
+                        error = format_args!("{e:#}"),
+                        "Block settings unreadable; left out"
+                    );
+                    presets.unreadable.push(path);
+                }
             }
         }
-        Self {
-            dir,
-            by_uri,
-            strays,
+        // A plugin's own file first, then the others by name
+        files.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        for (stray, path, file) in files {
+            if stray {
+                presets
+                    .strays
+                    .entry(file.uri.clone())
+                    .or_default()
+                    .push(path);
+            }
+            let list = presets.by_uri.entry(file.uri).or_default();
+            for mut preset in file.presets {
+                preset.name = free_name(list, &preset.name);
+                list.push(preset);
+            }
+            sort(list);
         }
+        presets
     }
 
     /// The settings saved for `uri`, sorted by name
@@ -164,6 +185,8 @@ impl BlockPresets {
     /// Save `preset` for `uri`, replacing the one of the same name
     pub fn save(&mut self, uri: &str, mut preset: BlockPreset) -> Result<()> {
         preset.name = clean_name(&preset.name)?;
+        // JSON has no NaN: one would make the whole file unreadable
+        preset.values.retain(|_, v| v.is_finite());
         let mut presets = self.list(uri).to_vec();
         presets.retain(|p| !same_name(&p.name, &preset.name));
         presets.push(preset);
@@ -204,6 +227,14 @@ impl BlockPresets {
     fn commit(&mut self, uri: &str, mut presets: Vec<BlockPreset>) -> Result<()> {
         sort(&mut presets);
         let path = self.dir.join(file_name(uri));
+        if let Some(i) = self.unreadable.iter().position(|p| *p == path) {
+            // Kept for a look by hand rather than replaced
+            let aside = path.with_extension("json.bad");
+            std::fs::rename(&path, &aside)
+                .map_err(|e| anyhow!("Cannot move {} aside: {e}", path.display()))?;
+            warn!(path = %aside.display(), "Unreadable block settings moved aside");
+            self.unreadable.swap_remove(i);
+        }
         if presets.is_empty() {
             match std::fs::remove_file(&path) {
                 Ok(()) => crate::persist::sync_dir(&self.dir),
@@ -330,6 +361,55 @@ mod tests {
                 ..Default::default()
             }]
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn files_under_another_name_merge_and_lose_nothing() {
+        let dir = temp();
+        let mut presets = BlockPresets::load(&dir);
+        presets.save(FX, preset("Lead", 0.1)).unwrap();
+        // A copy of an older file, renamed by hand, with a clashing name
+        std::fs::write(
+            dir.join(DIR).join("my delay.json"),
+            format!(
+                r#"{{"uri":"{FX}","presets":[{{"name":"lead","values":{{"gain":0.5}}}},{{"name":"Dub"}}]}}"#
+            ),
+        )
+        .unwrap();
+        let mut presets = BlockPresets::load(&dir);
+        let names: Vec<&str> = presets.list(FX).iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Dub", "Lead", "lead 2"]);
+        // Its own file wins the name
+        assert_eq!(presets.get(FX, "Lead").unwrap().values["gain"], 0.1);
+
+        // The next change writes them all in the plugin's file
+        presets.save(FX, preset("Slap", 0.2)).unwrap();
+        assert!(!dir.join(DIR).join("my delay.json").exists());
+        let again = BlockPresets::load(&dir);
+        assert_eq!(again.list(FX).len(), 4);
+        assert_eq!(again.get(FX, "lead 2").unwrap().values["gain"], 0.5);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_moved_aside_not_overwritten() {
+        let dir = temp();
+        std::fs::create_dir_all(dir.join(DIR)).unwrap();
+        let path = dir.join(DIR).join(file_name(FX));
+        std::fs::write(&path, "{ edited by hand").unwrap();
+        let mut presets = BlockPresets::load(&dir);
+        assert!(presets.list(FX).is_empty());
+        let mut nan = preset("Slap", 0.2);
+        nan.values.insert("time".into(), f32::NAN);
+        presets.save(FX, nan).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("json.bad")).unwrap(),
+            "{ edited by hand"
+        );
+        // Written without the value JSON cannot hold, so it reads back
+        let again = BlockPresets::load(&dir);
+        assert_eq!(again.list(FX), [preset("Slap", 0.2)]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
