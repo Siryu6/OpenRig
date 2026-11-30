@@ -111,6 +111,14 @@ sees itself (`src/rigs/detect.rs`), read from sysfs and procfs only:
 | `usb` | `/sys/bus/usb/devices/*/idVendor`, `idProduct` | `1397:0508` | manufacturer + product strings |
 | `alsa` | `/proc/asound/cards` | the card's short name | its long name |
 | `edid` | `/sys/class/drm/*/edid` of connected outputs | `gsm:5b09` (PNP id + product code) | the monitor name |
+| `dt` | enabled `/proc/device-tree` nodes named `*panel*` | their first `compatible` (`raspberrypi,7inch-dsi`) | |
+
+Display panels have no EDID: the official Raspberry Pi Touch Display
+(`raspberrypi,7inch-dsi`, overlay `vc4-kms-dsi-7inch`) and Touch Display 2
+(`raspberrypi,dsi-7inch` or `raspberrypi,dsi-5inch`, overlays
+`vc4-kms-dsi-ili9881-7inch` / `-5inch`) are read from the device tree the
+overlay sets up, as any other DSI panel. A node under a disabled one does
+not count.
 
 Hubs and root hubs are left out, and so are the cards a part already
 names (USB audio, HDMI audio, the Pi's own audio). The site matches these

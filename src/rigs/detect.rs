@@ -1,14 +1,14 @@
 //! What this pedalboard is built with, as openrig.eu can recognise it: the
 //! identifiers of its hardware (USB devices, the device-tree or DMI model,
-//! ALSA cards, screens' EDID), read from sysfs and procfs. The site maps
-//! them to the parts of its community hardware list (`POST
-//! /api/v1/me/hardware`, see `docs/RIGS.md`).
+//! ALSA cards, screens' EDID, display panels the device tree describes),
+//! read from sysfs and procfs. The site maps them to the parts of its
+//! community hardware list (`POST /api/v1/me/hardware`, see `docs/RIGS.md`).
 //!
-//! Nothing here sends anything: the owner taps "Update my board" in
-//! Settings. The identifiers last sent are kept in
-//! `<data>/board_hardware.json`, so the button shows only when the
-//! hardware changed. Linux only; elsewhere [`scan`] finds nothing and the
-//! button never shows.
+//! Nothing here sends anything: once the pedalboard is linked, the app
+//! sends the identifiers on its own when they change or when the app
+//! version does. The identifiers last sent are kept in
+//! `<data>/board_hardware.json`. Linux only; elsewhere [`scan`] finds
+//! nothing.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -29,7 +29,8 @@ const HUB_CLASS: &str = "09";
 /// One thing the pedalboard can read of a part of itself
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HardwareId {
-    /// `usb`, `dt`, `dmi`, `alsa` or `edid`
+    /// `usb`, `dt` (device-tree model or display panel), `dmi`, `alsa` or
+    /// `edid`
     pub kind: String,
     /// The identifier, as the site matches it
     pub value: String,
@@ -74,6 +75,7 @@ pub fn scan_in(root: &Path) -> Vec<HardwareId> {
     ids.extend(usb(root));
     ids.extend(alsa(root));
     ids.extend(screens(root));
+    ids.extend(panels(root));
     normalise(ids)
 }
 
@@ -101,6 +103,59 @@ fn read(path: &Path) -> String {
 fn device_tree(root: &Path) -> Option<HardwareId> {
     let model = read(&root.join("proc/device-tree/model"));
     (!model.is_empty()).then(|| HardwareId::new("dt", &model, &model))
+}
+
+/// Deepest device-tree node looked at (panels sit 1 to 3 levels down)
+const DT_DEPTH: usize = 6;
+
+/// Display panels the device tree describes, which have no EDID: the
+/// official Raspberry Pi Touch Display (`raspberrypi,7inch-dsi`, set by the
+/// `vc4-kms-dsi-7inch` overlay) and Touch Display 2
+/// (`raspberrypi,dsi-7inch` or `raspberrypi,dsi-5inch`, set by
+/// `vc4-kms-dsi-ili9881-7inch` / `-5inch`), and other DSI panels. A panel is
+/// an enabled node whose name holds `panel` (`panel_disp@1`,
+/// `dsi_panel@0`); its value is its first, most precise, compatible string.
+fn panels(root: &Path) -> Vec<HardwareId> {
+    let mut out = Vec::new();
+    find_panels(&root.join("proc/device-tree"), 0, &mut out);
+    out
+}
+
+fn find_panels(dir: &Path, depth: usize, out: &mut Vec<HardwareId>) {
+    if depth > DT_DEPTH {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        // Nodes are directories, properties files; no symlink is followed
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let node = entry.path();
+        if !enabled(&read(&node.join("status"))) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let base = name.split('@').next().unwrap_or_default();
+        if base.contains("panel") {
+            let compatible = read(&node.join("compatible"));
+            if let Some(first) = compatible
+                .split('\0')
+                .map(str::trim)
+                .find(|c| !c.is_empty())
+            {
+                out.push(HardwareId::new("dt", first, first));
+            }
+        }
+        find_panels(&node, depth + 1, out);
+    }
+}
+
+/// A device-tree `status`: absent, `okay` or `ok` is enabled
+fn enabled(status: &str) -> bool {
+    matches!(status, "" | "okay" | "ok")
 }
 
 /// Firmware placeholders that name no machine
@@ -549,6 +604,85 @@ mod tests {
         assert_eq!(ids[0].value, "HDA Intel PCH");
         assert_eq!(ids[1].value, "LENOVO 10MQS0X900");
         assert_eq!(ids[1].label, "LENOVO ThinkCentre M720q");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_the_official_touch_displays() {
+        // Touch Display: a panel at the root, behind a bridge
+        let root = temp("td1");
+        write(
+            &root,
+            "proc/device-tree/model",
+            b"Raspberry Pi 4 Model B Rev 1.5\0",
+        );
+        write(
+            &root,
+            "proc/device-tree/panel_disp@1/compatible",
+            b"raspberrypi,7inch-dsi\0simple-panel\0",
+        );
+        write(&root, "proc/device-tree/panel_disp@1/reg", &[0, 0, 0, 1]);
+        write(
+            &root,
+            "proc/device-tree/reg_bridge@1/compatible",
+            b"regulator-fixed\0",
+        );
+        let values: Vec<String> = scan_in(&root).into_iter().map(|i| i.value).collect();
+        assert_eq!(
+            values,
+            vec!["Raspberry Pi 4 Model B Rev 1.5", "raspberrypi,7inch-dsi"]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Touch Display 2: a panel under the enabled DSI host; the other
+        // host is disabled, and so is what it holds
+        let root = temp("td2");
+        write(
+            &root,
+            "proc/device-tree/soc@107c000000/dsi@7c500000/status",
+            b"okay\0",
+        );
+        write(
+            &root,
+            "proc/device-tree/soc@107c000000/dsi@7c500000/dsi_panel@0/compatible",
+            b"raspberrypi,dsi-7inch\0",
+        );
+        write(
+            &root,
+            "proc/device-tree/soc@107c000000/dsi@7c400000/status",
+            b"disabled\0",
+        );
+        write(
+            &root,
+            "proc/device-tree/soc@107c000000/dsi@7c400000/dsi_panel@0/compatible",
+            b"raspberrypi,dsi-5inch\0",
+        );
+        write(
+            &root,
+            "proc/device-tree/soc@107c000000/dsi@7c500000/dsi_panel@0/port/endpoint/remote-endpoint",
+            &[0, 0, 0, 9],
+        );
+        let ids = scan_in(&root);
+        assert_eq!(ids.len(), 1);
+        assert_eq!(
+            (ids[0].kind.as_str(), ids[0].value.as_str()),
+            ("dt", "raspberrypi,dsi-7inch")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn no_device_tree_no_panel() {
+        let root = temp("nodt");
+        assert!(panels(&root).is_empty());
+        write(&root, "proc/device-tree/panel@0/status", b"disabled\0");
+        write(
+            &root,
+            "proc/device-tree/panel@0/compatible",
+            b"some,panel\0",
+        );
+        write(&root, "proc/device-tree/panel@1/compatible", b"");
+        assert!(panels(&root).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
