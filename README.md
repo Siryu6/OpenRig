@@ -146,8 +146,8 @@ chain and outputs 1 and 2 play its left and right sides, unless
 chain; for each output or pair: the main mix, one of four sends or an input
 passed through, level, balance, mute, solo, polarity, and how a stereo
 source plays on a single output). With a single playback port, both sides
-are summed on it. The outputs are set in ⋮ →
-Routing. In the rack, a Send block copies the signal at its place to a send
+are summed on it. The outputs and their EQ are set in ⋮ →
+Routing & EQ. In the rack, a Send block copies the signal at its place to a send
 and a Return block brings an input in; see [docs/ROUTING.md](docs/ROUTING.md).
 `in_1`, `out_1` and `out_2` keep their former names as aliases
 (`guitar_in`, `out_left`, `out_right`). Without JACK, the UI still starts
