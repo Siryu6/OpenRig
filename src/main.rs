@@ -1,4 +1,19 @@
+/// Wire callback `$setter` of the app: the body runs with the app (if it
+/// still exists) and the state, and the callback's arguments
+macro_rules! on {
+    ($app:ident, $state:ident, $setter:ident, |$a:ident, $s:ident $(, $arg:ident)*| $body:block) => {{
+        let weak = $app.as_weak();
+        let state = $state.clone();
+        $app.$setter(move |$($arg),*| {
+            let Some($a) = weak.upgrade() else { return };
+            let $s: &AppState = &state;
+            $body
+        });
+    }};
+}
+
 mod backup_ui;
+mod block_settings_ui;
 mod block_sound;
 mod browser_ui;
 #[cfg(feature = "store")]
@@ -626,45 +641,7 @@ fn refresh_editor(app: &App, state: &AppState, chain: &EffectChainState) {
     app.set_selected_file_label(view.file_label.into());
     app.set_selected_file_types(view.file_types.into());
     app.set_selected_file_slots(model(file_slots(state, chain, view.instance_id)));
-    refresh_block_settings(app, state, view.instance_id);
-}
-
-/// The settings block `instance_id` can load: saved ones, then factory ones
-fn refresh_block_settings(app: &App, state: &AppState, instance_id: usize) {
-    let settings = state.block_settings(instance_id);
-    let saved = settings.iter().filter(|s| s.user).count();
-    let factory = settings.len() - saved;
-    app.set_selected_settings_summary(settings_summary(saved, factory).into());
-    app.set_selected_strip_settings(model(
-        settings
-            .iter()
-            .map(|s| SharedString::from(s.name.as_str()))
-            .collect(),
-    ));
-    app.set_selected_settings(model(
-        settings
-            .into_iter()
-            .map(|s| BlockSetting {
-                name: s.name.into(),
-                detail: match s.files {
-                    0 => SharedString::new(),
-                    1 => "Loads a file".into(),
-                    n => format!("Loads {n} files").into(),
-                },
-                user: s.user,
-            })
-            .collect(),
-    ));
-}
-
-/// "2 saved · 12 from the plugin"
-fn settings_summary(saved: usize, factory: usize) -> String {
-    match (saved, factory) {
-        (0, 0) => "None saved yet".to_string(),
-        (s, 0) => format!("{s} saved"),
-        (0, f) => format!("{f} from the plugin"),
-        (s, f) => format!("{s} saved · {f} from the plugin"),
-    }
+    block_settings_ui::refresh(app, state, view.instance_id);
 }
 
 /// The file parameters of an LV2 block, with the file each one loads
@@ -862,18 +839,6 @@ fn param_symbol(view: &views::SelectedNodeView, index: i32) -> String {
         .find(|p| p.index as i32 == index)
         .map(|p| p.symbol.clone())
         .unwrap_or_default()
-}
-
-macro_rules! on {
-    ($app:ident, $state:ident, $setter:ident, |$a:ident, $s:ident $(, $arg:ident)*| $body:block) => {{
-        let weak = $app.as_weak();
-        let state = $state.clone();
-        $app.$setter(move |$($arg),*| {
-            let Some($a) = weak.upgrade() else { return };
-            let $s: &AppState = &state;
-            $body
-        });
-    }};
 }
 
 fn setup_callbacks(app: &App, state: &Arc<AppState>) {
@@ -1110,59 +1075,7 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
             }
         }
     );
-    on!(
-        app,
-        state,
-        on_apply_block_setting,
-        |app, state, instance_id, position| {
-            let (Some(target), Ok(position)) = (id(instance_id), usize::try_from(position)) else {
-                return;
-            };
-            if report(&app, state.apply_block_setting(target, position)).is_some() {
-                refresh_chain(&app, state);
-            }
-        }
-    );
-    on!(
-        app,
-        state,
-        on_save_block_setting,
-        |app, state, instance_id, name| {
-            let Some(target) = id(instance_id) else {
-                return;
-            };
-            if let Some(name) = report(&app, state.save_block_setting(target, &name)) {
-                refresh_block_settings(&app, state, target);
-                show_status(&app, format!("Saved: {name}").into());
-            }
-        }
-    );
-    on!(
-        app,
-        state,
-        on_rename_block_setting,
-        |app, state, instance_id, name, new_name| {
-            let Some(target) = id(instance_id) else {
-                return;
-            };
-            if report(&app, state.rename_block_setting(target, &name, &new_name)).is_some() {
-                refresh_block_settings(&app, state, target);
-            }
-        }
-    );
-    on!(
-        app,
-        state,
-        on_delete_block_setting,
-        |app, state, instance_id, name| {
-            let Some(target) = id(instance_id) else {
-                return;
-            };
-            if report(&app, state.delete_block_setting(target, &name)).is_some() {
-                refresh_block_settings(&app, state, target);
-            }
-        }
-    );
+    block_settings_ui::setup(app, state);
     on!(app, state, on_set_model, |app, state, instance_id, file| {
         let Some(target) = id(instance_id) else {
             return;
