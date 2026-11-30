@@ -21,7 +21,8 @@ use crate::presets::{SceneSnapshot, SplitSnapshot};
 /// Scenes per preset (one per footswitch on two rows of four)
 pub const SCENE_COUNT: usize = 8;
 /// More changes than this rebuild the chain rather than flood the queue
-const MAX_COMMANDS: usize = 512;
+/// (scene recalls, block settings)
+pub(crate) const MAX_COMMANDS: usize = 512;
 
 /// What recalling a scene asks of the audio chain
 #[derive(Debug, Default)]

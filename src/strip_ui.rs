@@ -7,13 +7,13 @@
 //! - switch: turning or pressing flips it, holding puts it back;
 //! - list: pressing opens it, turning then moves through it and pressing
 //!   picks; closed, turning steps through it and holding puts it back;
-//! - factory presets and model, after the parameters: a press or a turn
-//!   opens their list, a press picks, holding closes it.
+//! - block settings (saved, then factory) and model, after the parameters:
+//!   a press or a turn opens their list, a press picks, holding closes it.
 //!
 //! Pots (M5Stack 8Angle, [`pot`]) set the parameter at their place instead,
 //! once they reach its value ([`pedalboard::ui::pots`]); the 6th pot picks
 //! the page; the board's switch turns the block shown on or off. Its LEDs
-//! say which pots drive their parameter ([`pot_leds`]). The factory presets
+//! say which pots drive their parameter ([`pot_leds`]). The block settings
 //! and model fields are left to touch and encoders: a pot sweeping through
 //! them would load every file on its way.
 
@@ -34,7 +34,7 @@ const TURN: i32 = 0;
 const PRESS: i32 = 1;
 const LONG_PRESS: i32 = 2;
 /// `strip-list-row` of the list fields (the rack's)
-const FACTORY_ROW: i32 = -2;
+const SETTINGS_ROW: i32 = -2;
 const MODEL_ROW: i32 = -3;
 
 /// A strip control and what an encoder event does to it
@@ -176,9 +176,9 @@ struct Strip {
     instance: i32,
     page: i32,
     pages: i32,
-    factory_pos: Option<i32>,
+    settings_pos: Option<i32>,
     model_pos: Option<i32>,
-    factory: i32,
+    settings: i32,
     models: i32,
 }
 
@@ -190,21 +190,21 @@ fn strip(app: &App) -> Option<Strip> {
     }
     // The parameters in the strip, then the list fields
     let strip_count = app.get_selected_strip_count();
-    let factory = app.get_selected_strip_factory().row_count() as i32;
+    let settings = app.get_selected_strip_settings().row_count() as i32;
     let models = app.get_selected_strip_models().row_count() as i32;
-    let factory_pos = (factory > 0).then_some(strip_count);
+    let settings_pos = (settings > 0).then_some(strip_count);
     let model_pos = app
         .get_selected_uses_file()
-        .then_some(strip_count + i32::from(factory > 0));
-    let fields = strip_count + i32::from(factory_pos.is_some()) + i32::from(model_pos.is_some());
+        .then_some(strip_count + i32::from(settings > 0));
+    let fields = strip_count + i32::from(settings_pos.is_some()) + i32::from(model_pos.is_some());
     let pages = ((fields + PER_PAGE - 1) / PER_PAGE).max(1);
     Some(Strip {
         instance,
         page: app.get_strip_page().clamp(0, pages - 1),
         pages,
-        factory_pos,
+        settings_pos,
         model_pos,
-        factory,
+        settings,
         models,
     })
 }
@@ -220,9 +220,9 @@ fn event(
         instance,
         page,
         pages,
-        factory_pos,
+        settings_pos,
         model_pos,
-        factory,
+        settings,
         models,
     }) = strip(app)
     else {
@@ -241,9 +241,9 @@ fn event(
     }
     let slot = page * PER_PAGE + encoder;
     let list_row = app.get_strip_list_row();
-    if Some(slot) == factory_pos || Some(slot) == model_pos {
-        let row = if Some(slot) == factory_pos {
-            FACTORY_ROW
+    if Some(slot) == settings_pos || Some(slot) == model_pos {
+        let row = if Some(slot) == settings_pos {
+            SETTINGS_ROW
         } else {
             MODEL_ROW
         };
@@ -257,7 +257,11 @@ fn event(
             }
             return;
         }
-        let count = if row == FACTORY_ROW { factory } else { models };
+        let count = if row == SETTINGS_ROW {
+            settings
+        } else {
+            models
+        };
         let current = if row == MODEL_ROW {
             app.get_selected_strip_model_current()
         } else {
@@ -267,8 +271,8 @@ fn event(
         show_list(app, row, list_field(count, current, action, detents, open));
         if let (Some(focus), PRESS) = (open, action) {
             let picked = if focus < 0 { current.max(0) } else { focus };
-            if row == FACTORY_ROW {
-                app.invoke_strip_factory_picked(picked);
+            if row == SETTINGS_ROW {
+                app.invoke_strip_setting_picked(picked);
             } else {
                 app.invoke_strip_model_picked(picked);
             }
@@ -470,7 +474,7 @@ fn show_list(app: &App, row: i32, list: List) {
     }
 }
 
-/// What an encoder does to a list field (factory presets, model) of
+/// What an encoder does to a list field (block settings, model) of
 /// `count` rows, `current` the one loaded (-1: none): a press or a turn
 /// opens it, then the turns move and a press picks (the caller loads it),
 /// holding closes it. `open`: the focused row (-1: none yet), None when

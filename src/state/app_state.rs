@@ -16,9 +16,19 @@ use crate::midi::{MidiAssign, MidiSettings, MidiTarget, Step};
 use crate::plugins::scanner::{PluginInfo, PortInfo};
 use crate::plugins::{ChainCommand, ChainSpec, Lv2Host, SignalMap};
 use crate::presets::{
-    PluginConfig, Preset, PresetChain, PresetManager, SavedMidiAssign, SceneManager, SceneSnapshot,
-    SymbolValues, DEFAULT_BPM,
+    BlockPreset, BlockPresets, PluginConfig, Preset, PresetChain, PresetManager, SavedMidiAssign,
+    SceneManager, SceneSnapshot, SymbolValues, DEFAULT_BPM,
 };
+
+/// A setting a block can load (see [`AppState::block_settings`])
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockSetting {
+    pub name: String,
+    /// Saved by the user (else shipped with the plugin)
+    pub user: bool,
+    /// Files it loads
+    pub files: usize,
+}
 
 /// Models of one tone: the files of a folder of the models directory (a
 /// TONE3000 download or a folder the user made). A file at the top of the
@@ -840,6 +850,8 @@ pub struct AppState {
     tap: Mutex<TapTempo>,
     /// Parameter order and knob strip of each plugin, as arranged
     param_layouts: Mutex<super::param_layout::Layouts>,
+    /// Settings of each block type saved under a name
+    block_presets: Mutex<BlockPresets>,
     light_theme: AtomicBool,
     /// Cores the effect chain runs on (0: as many as useful)
     dsp_cores: AtomicUsize,
@@ -945,6 +957,7 @@ impl AppState {
     pub fn with_host(lv2_host: Arc<Lv2Host>, data_dir: PathBuf) -> Result<Self> {
         info!(dir = %data_dir.display(), "Initializing application state");
         let param_layouts = Mutex::new(super::param_layout::Layouts::load(&data_dir));
+        let block_presets = Mutex::new(BlockPresets::load(&data_dir));
         Ok(Self {
             lv2_host,
             effect_chain: Arc::new(Mutex::new(EffectChainState::new())),
@@ -965,6 +978,7 @@ impl AppState {
             midi: Mutex::default(),
             tap: Mutex::default(),
             param_layouts,
+            block_presets,
             light_theme: AtomicBool::new(false),
             dsp_cores: AtomicUsize::new(0),
             rig_author: Mutex::default(),
@@ -1584,51 +1598,205 @@ impl AppState {
         self.packs_of(self.list_files_where(|path| file_param.accepts(path)))
     }
 
-    /// Load a preset the plugin's bundle ships (`PluginInfo::presets`): its
-    /// control values, and its files. Ports and files it leaves out keep
-    /// their value. One change, saved with the chain like any other edit.
-    pub fn apply_factory_preset(&self, instance_id: usize, preset: usize) -> Result<()> {
-        let scanner = self.lv2_host.scanner();
-        let models = self.models_dir();
-        self.edit(|c| {
-            let info = match c.find(instance_id) {
-                Some(ChainNode::Plugin { uri, .. }) => scanner.find_by_uri(uri),
-                _ => None,
-            }
-            .ok_or_else(|| anyhow!("Plugin {} not found", instance_id))?;
-            let preset = info
-                .presets
-                .get(preset)
-                .ok_or_else(|| anyhow!("Preset {} not found", preset))?;
-            // Current values, with defaults for any the block lacks
-            let current = info.values_from_saved(Some(c.parameters(instance_id)), None);
-            let values: Vec<f32> = info
+    // === Block settings: saved by the user, or shipped by the plugin ===
+
+    /// URI of the plugin of block `instance_id`
+    fn block_uri(&self, instance_id: usize) -> Result<String> {
+        match self.effect_chain.locked().find(instance_id) {
+            Some(ChainNode::Plugin { uri, .. }) => Ok(uri.clone()),
+            _ => Err(anyhow!("Plugin {} not found", instance_id)),
+        }
+    }
+
+    /// Settings block `instance_id` can load, by position: the ones saved
+    /// for its plugin (by name), then the plugin's factory presets
+    pub fn block_settings(&self, instance_id: usize) -> Vec<BlockSetting> {
+        let Ok(uri) = self.block_uri(instance_id) else {
+            return Vec::new();
+        };
+        let mut settings: Vec<BlockSetting> = self
+            .block_presets
+            .locked()
+            .list(&uri)
+            .iter()
+            .map(|p| BlockSetting {
+                name: p.name.clone(),
+                user: true,
+                files: p.files.len() + usize::from(p.file.is_some()),
+            })
+            .collect();
+        if let Some(info) = self.lv2_host.scanner().find_by_uri(&uri) {
+            settings.extend(info.presets.iter().map(|p| BlockSetting {
+                name: p.label.clone(),
+                user: false,
+                files: p.files.len(),
+            }));
+        }
+        settings
+    }
+
+    /// Save the settings of block `instance_id` under `name` for every
+    /// block of its plugin (replacing a setting of that name); returns the
+    /// name as saved. Values that follow the tempo are left out.
+    pub fn save_block_setting(&self, instance_id: usize, name: &str) -> Result<String> {
+        let name = crate::presets::block::clean_name(name)?;
+        let (uri, preset) = {
+            let c = self.effect_chain.locked();
+            let Some(ChainNode::Plugin { uri, .. }) = c.find(instance_id) else {
+                return Err(anyhow!("Plugin {} not found", instance_id));
+            };
+            let scanner = self.lv2_host.scanner();
+            let info = scanner
+                .find_by_uri(uri)
+                .ok_or_else(|| anyhow!("Plugin not installed: {}", uri))?;
+            let values = info
                 .control_inputs()
-                .zip(current)
-                .map(|(port, value)| {
-                    preset
-                        .values
-                        .iter()
-                        .find(|(symbol, _)| *symbol == port.symbol)
-                        .map_or(value, |&(_, v)| {
-                            v.clamp(port.min.min(port.max), port.max.max(port.min))
-                        })
-                })
+                .zip(c.parameters(instance_id))
+                .filter(|(port, _)| !port.symbol.is_empty() && !port.tempo)
+                .map(|(port, &value)| (port.symbol.clone(), value))
                 .collect();
-            c.params.insert(instance_id, values);
-            if !preset.files.is_empty() {
-                let files = c.param_files.entry(instance_id).or_default();
-                for (param, path) in &preset.files {
-                    // In the models folder, kept relative like a chosen file
-                    let path = Path::new(path);
-                    let file = path
-                        .strip_prefix(&models)
-                        .map_or_else(|_| portable(path), portable);
-                    files.insert(param.clone(), file);
+            let preset = BlockPreset {
+                name: name.clone(),
+                values,
+                file: c.files.get(&instance_id).cloned(),
+                files: c.param_files.get(&instance_id).cloned().unwrap_or_default(),
+            };
+            (uri.clone(), preset)
+        };
+        self.block_presets.locked().save(&uri, preset)?;
+        info!(plugin = %uri, name = %name, "Block setting saved");
+        Ok(name)
+    }
+
+    /// Rename a saved setting of block `instance_id`'s plugin
+    pub fn rename_block_setting(&self, instance_id: usize, from: &str, to: &str) -> Result<()> {
+        let uri = self.block_uri(instance_id)?;
+        self.block_presets.locked().rename(&uri, from, to)
+    }
+
+    /// Delete a saved setting of block `instance_id`'s plugin
+    pub fn delete_block_setting(&self, instance_id: usize, name: &str) -> Result<()> {
+        let uri = self.block_uri(instance_id)?;
+        self.block_presets.locked().delete(&uri, name)
+    }
+
+    /// Load setting `position` of [`Self::block_settings`] into block
+    /// `instance_id`. A normal edit of the block, so of the current scene.
+    pub fn apply_block_setting(&self, instance_id: usize, position: usize) -> Result<()> {
+        let uri = self.block_uri(instance_id)?;
+        let saved = self.block_presets.locked().list(&uri).to_vec();
+        if let Some(preset) = saved.get(position) {
+            let files = preset.files.clone().into_iter().collect();
+            return self.load_block_values(
+                instance_id,
+                &uri,
+                |symbol| preset.values.get(symbol).copied(),
+                preset.file.clone(),
+                files,
+            );
+        }
+        let scanner = self.lv2_host.scanner();
+        let preset = scanner
+            .find_by_uri(&uri)
+            .and_then(|info| info.presets.get(position - saved.len()))
+            .ok_or_else(|| anyhow!("Setting {} not found", position))?;
+        // Files in the models folder are kept relative, like a chosen file
+        let models = self.models_dir();
+        let files = preset
+            .files
+            .iter()
+            .map(|(param, path)| {
+                let path = Path::new(path);
+                let file = path
+                    .strip_prefix(&models)
+                    .map_or_else(|_| portable(path), portable);
+                (param.clone(), file)
+            })
+            .collect();
+        self.load_block_values(
+            instance_id,
+            &uri,
+            |symbol| {
+                preset
+                    .values
+                    .iter()
+                    .find(|(s, _)| s == symbol)
+                    .map(|&(_, v)| v)
+            },
+            None,
+            files,
+        )
+    }
+
+    /// Set the values `value_of` gives by port symbol (clamped to the
+    /// port's range) and the files of block `instance_id`. What it leaves
+    /// out keeps its value, as do the values following the tempo. Live
+    /// commands when only values change (tails ring on), a rebuild when a
+    /// file does, since loading one is not real-time safe.
+    fn load_block_values(
+        &self,
+        instance_id: usize,
+        uri: &str,
+        value_of: impl Fn(&str) -> Option<f32>,
+        file: Option<String>,
+        files: Vec<(String, String)>,
+    ) -> Result<()> {
+        let scanner = self.lv2_host.scanner();
+        let info = scanner
+            .find_by_uri(uri)
+            .ok_or_else(|| anyhow!("Plugin not installed: {}", uri))?;
+        let mut c = self.effect_chain.locked();
+        if !matches!(c.find(instance_id), Some(ChainNode::Plugin { uri: u, .. }) if u == uri) {
+            return Err(anyhow!("Plugin {} not found", instance_id));
+        }
+        let current = info.values_from_saved(Some(c.parameters(instance_id)), None);
+        let values: Vec<f32> = info
+            .control_inputs()
+            .zip(&current)
+            .map(|(port, &value)| match value_of(&port.symbol) {
+                Some(v) if !port.tempo && !port.symbol.is_empty() => {
+                    v.clamp(port.min.min(port.max), port.max.max(port.min))
                 }
+                _ => value,
+            })
+            .collect();
+        let saved_files = c.param_files.get(&instance_id);
+        let new_file = file
+            .as_ref()
+            .is_some_and(|f| c.files.get(&instance_id) != Some(f))
+            || files
+                .iter()
+                .any(|(param, f)| saved_files.and_then(|s| s.get(param)) != Some(f));
+        let changed: Vec<(usize, f32)> = values
+            .iter()
+            .enumerate()
+            .filter(|&(i, v)| c.parameters(instance_id).get(i) != Some(v))
+            .map(|(i, &v)| (i, v))
+            .collect();
+        let live = !new_file
+            && c.parameters(instance_id).len() == values.len()
+            && changed.len() <= super::scenes::MAX_COMMANDS;
+        if live {
+            for (index, value) in changed {
+                c.set_parameter(instance_id, index, value)?;
+                self.send_command(ChainCommand::SetParameter {
+                    instance_id,
+                    index,
+                    value,
+                });
             }
-            Ok(())
-        })
+        } else {
+            c.params.insert(instance_id, values);
+            if let Some(file) = file {
+                c.files.insert(instance_id, file);
+            }
+            if !files.is_empty() {
+                c.param_files.entry(instance_id).or_default().extend(files);
+            }
+            self.send_spec(&c);
+        }
+        self.mark_dirty();
+        Ok(())
     }
 
     /// Set a plugin parameter (clamped to the port range); returns the value
@@ -2844,19 +3012,85 @@ mod tests {
         let fx = state.add_plugin(FX).unwrap();
         state.set_parameter(fx, 1, 0.7).unwrap();
 
-        state.apply_factory_preset(fx, 0).unwrap();
+        state.apply_block_setting(fx, 0).unwrap();
         assert_eq!(state.chain().parameters(fx), &[1.0, 0.7]);
         assert!(state.param_files(fx).is_empty());
 
-        state.apply_factory_preset(fx, 1).unwrap();
+        state.apply_block_setting(fx, 1).unwrap();
         assert_eq!(state.chain().parameters(fx), &[1.0, 0.1]);
         let files = state.param_files(fx);
         assert_eq!(files[IR], "/bundle/ir/room.wav");
         // A file in the models folder is kept relative to it
         assert_eq!(files["urn:test:fx#other"], "cabs/v30.wav");
 
-        assert!(state.apply_factory_preset(fx, 2).is_err());
-        assert!(state.apply_factory_preset(fx + 1, 0).is_err());
+        assert!(state.apply_block_setting(fx, 2).is_err());
+        assert!(state.apply_block_setting(fx + 1, 0).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saved_block_settings_load_like_an_edit() {
+        let mut info = fx_plugin(&[("gain", 0.0), ("tone", 0.5), ("bpm", 0.5)]);
+        // "bpm" follows the tempo: never saved nor loaded
+        for port in info.ports.iter_mut().filter(|p| p.symbol == "bpm") {
+            port.tempo = true;
+        }
+        info.presets = vec![crate::plugins::scanner::FactoryPreset {
+            label: "Factory".to_string(),
+            values: vec![("gain".to_string(), 0.3)],
+            files: Vec::new(),
+        }];
+        let dir = std::env::temp_dir().join(format!("pedalboard-test-{}", uuid::Uuid::new_v4()));
+        let scanner = crate::plugins::scanner::PluginScanner::from_plugins([info]);
+        let host = Arc::new(Lv2Host::with_scanner(scanner));
+        let state = AppState::with_host(host.clone(), dir.clone()).unwrap();
+        let fx = state.add_plugin(FX).unwrap();
+        state.set_parameter(fx, 0, 0.9).unwrap();
+        state.set_parameter(fx, 2, 0.2).unwrap();
+        state
+            .set_param_file(fx, "urn:test:fx#ir", Some("cabs/a.wav".into()))
+            .unwrap();
+        assert_eq!(state.save_block_setting(fx, "  Lead ").unwrap(), "Lead");
+        assert!(state.save_block_setting(fx, " ").is_err());
+
+        // Saved ones first, then the factory ones
+        let names = |state: &AppState| -> Vec<(String, bool)> {
+            let list = state.block_settings(fx);
+            list.into_iter().map(|s| (s.name, s.user)).collect()
+        };
+        assert_eq!(
+            names(&state),
+            [("Lead".to_string(), true), ("Factory".to_string(), false)]
+        );
+        assert_eq!(state.block_settings(fx)[0].files, 1);
+
+        // Another block of the plugin loads it; the tempo value stays
+        let other = state.add_plugin(FX).unwrap();
+        state.set_parameter(other, 2, 0.7).unwrap();
+        state.apply_block_setting(other, 0).unwrap();
+        assert_eq!(state.chain().parameters(other), &[0.9, 0.5, 0.7]);
+        assert_eq!(state.param_files(other)["urn:test:fx#ir"], "cabs/a.wav");
+        state.apply_block_setting(other, 1).unwrap();
+        assert_eq!(state.chain().parameters(other), &[0.3, 0.5, 0.7]);
+        assert!(state.apply_block_setting(other, 2).is_err());
+
+        // Part of the current scene's edits
+        state.select_scene(1).unwrap();
+        state.apply_block_setting(other, 0).unwrap();
+        state.select_scene(0).unwrap();
+        assert_eq!(state.chain().parameters(other), &[0.3, 0.5, 0.7]);
+        state.select_scene(1).unwrap();
+        assert_eq!(state.chain().parameters(other), &[0.9, 0.5, 0.7]);
+
+        // Kept on disk, renamed, deleted
+        let again = AppState::with_host(host, dir.clone()).unwrap();
+        let fx2 = again.add_plugin(FX).unwrap();
+        assert_eq!(again.block_settings(fx2).len(), 2);
+        again.rename_block_setting(fx2, "lead", "Solo").unwrap();
+        assert_eq!(again.block_settings(fx2)[0].name, "Solo");
+        again.delete_block_setting(fx2, "Solo").unwrap();
+        assert_eq!(again.block_settings(fx2).len(), 1);
+        assert!(again.delete_block_setting(fx2 + 1, "Solo").is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

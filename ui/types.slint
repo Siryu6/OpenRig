@@ -234,6 +234,14 @@ export struct FileSlot {
     types: string,       // accepted extensions, for the empty list hint
 }
 
+// A setting a block can load: saved by the user, or shipped with the
+// plugin (factory)
+export struct BlockSetting {
+    name: string,
+    detail: string,      // "Loads a file"
+    user: bool,          // saved by the user: can be renamed and deleted
+}
+
 // A Wi-Fi network in range (Settings)
 export struct WifiNetwork {
     ssid: string,

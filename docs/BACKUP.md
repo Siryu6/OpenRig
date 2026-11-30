@@ -51,7 +51,7 @@ with models and plugins, use a USB drive.
 | Part | Files in `<data>` | In a backup |
 |---|---|---|
 | Settings | `session.json`, `routing.json`, `hardware.json`, `network-midi.json`, `param-layout.json` | Always |
-| Presets | `presets/` | Always |
+| Presets | `presets/`, `block-presets/` (block settings) | Always |
 | Setlists | `scenes/` | Always |
 | Rigs | `rigs/` | Always |
 | Loops | `loops/` | Always |

@@ -208,7 +208,7 @@ What OpenRig does, in more technical detail than the
   tuner ramp, footswitch tiles on the Live page. Tap to select:
   the block's controls show at the bottom of the rack (five per page)
   for quick tweaks: knobs, switches, and lists that open just above the
-  strip, then the plugin's factory presets and its model (the NAM capture,
+  strip, then the block's settings (saved, then factory) and its model (the NAM capture,
   IR, sample…: the presets of the same file type to switch to, or the
   file picker); double tap opens the full editor, whose parameter grid
   goes by pages (arrows on the right) when it does not fit the screen. Arrange, in the
@@ -243,6 +243,14 @@ What OpenRig does, in more technical detail than the
   recalls bypass, parameters and split settings instantly, without
   rebuilding the chain; a setlist maps footswitch slots to presets, all
   preloaded in memory.
+- **Block settings** (block presets): the editor's Settings card saves a
+  block's values (and its model or files) under a name, for every block of
+  that plugin, and loads them in any preset. The list shows the saved ones
+  (rename, delete) first, then the plugin's factory presets; the knob
+  strip's Settings field lists both. Loading one is an ordinary edit of the
+  current scene, applied live unless it changes a file. Stored in
+  `<data>/block-presets/` and backed up with the presets. See
+  [SCENES.md](SCENES.md#block-settings).
 - **Rigs**: share a preset as a `.openrig` file with the plugins and models
   it needs (built-in, store, TONE3000 or local). Importing one installs
   what the store and your TONE3000 account can provide, then adds it as a
@@ -349,8 +357,8 @@ What OpenRig does, in more technical detail than the
   address order. Encoders 1–5 turn the knobs of the strip's page shown;
   pressing swaps a knob with its value before the turns (A/B), holding puts
   it back to its default; a switch flips; a list opens on a press, the turns
-  then move through it and a press picks (holding closes it); the factory
-  presets and model fields open on a press or a turn. A 6th encoder
+  then move through it and a press picks (holding closes it); the
+  settings and model fields open on a press or a turn. A 6th encoder
   turns the strip's pages. Settings → Hardware: the board, counts per
   detent, reverse; it says which addresses answered. Without boards, keys
   `a s d f g h` turn encoders 1–6 (shifted: the other way) and `z x c v b n`
@@ -366,7 +374,7 @@ What OpenRig does, in more technical detail than the
   amber when the pot drives its parameter, dim white while it waits to
   reach the value, off with nothing to drive (the switch's LED is amber
   when the block is on). The readings are smoothed with a deadband, so a
-  pot left alone sends nothing; the factory presets and model fields stay
+  pot left alone sends nothing; the settings and model fields stay
   with touch and encoders. Counts per detent do not apply; reverse flips
   the pots' direction.
 - **OS image** (`os/`): Buildroot image for the Pi 5 and x86_64 mini PCs,

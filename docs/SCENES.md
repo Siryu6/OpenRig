@@ -43,6 +43,55 @@ older version of the app after an A/B rollback; the symbols win when present,
 and presets saved before them load by position as always. A block whose
 plugin is not installed keeps what was saved, so saving again loses nothing.
 
+## Block settings
+
+A block's settings can be saved under a name and loaded into any block of
+the same plugin, in any preset (the editor's Settings card: Save, Load).
+They are kept per plugin URI (built-in blocks have one too) in
+`<data>/block-presets/`, one JSON file per plugin, written atomically:
+
+```json
+{
+  "uri": "urn:pedalboard:nam",
+  "presets": [
+    { "name": "Lead", "values": { "gate": -60.0, "bass": 5.5 },
+      "file": "Tone3000/Some amp [1234]/lead.nam" },
+    { "name": "Slap", "values": { "time": 120.0 },
+      "files": { "http://example.org/plugin#ir": "cabs/room.wav" } }
+  ]
+}
+```
+
+- `values` are by port symbol, so a plugin update keeps them; a port a
+  setting does not name keeps its value when it loads, as do ports that
+  follow the tempo (they are never saved). `file` is a built-in block's
+  model and `files` an LV2 plugin's file parameters, relative to `models/`
+  when they are in it (as in presets). Every field but `name` has a
+  default; values JSON cannot hold (NaN) are not saved.
+- Names are unique per plugin, whatever the case: saving under a name in
+  use replaces that setting. At most 48 characters.
+- The Load list holds the saved settings first, by name, then the plugin's
+  factory presets (`pset:Preset` of its bundle). The knob strip's Settings
+  field lists the same, in the same order.
+- Files are named `<end of the URI>-<FNV-1a 64 of the URI>.json`, the same
+  on every machine and version. A file of a plugin under another name
+  (copied or renamed by hand) still loads: its settings join the plugin's
+  (a name already there gets a number, "Lead 2"), and at the next change
+  of that plugin's settings they are all written to its own file and the
+  other one is removed. A file that cannot be read is left out, and moved
+  aside to `….json.bad` rather than overwritten when that plugin's
+  settings next change.
+- Loading one is an ordinary edit of the block: it changes the current
+  scene and the session, and saving the preset keeps it. It is applied with
+  live parameter changes (tails ring on), or with a chain rebuild when it
+  loads another file. There is no undo for parameter edits.
+- Why not LV2 preset bundles in `~/.lv2`: built-in blocks are not LV2
+  plugins, model files stay relative to the models folder as in presets,
+  the data directory is what backups hold, and renaming or deleting a
+  setting is one atomic write.
+- Backups hold them with the presets. Rigs do not: a rig carries the values
+  of its blocks.
+
 ## Setlists
 
 A setlist (formerly called "scene") maps up to 8 footswitch slots to
