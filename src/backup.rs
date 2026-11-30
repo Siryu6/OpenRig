@@ -1234,7 +1234,7 @@ mod tests {
     fn files_of_a_newer_version_are_left_out() {
         // A newer OpenRig added a settings file, a folder and a whole part
         let json = format!(
-            r#"{{"format":{FORMAT},"app_version":"9.0","created":"","arch":"x","parts":["settings","presets","sounds"],"files":["session.json","eq-profiles.json","block-presets/nam.json","presets/Lead.json","sounds/a.wav"]}}"#
+            r#"{{"format":{FORMAT},"app_version":"9.0","created":"","arch":"x","parts":["settings","presets","sounds"],"files":["session.json","future.json","future-dir/a.json","presets/Lead.json","sounds/a.wav"]}}"#
         );
         let mut bytes = Vec::new();
         {
@@ -1248,8 +1248,8 @@ mod tests {
             .unwrap();
             for (path, data) in [
                 ("session.json", &b"new session"[..]),
-                ("eq-profiles.json", b"{}"),
-                ("block-presets/nam.json", b"{}"),
+                ("future.json", b"{}"),
+                ("future-dir/a.json", b"{}"),
                 ("presets/Lead.json", b"lead"),
                 ("sounds/a.wav", b"wav"),
             ] {
@@ -1269,8 +1269,8 @@ mod tests {
         apply_pending(&dst).unwrap();
         assert_eq!(fs::read(dst.join("session.json")).unwrap(), b"new session");
         assert_eq!(fs::read(dst.join("presets/Lead.json")).unwrap(), b"lead");
-        assert!(!dst.join("eq-profiles.json").exists());
-        assert!(!dst.join("block-presets").exists());
+        assert!(!dst.join("future.json").exists());
+        assert!(!dst.join("future-dir").exists());
         assert!(!dst.join("sounds").exists());
         fs::remove_dir_all(dst).unwrap();
 
