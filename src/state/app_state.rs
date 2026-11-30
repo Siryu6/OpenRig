@@ -344,6 +344,23 @@ impl EffectChainState {
         (instance_id, node)
     }
 
+    fn split_node(&mut self, split_type: SplitType) -> (usize, ChainNode) {
+        let instance_id = self.new_id();
+        let node = ChainNode::Split {
+            instance_id,
+            split_type,
+            enabled: true,
+            top_chain: Vec::new(),
+            bottom_chain: Vec::new(),
+            ab_select_a: true,
+            mix_ratio: 0.5,
+            pan: [0.0, 0.0],
+            num_inputs: 1,
+            num_outputs: 1,
+        };
+        (instance_id, node)
+    }
+
     pub fn find(&self, instance_id: usize) -> Option<&ChainNode> {
         walk(&self.nodes).find(|n| n.instance_id() == instance_id)
     }
@@ -358,6 +375,65 @@ impl EffectChainState {
         self.plugins().len()
     }
 
+    /// Where a block added after node `after` goes: right after it, in the
+    /// chain or split branch that holds it (after a split: after the whole
+    /// split). At the end of the main chain when `after` is `None` or not
+    /// in the chain.
+    pub fn place_after(&self, after: Option<usize>) -> ChainPlace {
+        after
+            .and_then(|id| self.place_of(id))
+            .map(|place| ChainPlace {
+                index: place.index.saturating_add(1),
+                ..place
+            })
+            .unwrap_or(ChainPlace {
+                parent: None,
+                index: self.nodes.len(),
+            })
+    }
+
+    /// The place past the last node of a chain: the main chain (`parent`
+    /// None) or a split branch
+    fn end_of(&mut self, parent: Option<(usize, bool)>) -> Result<ChainPlace> {
+        let index = container_mut(&mut self.nodes, parent)
+            .ok_or_else(|| anyhow!("No such branch"))?
+            .len();
+        Ok(ChainPlace { parent, index })
+    }
+
+    /// Put the node made by `make` at `place`; checks the place before
+    /// making the node, so a refused insert leaves nothing behind
+    fn insert_node(
+        &mut self,
+        place: ChainPlace,
+        make: impl FnOnce(&mut Self) -> (usize, ChainNode),
+    ) -> Result<usize> {
+        let end = self.end_of(place.parent)?;
+        if place.index > end.index {
+            return Err(anyhow!("Position {} out of range", place.index));
+        }
+        let (id, node) = make(self);
+        if let Some(nodes) = container_mut(&mut self.nodes, place.parent) {
+            nodes.insert(place.index, node);
+        }
+        Ok(id)
+    }
+
+    /// Insert a plugin at `place` (see `place_after`)
+    pub fn insert_plugin(
+        &mut self,
+        place: ChainPlace,
+        uri: &str,
+        defaults: Vec<f32>,
+    ) -> Result<usize> {
+        self.insert_node(place, |c| c.plugin_node(uri, defaults))
+    }
+
+    /// Insert an empty split at `place`
+    pub fn insert_split(&mut self, place: ChainPlace, split_type: SplitType) -> Result<usize> {
+        self.insert_node(place, |c| c.split_node(split_type))
+    }
+
     /// Append a plugin at the end of the main chain
     pub fn add_plugin(&mut self, uri: &str, defaults: Vec<f32>) -> usize {
         let (id, node) = self.plugin_node(uri, defaults);
@@ -367,20 +443,9 @@ impl EffectChainState {
 
     /// Append an empty split at the end of the main chain
     pub fn add_split(&mut self, split_type: SplitType) -> usize {
-        let instance_id = self.new_id();
-        self.nodes.push(ChainNode::Split {
-            instance_id,
-            split_type,
-            enabled: true,
-            top_chain: Vec::new(),
-            bottom_chain: Vec::new(),
-            ab_select_a: true,
-            mix_ratio: 0.5,
-            pan: [0.0, 0.0],
-            num_inputs: 1,
-            num_outputs: 1,
-        });
-        instance_id
+        let (id, node) = self.split_node(split_type);
+        self.nodes.push(node);
+        id
     }
 
     /// Append a plugin to one branch of a split (any depth)
@@ -394,20 +459,8 @@ impl EffectChainState {
         if !matches!(self.find(split_id), Some(ChainNode::Split { .. })) {
             return Err(anyhow!("Node {} is not a split", split_id));
         }
-        let (id, node) = self.plugin_node(uri, defaults);
-        if let Some(ChainNode::Split {
-            top_chain,
-            bottom_chain,
-            ..
-        }) = find_in_mut(&mut self.nodes, split_id)
-        {
-            if top {
-                top_chain.push(node)
-            } else {
-                bottom_chain.push(node)
-            }
-        }
-        Ok(id)
+        let place = self.end_of(Some((split_id, top)))?;
+        self.insert_plugin(place, uri, defaults)
     }
 
     /// Remove a node (and everything inside it, for a split)
@@ -1388,15 +1441,29 @@ impl AppState {
 
     // === Chain editing ===
 
+    /// Append a block at the end of the main chain
     pub fn add_plugin(&self, uri: &str) -> Result<usize> {
+        self.insert_plugin(None, uri)
+    }
+
+    /// Add a block right after node `after` (in its split branch when it
+    /// is in one), or at the end of the main chain (`None`, or a node no
+    /// longer in the chain)
+    pub fn insert_plugin(&self, after: Option<usize>, uri: &str) -> Result<usize> {
         let defaults = self.defaults_for(uri)?;
-        let id = self.edit(|c| Ok(c.add_plugin(uri, defaults)))?;
+        let id = self.edit(|c| c.insert_plugin(c.place_after(after), uri, defaults))?;
         info!(name = %self.plugin_name(uri), id, "Block added");
         Ok(id)
     }
 
+    /// Append an empty split at the end of the main chain
     pub fn add_split(&self, split_type: SplitType) -> Result<usize> {
-        self.edit(|c| Ok(c.add_split(split_type)))
+        self.insert_split(None, split_type)
+    }
+
+    /// Add an empty split right after node `after`, as `insert_plugin`
+    pub fn insert_split(&self, after: Option<usize>, split_type: SplitType) -> Result<usize> {
+        self.edit(|c| c.insert_split(c.place_after(after), split_type))
     }
 
     pub fn add_plugin_to_split(&self, split_id: usize, top: bool, uri: &str) -> Result<usize> {
@@ -2499,6 +2566,72 @@ mod tests {
         state.set_color(a, Some("red".into()));
         state.remove_node(a).unwrap();
         assert!(state.chain().colors.is_empty());
+    }
+
+    #[test]
+    fn blocks_are_added_after_the_selected_one() {
+        let (state, _dir) = state();
+        let a = state.add_plugin(OD).unwrap();
+        let b = state.add_plugin(OD).unwrap();
+        let ids =
+            |nodes: &[ChainNode]| nodes.iter().map(ChainNode::instance_id).collect::<Vec<_>>();
+
+        // Between two blocks of the main chain
+        let c = state.insert_plugin(Some(a), DELAY).unwrap();
+        assert_eq!(ids(&state.chain().nodes), [a, c, b]);
+        // Nothing selected, or a block that is gone: at the end
+        let d = state.insert_plugin(None, DELAY).unwrap();
+        let e = state.insert_plugin(Some(9999), DELAY).unwrap();
+        assert_eq!(ids(&state.chain().nodes), [a, c, b, d, e]);
+
+        // A split goes after the selected block too, and a block after a
+        // split goes after the whole split
+        let split = state.insert_split(Some(a), SplitType::Mix).unwrap();
+        let f = state.insert_plugin(Some(split), OD).unwrap();
+        assert_eq!(ids(&state.chain().nodes), [a, split, f, c, b, d, e]);
+
+        // Inside a branch: right after the selected block of the branch
+        let top = state.add_plugin_to_split(split, true, OD).unwrap();
+        let bottom = state.add_plugin_to_split(split, false, OD).unwrap();
+        let g = state.insert_plugin(Some(top), DELAY).unwrap();
+        let h = state.insert_plugin(Some(bottom), DELAY).unwrap();
+        let chain = state.chain();
+        assert_eq!(
+            chain.place_of(g),
+            Some(ChainPlace {
+                parent: Some((split, true)),
+                index: 1
+            })
+        );
+        assert_eq!(
+            chain.place_of(h),
+            Some(ChainPlace {
+                parent: Some((split, false)),
+                index: 1
+            })
+        );
+        // The new block has its own default values
+        assert!(chain.params.contains_key(&g));
+    }
+
+    #[test]
+    fn a_refused_insert_leaves_nothing_behind() {
+        let mut chain = EffectChainState::new();
+        let a = chain.add_plugin(OD, vec![0.5]);
+        let next = chain.next_instance_id;
+        let far = ChainPlace {
+            parent: None,
+            index: 5,
+        };
+        assert!(chain.insert_plugin(far, OD, vec![0.1]).is_err());
+        let inside_a_block = ChainPlace {
+            parent: Some((a, true)),
+            index: 0,
+        };
+        assert!(chain.insert_split(inside_a_block, SplitType::Ab).is_err());
+        assert_eq!(chain.next_instance_id, next);
+        assert_eq!(chain.params.len(), 1);
+        assert_eq!(chain.nodes.len(), 1);
     }
 
     #[test]

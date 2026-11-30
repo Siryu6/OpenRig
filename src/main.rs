@@ -480,6 +480,21 @@ fn drop_slots(state: &AppState, dragged: usize) -> Vec<chain_layout::DropSlot> {
     chain_layout::drop_slots(&chain_layout::layout_chain(&chain.nodes), &chain, dragged)
 }
 
+/// Show the chain with node `instance_id` selected in the rack (its quick
+/// controls and editor filled)
+fn select_block(app: &App, state: &AppState, instance_id: usize) {
+    app.set_selected_instance_id(instance_id as i32);
+    refresh_chain(app, state);
+    let nodes = app.get_positioned_nodes();
+    if let Some(index) = (0..nodes.row_count()).find(|&i| {
+        nodes
+            .row_data(i)
+            .is_some_and(|n| n.instance_id == instance_id as i32)
+    }) {
+        app.set_selected_plugin(index as i32);
+    }
+}
+
 /// Fill the editor with the selected node of `chain` (a snapshot of the
 /// state's chain), or clear the selection if the node is gone
 fn refresh_editor(app: &App, state: &AppState, chain: &EffectChainState) {
@@ -891,17 +906,8 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
                 return;
             };
             if report(&app, state.move_node_to(instance_id, slot.place)).is_some() {
-                refresh_chain(&app, state);
                 // Keep the moved block selected
-                let nodes = app.get_positioned_nodes();
-                if let Some(index) = (0..nodes.row_count()).find(|&i| {
-                    nodes
-                        .row_data(i)
-                        .is_some_and(|n| n.instance_id == instance_id as i32)
-                }) {
-                    app.set_selected_plugin(index as i32);
-                    app.set_selected_instance_id(instance_id as i32);
-                }
+                select_block(&app, state, instance_id);
             }
         }
     );
@@ -912,16 +918,23 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
             refresh_chain(&app, state);
         }
     });
-    on!(app, state, on_add_plugin_to_chain, |app, state, uri| {
-        if report(&app, state.add_plugin(&uri)).is_some() {
-            refresh_chain(&app, state);
-            warn_if_loaded(&app);
+    // New blocks go right after the selected one (-1: at the end) and
+    // become the selected block
+    on!(
+        app,
+        state,
+        on_add_plugin_to_chain,
+        |app, state, after, uri| {
+            if let Some(added) = report(&app, state.insert_plugin(id(after), &uri)) {
+                select_block(&app, state, added);
+                warn_if_loaded(&app);
+            }
         }
-    });
-    on!(app, state, on_add_split, |app, state, kind| {
-        let result = split_type(&kind).and_then(|kind| state.add_split(kind));
-        if report(&app, result).is_some() {
-            refresh_chain(&app, state);
+    );
+    on!(app, state, on_add_split, |app, state, kind, after| {
+        let result = split_type(&kind).and_then(|kind| state.insert_split(id(after), kind));
+        if let Some(added) = report(&app, result) {
+            select_block(&app, state, added);
         }
     });
     on!(app, state, on_set_split_type, |app, state, split, kind| {
@@ -940,8 +953,8 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
             let result = id(split)
                 .ok_or_else(|| anyhow::anyhow!("No split selected"))
                 .and_then(|split| state.add_plugin_to_split(split, top, &uri));
-            if report(&app, result).is_some() {
-                refresh_chain(&app, state);
+            if let Some(added) = report(&app, result) {
+                select_block(&app, state, added);
                 warn_if_loaded(&app);
             }
         }

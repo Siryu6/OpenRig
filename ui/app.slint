@@ -169,6 +169,10 @@ export component App inherits Window {
     // Split chain insertion mode: 0 = main, 1 = top branch, 2 = bottom branch
     private property <int> split-insertion-mode: 0;
     private property <int> target-split-index: -1;   // split instance-id
+    // Main chain: the new block goes after this node (instance-id; -1: at
+    // the end), shown on the Add effect page
+    private property <int> insert-after: -1;
+    private property <string> insert-label: "";
 
     // Tuner
     in-out property <float> tuner-frequency: 0;
@@ -441,7 +445,7 @@ export component App inherits Window {
     callback status-action-clicked();
 
     // ------------------------------------------------------------ callbacks
-    callback add-plugin-to-chain(string);
+    callback add-plugin-to-chain(int, string);      // after instance-id (-1: at the end), plugin uri
     callback browser-filter();                        // browser-query or browser-category changed
     callback catalog-search(string);
     callback catalog-pick-family(string);
@@ -466,7 +470,7 @@ export component App inherits Window {
     callback set-param-file(int, string, string);    // instance-id, parameter, file ("" = none)
     callback apply-factory-preset(int, int);         // instance-id, position of the preset
 
-    callback add-split(string);                      // "ab", "mix" or "lr"
+    callback add-split(string, int);                 // "ab", "mix" or "lr"; after instance-id (-1: at the end)
     callback add-plugin-to-split(int, bool, string); // split instance-id, top lane, plugin uri
     callback toggle-split-ab(int);                   // split instance-id
     callback set-split-mix-ratio(int, float);        // split instance-id, ratio
@@ -671,9 +675,24 @@ export component App inherits Window {
         }
     }
 
+    // The block selected in the rack (instance-id), -1 when none is
+    pure function selected-block() -> int {
+        root.selected-plugin >= 0 && root.selected-plugin < root.positioned-nodes.length
+            && root.positioned-nodes[root.selected-plugin].instance-id == root.selected-instance-id
+            ? root.selected-instance-id : -1
+    }
+
+    // The Add effect page; on the main chain, the effect goes after the
+    // selected block (at the end with none, or from the encoder's add
+    // button past the last block)
     function open-browser(mode: int, split-id: int) {
         root.split-insertion-mode = mode;
         root.target-split-index = split-id;
+        root.insert-after = mode == 0 && !root.add-focused ? root.selected-block() : -1;
+        root.insert-label = mode == 1 ? "Top branch of the split"
+            : mode == 2 ? "Bottom branch of the split"
+            : root.insert-after < 0 ? "End of the main chain"
+            : "After " + root.positioned-nodes[root.selected-plugin].name;
         root.browser-selected-index = 0;
         root.browser-query = "";
         root.browser-category = "All";
@@ -705,10 +724,11 @@ export component App inherits Window {
         if (root.split-insertion-mode != 0) {
             root.add-plugin-to-split(root.target-split-index, root.split-insertion-mode == 1, uri);
         } else {
-            root.add-plugin-to-chain(uri);
+            root.add-plugin-to-chain(root.insert-after, uri);
         }
         root.split-insertion-mode = 0;
         root.target-split-index = -1;
+        root.insert-after = -1;
         root.current-view = View.rack;
     }
 
@@ -1479,8 +1499,7 @@ export component App inherits Window {
                 typing <=> root.browser-typing;
                 selected-index: root.browser-selected-index;
                 demo-plugins: root.demo-plugins;
-                target-label: root.split-insertion-mode == 1 ? "Top branch of the split" :
-                    root.split-insertion-mode == 2 ? "Bottom branch of the split" : "End of the main chain";
+                target-label: root.insert-label;
 
                 plugin-selected(idx, uri) => {
                     root.add-plugin(uri);
@@ -2061,11 +2080,11 @@ export component App inherits Window {
         menu-item-clicked(id) => {
             root.show-context-menu = false;
             if (id == "split-mix") {
-                root.add-split("mix");
+                root.add-split("mix", root.selected-block());
             } else if (id == "split-ab") {
-                root.add-split("ab");
+                root.add-split("ab", root.selected-block());
             } else if (id == "split-lr") {
-                root.add-split("lr");
+                root.add-split("lr", root.selected-block());
             } else if (id == "type-mix" || id == "type-ab" || id == "type-lr") {
                 root.set-split-type(root.target-split-index, id == "type-mix" ? "mix" : id == "type-ab" ? "ab" : "lr");
                 root.target-split-index = -1;

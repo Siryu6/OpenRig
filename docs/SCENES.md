@@ -74,7 +74,10 @@ switch does. The mode is chosen on that page and kept across restarts:
 In Stomp mode each switch follows the chain order (switch 1 = first block,
 and so on), unless a block was assigned to it: **Assign**, then tap a tile
 and pick the block, or "Automatic" to go back to the chain order.
-Assignments are saved in the preset.
+Assignments are saved in the preset. A block added or moved in the middle
+of the chain shifts the automatic switches after it; an assigned switch
+keeps its block wherever it goes. A new block starts with the same state in
+every scene; change it in a scene to make that scene differ.
 
 The picker also lists the switches of each plugin (its on/off parameters),
 as "Splinter · Hold" or "Plate · Freeze". A switch assigned to one plays
