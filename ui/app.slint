@@ -1218,8 +1218,11 @@ export component App inherits Window {
         root.browser-filter();
     }
     changed browser-category => {
-        root.browser-selected-index = 0;
+        // From the Favorites chip with the encoder: on to the first row, or
+        // still on the chip when there is none
+        let on-chip = root.browser-selected-index == -1;
         root.browser-filter();
+        root.browser-selected-index = on-chip && root.browser-plugins.length == 0 ? -1 : 0;
     }
     // Its on-screen keyboard closed and took the focus with it
     changed browser-typing => {

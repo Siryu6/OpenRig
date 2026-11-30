@@ -276,6 +276,14 @@ export component PluginBrowser {
                         border-width: 1px;
                         border-color: idx == root.selected-index ? Theme.accent : Theme.border;
 
+                        // Under the row: a tap anywhere but on the star adds
+                        // the effect
+                        row-ta := TouchArea {
+                            clicked => {
+                                root.plugin-selected(idx, plugin.uri);
+                            }
+                        }
+
                         HorizontalLayout {
                             padding: Theme.space-sm + 2px;
                             padding-left: Theme.space-md;
@@ -348,9 +356,21 @@ export component PluginBrowser {
                                 }
                             }
 
-                            // Room for the star, drawn over the row below
+                            // The star: favorite or not, without adding
                             Rectangle {
                                 width: Theme.touch-target;
+                                border-radius: Theme.radius-md;
+                                background: star-ta.pressed ? Theme.surface-hover : transparent;
+                                Icon {
+                                    name: plugin.favorite ? "star-filled" : "star";
+                                    size: 22px;
+                                    color: plugin.favorite ? Theme.accent : Theme.text-muted;
+                                }
+                                star-ta := TouchArea {
+                                    clicked => {
+                                        root.toggle-favorite(plugin.uri);
+                                    }
+                                }
                             }
 
                             VerticalLayout {
@@ -365,31 +385,6 @@ export component PluginBrowser {
                                         size: 18px;
                                         color: Theme.accent;
                                     }
-                                }
-                            }
-                        }
-
-                        row-ta := TouchArea {
-                            clicked => {
-                                root.plugin-selected(idx, plugin.uri);
-                            }
-                        }
-
-                        // The star, over the row's touch area
-                        Rectangle {
-                            x: parent.width - Theme.space-md - 32px - Theme.space-md - self.width;
-                            width: Theme.touch-target;
-                            height: Theme.touch-target;
-                            border-radius: Theme.radius-md;
-                            background: star-ta.pressed ? Theme.surface-hover : transparent;
-                            Icon {
-                                name: plugin.favorite ? "star-filled" : "star";
-                                size: 22px;
-                                color: plugin.favorite ? Theme.accent : Theme.text-muted;
-                            }
-                            star-ta := TouchArea {
-                                clicked => {
-                                    root.toggle-favorite(plugin.uri);
                                 }
                             }
                         }
