@@ -104,9 +104,10 @@ settings:
 
 `eq` has the fields of a strip's `eq` (below), with the same defaults;
 its `on` is not used. Names are trimmed, at most 40 characters, and unique
-case aside. A profile without a name, with a value that is not a number, or
-with the name of one before it is left out with a warning; a file that
-cannot be read loads as no profiles.
+case aside. A profile that cannot be read, without a name, with a value
+that is not a finite number, or with the name of one before it is left out
+with a warning, and the others are kept; a file that is not JSON loads as no
+profiles (as `routing.json` does) and is replaced on the next save.
 
 All of this runs without allocation or locks: the inputs and buses are
 arrays on the stack or buffers sized when JACK's buffer size changes, and

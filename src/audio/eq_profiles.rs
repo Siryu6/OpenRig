@@ -48,6 +48,14 @@ pub struct EqProfiles {
     pub profiles: Vec<EqProfile>,
 }
 
+/// The file as read: each profile parsed on its own, so one bad entry does
+/// not lose the others
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Stored {
+    profiles: Vec<serde_json::Value>,
+}
+
 /// `name` as saved: trimmed, inner spaces collapsed, at most [`NAME_MAX`]
 /// characters
 pub fn clean_name(name: &str) -> String {
@@ -65,11 +73,12 @@ pub fn same_bands(a: &OutputEq, b: &OutputEq) -> bool {
 }
 
 impl EqProfiles {
-    /// The saved profiles, else none. A profile without a usable name, with
-    /// a band that is not a number, or named as one before it is left out.
+    /// The saved profiles, else none. A profile that cannot be read, without
+    /// a usable name, with a band that is not a finite number, or named as one
+    /// before it is left out.
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join(FILE);
-        let loaded = crate::persist::load_json::<Self>(&path).unwrap_or_else(|e| {
+        let loaded = crate::persist::load_json::<Stored>(&path).unwrap_or_else(|e| {
             warn!(
                 path = %path.display(),
                 error = format_args!("{e:#}"),
@@ -78,7 +87,14 @@ impl EqProfiles {
             None
         });
         let mut profiles = Self::default();
-        for mut profile in loaded.unwrap_or_default().profiles {
+        for entry in loaded.unwrap_or_default().profiles {
+            let mut profile = match serde_json::from_value::<EqProfile>(entry) {
+                Ok(profile) => profile,
+                Err(e) => {
+                    warn!(error = %e, "EQ profile left out: unreadable");
+                    continue;
+                }
+            };
             profile.name = clean_name(&profile.name);
             if profile.name.is_empty()
                 || !profile.eq.is_valid()
@@ -264,7 +280,11 @@ mod tests {
         // Profiles that cannot be used are left out, the others kept
         std::fs::write(
             dir.join(FILE),
-            r#"{ "profiles": [ { "name": "A" }, { "name": "a" }, { "name": " " } ] }"#,
+            r#"{ "profiles": [ { "name": "A" }, { "name": "a" }, { "name": " " },
+                               { "name": "Text", "eq": { "mid_1": { "gain_db": "loud" } } },
+                               { "name": "Huge", "eq": { "mid_1": { "gain_db": 1e300 } } },
+                               { "name": 3 },
+                               { "name": "B" } ] }"#,
         )
         .unwrap();
         let names: Vec<_> = EqProfiles::load(&dir)
@@ -272,7 +292,7 @@ mod tests {
             .into_iter()
             .map(|p| p.name)
             .collect();
-        assert_eq!(names, ["A"]);
+        assert_eq!(names, ["A", "B"]);
 
         // An unreadable file loads as no profiles
         std::fs::write(dir.join(FILE), "not json").unwrap();
