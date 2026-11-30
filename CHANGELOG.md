@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.1](https://github.com/Siryu6/OpenRig/compare/v0.22.0...v0.22.1) - 2026-11-30
+
+### Fixed
+
+- *(rigs)* detect the official Raspberry Pi Touch Displays ([#279](https://github.com/Siryu6/OpenRig/pull/279))
+
 ## [0.22.0](https://github.com/Siryu6/OpenRig/compare/v0.21.1...v0.22.0) - 2026-11-30
 
 ### Added
