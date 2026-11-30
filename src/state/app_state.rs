@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::{debug, info, warn};
 
+use super::scenes::SceneEdits;
 use super::stomp::{Held, Pressed, Stomp, StompMode};
 use super::tempo::TapTempo;
 use crate::audio::split_chain::walk;
@@ -628,9 +629,25 @@ impl EffectChainState {
             .collect()
     }
 
-    /// The chain as saved. Parameters are saved by port symbol, and by
+    /// The chain as saved in a preset: what it sounds like now, the
+    /// current scene included. Parameters are saved by port symbol, and by
     /// position for older versions of the app.
     pub fn to_preset_chain(&self, host: &Lv2Host) -> PresetChain {
+        self.preset_chain_with(host, self.saved_scenes())
+    }
+
+    /// The chain as kept by a session: as `to_preset_chain`, but with the
+    /// scenes as stored, so that edits not stored in the current scene stay
+    /// edits after a restart
+    pub fn to_session_chain(&self, host: &Lv2Host) -> PresetChain {
+        self.preset_chain_with(host, self.stored_scenes())
+    }
+
+    fn preset_chain_with(
+        &self,
+        host: &Lv2Host,
+        mut scenes: Vec<Option<SceneSnapshot>>,
+    ) -> PresetChain {
         let scanner = host.scanner();
         let infos = self.plugin_infos(&scanner);
         let by_symbol = |params: &HashMap<usize, Vec<f32>>| -> HashMap<usize, SymbolValues> {
@@ -646,7 +663,6 @@ impl EffectChainState {
             }
         }
         // Scenes keep the symbol values of missing plugins they were loaded with
-        let mut scenes = self.saved_scenes();
         for scene in scenes.iter_mut().flatten() {
             scene.params_by_symbol.extend(by_symbol(&scene.params));
         }
@@ -680,6 +696,61 @@ impl EffectChainState {
             stomp_modes,
             midi,
         }
+    }
+
+    /// True if this chain and `other` save as the same preset, whatever
+    /// scene each one plays
+    pub fn same_preset(&self, other: &Self) -> bool {
+        /// The tree without what scenes change
+        fn structure(nodes: &[ChainNode]) -> Vec<ChainNode> {
+            nodes
+                .iter()
+                .map(|node| match node.clone() {
+                    ChainNode::Plugin {
+                        instance_id,
+                        uri,
+                        num_inputs,
+                        num_outputs,
+                        ..
+                    } => ChainNode::Plugin {
+                        instance_id,
+                        uri,
+                        enabled: true,
+                        num_inputs,
+                        num_outputs,
+                    },
+                    ChainNode::Split {
+                        instance_id,
+                        split_type,
+                        top_chain,
+                        bottom_chain,
+                        num_inputs,
+                        num_outputs,
+                        ..
+                    } => ChainNode::Split {
+                        instance_id,
+                        split_type,
+                        enabled: true,
+                        top_chain: structure(&top_chain),
+                        bottom_chain: structure(&bottom_chain),
+                        ab_select_a: true,
+                        mix_ratio: 0.5,
+                        pan: [0.0; 2],
+                        num_inputs,
+                        num_outputs,
+                    },
+                })
+                .collect()
+        }
+        structure(&self.nodes) == structure(&other.nodes)
+            && self.files == other.files
+            && self.param_files == other.param_files
+            && self.colors == other.colors
+            && self.stereo_mode == other.stereo_mode
+            && self.bpm == other.bpm
+            && self.stomps == other.stomps
+            && self.midi == other.midi
+            && self.heard_scenes() == other.heard_scenes()
     }
 
     /// Rebuild from a saved chain. Parameters are read by port symbol when
@@ -774,6 +845,8 @@ impl EffectChainState {
             .filter(|(id, _)| keep(id))
             .map(|(id, c)| (*id, c.clone()))
             .collect();
+        // The scene it plays, as saved
+        state.store_scene_once();
         state
     }
 
@@ -809,6 +882,7 @@ impl EffectChainState {
             // Cannot fail: the block was just added
             let _ = state.set_enabled(id, !config.bypassed);
         }
+        state.store_scene_once();
         state
     }
 
@@ -894,6 +968,11 @@ pub struct AppState {
     /// Chains loaded so far (presets, the session): a switch held across a
     /// load has nothing left to put back
     loads: AtomicU64,
+    /// The chain as last loaded or saved, as the current preset has it:
+    /// what the live chain is compared with to tell unsaved edits
+    saved: Mutex<EffectChainState>,
+    /// Unsaved edits, and the change count they were worked out at
+    edits: Mutex<Option<(u64, EditStatus)>>,
     session_file: crate::presets::BackgroundWriter,
     /// Tones already read, by block and directory, with the time their
     /// folder last changed (the rack shows them at every refresh)
@@ -950,7 +1029,7 @@ pub enum PresetStep {
     Preset(String),
 }
 
-/// Footswitch settings, kept with the session
+/// Footswitch and scene settings, kept with the session
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LiveSettings {
     #[serde(default)]
@@ -958,6 +1037,9 @@ pub struct LiveSettings {
     /// The last footswitch taps the tempo, and held, opens the tuner
     #[serde(default = "yes")]
     pub tap_switch: bool,
+    /// What leaving a scene does with the changes made while playing it
+    #[serde(default)]
+    pub scene_edits: SceneEdits,
 }
 
 impl Default for LiveSettings {
@@ -965,8 +1047,18 @@ impl Default for LiveSettings {
         Self {
             mode: FootswitchMode::default(),
             tap_switch: true,
+            scene_edits: SceneEdits::default(),
         }
     }
+}
+
+/// Edits not saved yet
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EditStatus {
+    /// Saving would change the current preset (always, with none)
+    pub preset_modified: bool,
+    /// The scene played differs from the one the preset saved
+    pub scene_edited: bool,
 }
 
 fn yes() -> bool {
@@ -1026,6 +1118,8 @@ impl AppState {
             autosave: Mutex::default(),
             removed: Mutex::default(),
             loads: AtomicU64::new(0),
+            saved: Mutex::default(),
+            edits: Mutex::default(),
             packs: Mutex::default(),
             live: Mutex::default(),
             midi: Mutex::default(),
@@ -1192,7 +1286,7 @@ impl AppState {
     fn session_json(&self) -> Result<Vec<u8>> {
         let chain = self.chain();
         let session = Session {
-            chain: chain.to_preset_chain(&self.lv2_host),
+            chain: chain.to_session_chain(&self.lv2_host),
             stereo_mode: chain.stereo_mode,
             preset_id: self
                 .preset_manager
@@ -1284,6 +1378,11 @@ impl AppState {
             session.stereo_mode,
         );
         self.load_chain(state)?;
+        // Unsaved edits of the last session are told from the preset saved
+        let preset = self.preset_manager.locked().current_preset().cloned();
+        if let Some(preset) = preset {
+            self.set_saved(self.chain_of(&preset));
+        }
         self.autosave.locked().saved = self.changes.load(Ordering::Relaxed);
         Ok(true)
     }
@@ -1908,8 +2007,9 @@ impl AppState {
 
     /// Recall scene `slot` of the preset, live (see `state::scenes`)
     pub fn select_scene(&self, slot: usize) -> Result<()> {
+        let edits = self.live_settings().scene_edits;
         let mut chain = self.effect_chain.locked();
-        let switch = chain.select_scene(slot)?;
+        let switch = chain.select_scene(slot, edits)?;
         if switch.rebuild {
             self.send_spec(&chain);
         } else {
@@ -1925,6 +2025,45 @@ impl AppState {
         self.effect_chain.locked().rename_scene(slot, name)?;
         self.mark_dirty();
         Ok(())
+    }
+
+    /// Keep or drop the changes made to a scene when leaving it. Going
+    /// from Keep to Discard keeps those made so far.
+    pub fn set_scene_edits(&self, edits: SceneEdits) {
+        let was = std::mem::replace(&mut self.live.locked().scene_edits, edits);
+        if was == SceneEdits::Keep && edits == SceneEdits::Discard {
+            self.effect_chain.locked().store_scene();
+        }
+        self.mark_dirty();
+    }
+
+    /// What is not saved: the preset, the scene played (worked out again
+    /// only after a change)
+    pub fn edit_status(&self) -> EditStatus {
+        let changes = self.changes.load(Ordering::Relaxed);
+        if let Some((at, status)) = *self.edits.locked() {
+            if at == changes {
+                return status;
+            }
+        }
+        let has_preset = self.current_preset_id().is_some();
+        let chain = self.chain();
+        let status = {
+            let saved = self.saved.locked();
+            EditStatus {
+                preset_modified: !has_preset || !chain.same_preset(&saved),
+                scene_edited: chain
+                    .differs_from(saved.scenes.get(chain.scene).and_then(Option::as_ref)),
+            }
+        };
+        *self.edits.locked() = Some((changes, status));
+        status
+    }
+
+    /// The chain the current preset now has saved
+    fn set_saved(&self, chain: EffectChainState) {
+        *self.saved.locked() = chain;
+        *self.edits.locked() = None;
     }
 
     // === Tempo ===
@@ -2383,6 +2522,7 @@ impl AppState {
     /// Save the current chain as a new preset
     pub fn save_preset(&self, name: String) -> Result<String> {
         let mut preset = Preset::new(name);
+        self.store_scene();
         self.store_chain(&mut preset);
         // A copy of a preset imported from a rig still lacks its models
         if let Some(current) = self.preset_manager.locked().current_preset() {
@@ -2390,6 +2530,7 @@ impl AppState {
         }
         let id = self.preset_manager.locked().add_preset(preset)?;
         debug!(id = %id, "Chain saved as a new preset");
+        self.set_saved(self.chain());
         self.mark_dirty();
         Ok(id)
     }
@@ -2403,6 +2544,7 @@ impl AppState {
         let Some(mut preset) = current else {
             return self.save_preset("Untitled".into());
         };
+        self.store_scene();
         self.store_chain(&mut preset);
         preset.touch();
         // Lock order: presets, then scenes
@@ -2410,6 +2552,8 @@ impl AppState {
         presets.save_preset(&preset)?;
         self.scene_manager.locked().refresh_preset(&preset);
         debug!(id = %preset.id, "Chain saved over the current preset");
+        drop(presets);
+        self.set_saved(self.chain());
         self.mark_dirty();
         Ok(preset.id)
     }
@@ -2430,6 +2574,12 @@ impl AppState {
         preset
     }
 
+    /// Saving means what is heard: the current scene takes the edits made
+    /// to it
+    fn store_scene(&self) {
+        self.effect_chain.locked().store_scene();
+    }
+
     /// Put the current chain into `preset`
     fn store_chain(&self, preset: &mut Preset) {
         let chain = self.chain();
@@ -2441,14 +2591,16 @@ impl AppState {
     /// Replace the chain with a loaded one
     fn load_chain(&self, state: EffectChainState) -> Result<()> {
         self.loads.fetch_add(1, Ordering::Relaxed);
+        self.set_saved(state.clone());
         self.edit(|c| {
             *c = state;
             Ok(())
         })
     }
 
-    fn apply_preset(&self, preset: &Preset) {
-        let state = match &preset.chain {
+    /// The chain of a saved preset
+    fn chain_of(&self, preset: &Preset) -> EffectChainState {
+        match &preset.chain {
             Some(chain) => {
                 EffectChainState::from_preset_chain(chain, &self.lv2_host, preset.stereo_mode)
             }
@@ -2457,8 +2609,11 @@ impl AppState {
                 &self.lv2_host,
                 preset.stereo_mode,
             ),
-        };
-        let _ = self.load_chain(state);
+        }
+    }
+
+    fn apply_preset(&self, preset: &Preset) {
+        let _ = self.load_chain(self.chain_of(preset));
         info!(name = %preset.name, "Preset applied");
     }
 
@@ -3556,7 +3711,7 @@ mod tests {
         chain.set_parameter(id, 1, 0.8).unwrap();
         chain.learn_midi(1, id, MidiTarget::Parameter(2)).unwrap();
         chain.learn_midi(2, id, MidiTarget::Bypass).unwrap();
-        chain.select_scene(1).unwrap();
+        chain.select_scene(1, SceneEdits::Keep).unwrap();
         chain.set_parameter(id, 0, 0.3).unwrap();
 
         let saved = chain.to_preset_chain(&host);
@@ -3588,7 +3743,7 @@ mod tests {
         let id = chain.add_plugin(FX, vec![0.3, 0.7, 0.9]);
         chain.learn_midi(1, id, MidiTarget::Parameter(1)).unwrap();
         chain.learn_midi(2, id, MidiTarget::Parameter(2)).unwrap();
-        chain.select_scene(1).unwrap();
+        chain.select_scene(1, SceneEdits::Keep).unwrap();
         chain.set_parameter(id, 0, 0.1).unwrap();
         let saved = chain.to_preset_chain(&v1);
 
@@ -3599,7 +3754,14 @@ mod tests {
         // The CC on "tone" follows it; the one on "level" is gone
         assert_eq!(state.midi.len(), 1);
         assert_eq!(state.midi[0].target, MidiTarget::Parameter(0));
-        assert!(state.select_scene(0).unwrap().commands.len() == 1);
+        assert!(
+            state
+                .select_scene(0, SceneEdits::Keep)
+                .unwrap()
+                .commands
+                .len()
+                == 1
+        );
         assert_eq!(state.parameters(id), &[0.7, 0.5, 0.3]);
     }
 
@@ -3609,7 +3771,7 @@ mod tests {
         let mut chain = EffectChainState::new();
         let id = chain.add_plugin(FX, vec![0.3, 0.7]);
         chain.learn_midi(1, id, MidiTarget::Parameter(1)).unwrap();
-        chain.select_scene(1).unwrap();
+        chain.select_scene(1, SceneEdits::Keep).unwrap();
         chain.set_parameter(id, 0, 0.1).unwrap();
         let saved = chain.to_preset_chain(&host);
 

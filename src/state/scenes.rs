@@ -3,11 +3,15 @@
 //! with live commands. The chain is not rebuilt, so nothing drops out and
 //! delay and reverb tails ring on across the switch.
 //!
-//! The live chain is the current scene: switching stores it in its slot
-//! first, so edits are kept. An empty slot starts as a copy of the scene
-//! left.
+//! The slot of the current scene holds it as last stored; the live chain
+//! is the scene as it sounds now, edits included. What leaving a scene
+//! does with those edits is a setting ([`SceneEdits`]): stored in the slot
+//! (Keep), or dropped so that the scene comes back as stored (Discard).
+//! Saving the preset stores the current scene first, as it sounds. An
+//! empty slot starts as a copy of the scene left, edits included.
 
 use anyhow::{anyhow, Result};
+use serde::{Deserialize, Serialize};
 
 use super::app_state::find_in_mut;
 use super::stomp::{Stomp, StompMode};
@@ -30,6 +34,18 @@ pub struct SceneSwitch {
     pub commands: Vec<ChainCommand>,
     /// Routing changed (a split panned on or off): rebuild instead
     pub rebuild: bool,
+}
+
+/// What leaving a scene does with the changes made while playing it
+/// (stomps, knobs, split settings)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SceneEdits {
+    /// Stored in the scene: the current scene is always being edited
+    #[default]
+    Keep,
+    /// Dropped: every scene comes back as it was saved
+    Discard,
 }
 
 pub fn default_scene_name(slot: usize) -> String {
@@ -113,7 +129,9 @@ impl EffectChainState {
         if slot >= SCENE_COUNT {
             return Err(anyhow!("No scene {}", slot.saturating_add(1)));
         }
-        self.store_scene();
+        if self.scenes.len() < SCENE_COUNT {
+            self.scenes.resize(SCENE_COUNT, None);
+        }
         let name = name.trim();
         let name = if name.is_empty() {
             default_scene_name(slot)
@@ -122,7 +140,7 @@ impl EffectChainState {
         };
         match &mut self.scenes[slot] {
             Some(scene) => scene.name = name,
-            // Nothing captured yet: filled on its first visit
+            // Nothing stored yet: filled on its first visit, or when left
             empty => {
                 *empty = Some(SceneSnapshot {
                     name,
@@ -133,8 +151,9 @@ impl EffectChainState {
         Ok(())
     }
 
-    /// Keep the live state in the current slot
-    fn store_scene(&mut self) {
+    /// Store the live state in the current slot: the scene becomes what
+    /// it sounds like now
+    pub fn store_scene(&mut self) {
         if self.scenes.len() < SCENE_COUNT {
             self.scenes.resize(SCENE_COUNT, None);
         }
@@ -144,18 +163,64 @@ impl EffectChainState {
         self.scenes[self.scene] = Some(self.capture_scene(name));
     }
 
-    /// Scenes to save: the current one up to date, blocks that are gone
-    /// left out. Empty if scenes were never used.
+    /// True if scene `slot` was stored (not only named, or never used)
+    fn scene_stored(&self, slot: usize) -> bool {
+        matches!(self.scenes.get(slot), Some(Some(s)) if !s.enabled.is_empty())
+    }
+
+    /// Store the current scene unless it already was: a chain just loaded
+    /// keeps the scene it plays as its saved state
+    pub(super) fn store_scene_once(&mut self) {
+        if !self.scene_stored(self.scene) {
+            self.store_scene();
+        }
+    }
+
+    /// True if scenes were never used: the live chain says it all
+    fn scenes_unused(&self) -> bool {
+        self.scene == 0
+            && self
+                .scenes
+                .iter()
+                .enumerate()
+                .all(|(slot, scene)| match scene {
+                    None => true,
+                    // Scene 1 stored when the chain was loaded, never renamed
+                    Some(_) => slot == 0 && self.scene_name(0) == default_scene_name(0),
+                })
+    }
+
+    /// Scenes as they sound: the current one as heard now, blocks that are
+    /// gone left out. Empty if scenes were never used.
     pub fn saved_scenes(&self) -> Vec<Option<SceneSnapshot>> {
-        if self.scenes.iter().all(Option::is_none) && self.scene == 0 {
+        if self.scenes_unused() {
             return Vec::new();
         }
-        let ids: Vec<usize> = walk(&self.nodes).map(ChainNode::instance_id).collect();
+        self.heard_scenes()
+    }
+
+    /// Every slot, the current scene as heard now, blocks that are gone
+    /// left out
+    pub(super) fn heard_scenes(&self) -> Vec<Option<SceneSnapshot>> {
         let mut scenes = self.scenes.clone();
         scenes.resize(SCENE_COUNT, None);
         if let Some(current) = scenes.get_mut(self.scene) {
             *current = Some(self.capture_scene(self.scene_name(self.scene)));
         }
+        self.without_gone_blocks(scenes)
+    }
+
+    /// Scenes as stored (the current one without the edits made since),
+    /// blocks that are gone left out: what a session keeps
+    pub fn stored_scenes(&self) -> Vec<Option<SceneSnapshot>> {
+        self.without_gone_blocks(self.scenes.clone())
+    }
+
+    fn without_gone_blocks(
+        &self,
+        mut scenes: Vec<Option<SceneSnapshot>>,
+    ) -> Vec<Option<SceneSnapshot>> {
+        let ids: Vec<usize> = walk(&self.nodes).map(ChainNode::instance_id).collect();
         for scene in scenes.iter_mut().flatten() {
             scene.enabled.retain(|id, _| ids.contains(id));
             scene.params.retain(|id, _| ids.contains(id));
@@ -165,21 +230,41 @@ impl EffectChainState {
         scenes
     }
 
+    /// True if the live chain differs from `scene` (None: a scene not
+    /// saved at all): recalling it would change something
+    pub fn differs_from(&self, scene: Option<&SceneSnapshot>) -> bool {
+        match scene.filter(|s| !s.enabled.is_empty()) {
+            Some(scene) => !self.clone().recall(scene).commands.is_empty(),
+            None => !self.nodes.is_empty(),
+        }
+    }
+
     /// Recall scene `slot`: the chain takes its state, and the commands that
-    /// bring the audio chain there are returned. Blocks the scene does not
+    /// bring the audio chain there are returned. `edits` says what becomes
+    /// of the changes made to the scene left. Blocks the scene does not
     /// know (added since) keep their state.
-    pub fn select_scene(&mut self, slot: usize) -> Result<SceneSwitch> {
+    pub fn select_scene(&mut self, slot: usize, edits: SceneEdits) -> Result<SceneSwitch> {
         if slot >= SCENE_COUNT {
             return Err(anyhow!("No scene {}", slot.saturating_add(1)));
         }
-        self.store_scene();
+        match edits {
+            SceneEdits::Keep => self.store_scene(),
+            // Dropped, unless the scene left was never stored
+            SceneEdits::Discard => self.store_scene_once(),
+        }
         self.scene = slot;
         let Some(target) = self.scenes[slot].clone().filter(|s| !s.enabled.is_empty()) else {
-            // First visit: a copy of the scene left
+            // First visit: a copy of the scene left, as heard
             let name = self.scene_name(slot);
             self.scenes[slot] = Some(self.capture_scene(name));
             return Ok(SceneSwitch::default());
         };
+        Ok(self.recall(&target))
+    }
+
+    /// Bring the live chain to `target`; the commands that do it for the
+    /// audio chain
+    fn recall(&mut self, target: &SceneSnapshot) -> SceneSwitch {
         let mut switch = SceneSwitch::default();
         let ids: Vec<usize> = walk(&self.nodes).map(ChainNode::instance_id).collect();
         let stereo = self.stereo_mode;
@@ -246,7 +331,7 @@ impl EffectChainState {
         if switch.commands.len() > MAX_COMMANDS {
             switch.rebuild = true;
         }
-        Ok(switch)
+        switch
     }
 
     /// Block of stomp switch `slot`: the one assigned to it, else the n-th
@@ -351,33 +436,37 @@ mod tests {
     fn scenes_recall_bypass_knobs_and_splits_live() {
         let mut chain = chain();
         // Scene 2 starts as a copy of scene 1, then is edited
-        assert!(chain.select_scene(1).unwrap().commands.is_empty());
+        assert!(chain
+            .select_scene(1, SceneEdits::Keep)
+            .unwrap()
+            .commands
+            .is_empty());
         chain.set_enabled(0, false).unwrap();
         chain.set_parameter(0, 1, 0.25).unwrap();
         chain.set_split_mix(1, 0.8).unwrap();
 
-        let back = chain.select_scene(0).unwrap();
+        let back = chain.select_scene(0, SceneEdits::Keep).unwrap();
         assert!(!back.rebuild);
         assert_eq!(back.commands.len(), 3);
         assert_eq!(chain.is_enabled(0), Some(true));
         assert_eq!(chain.parameters(0), &[0.5, 1.0]);
 
         // Scene 2 kept its edits
-        let again = chain.select_scene(1).unwrap();
+        let again = chain.select_scene(1, SceneEdits::Keep).unwrap();
         assert_eq!(again.commands.len(), 3);
         assert_eq!(chain.is_enabled(0), Some(false));
         assert_eq!(chain.parameters(0), &[0.5, 0.25]);
         assert_eq!(chain.scene, 1);
-        assert!(chain.select_scene(SCENE_COUNT).is_err());
+        assert!(chain.select_scene(SCENE_COUNT, SceneEdits::Keep).is_err());
     }
 
     #[test]
     fn panning_on_in_stereo_rebuilds() {
         let mut chain = chain();
         chain.stereo_mode = true;
-        chain.select_scene(1).unwrap();
+        chain.select_scene(1, SceneEdits::Keep).unwrap();
         chain.set_split_pan(1, [-1.0, 1.0]).unwrap();
-        assert!(chain.select_scene(0).unwrap().rebuild);
+        assert!(chain.select_scene(0, SceneEdits::Keep).unwrap().rebuild);
     }
 
     #[test]
@@ -388,7 +477,11 @@ mod tests {
         assert_eq!(chain.scene_name(2), "Solo");
         assert_eq!(chain.scene_name(3), "Scene 4");
         // Renamed but never visited: filled on its first visit
-        assert!(chain.select_scene(2).unwrap().commands.is_empty());
+        assert!(chain
+            .select_scene(2, SceneEdits::Keep)
+            .unwrap()
+            .commands
+            .is_empty());
         assert_eq!(chain.scene_name(2), "Solo");
 
         chain.remove(0).unwrap();
@@ -433,17 +526,114 @@ mod tests {
         assert_eq!(chain.bpm, 90.0);
         assert!(chain.apply_tempo(90.0, |_| vec![1]).is_empty());
     }
+
     #[test]
     fn scenes_follow_the_tempo() {
         let mut chain = chain();
         let tempo = |uri: &str| if uri == "urn:a" { vec![1] } else { vec![] };
         chain.store_scene();
-        chain.select_scene(1).unwrap();
+        chain.select_scene(1, SceneEdits::Discard).unwrap();
         chain.apply_tempo(90.0, tempo);
-        // Recalling a scene stored before the tempo change keeps the new tempo
-        chain.select_scene(0).unwrap();
+        // Not an edit of the scene, and not undone by a recall
+        assert!(!chain.differs_from(chain.scenes[1].as_ref()));
+        chain.select_scene(0, SceneEdits::Discard).unwrap();
         assert_eq!(chain.parameters(0), &[0.5, 90.0]);
-        chain.select_scene(1).unwrap();
+        chain.select_scene(1, SceneEdits::Keep).unwrap();
         assert_eq!(chain.parameters(0), &[0.5, 90.0]);
+    }
+
+    #[test]
+    fn discarded_edits_are_dropped_when_leaving() {
+        let mut chain = chain();
+        // Scene 2 starts as a copy of what is heard, edits included
+        chain.store_scene();
+        chain.set_enabled(0, false).unwrap();
+        assert!(chain
+            .select_scene(1, SceneEdits::Discard)
+            .unwrap()
+            .commands
+            .is_empty());
+        assert_eq!(chain.is_enabled(0), Some(false));
+
+        // A stomp and a knob on scene 2, then away and back
+        chain.set_enabled(0, true).unwrap();
+        chain.set_parameter(0, 0, 0.9).unwrap();
+        let away = chain.select_scene(0, SceneEdits::Discard).unwrap();
+        // Scene 1 as stored: on, knob as it was
+        assert_eq!(away.commands.len(), 1);
+        assert_eq!(chain.is_enabled(0), Some(true));
+        assert_eq!(chain.parameters(0), &[0.5, 1.0]);
+        chain.select_scene(1, SceneEdits::Discard).unwrap();
+        assert_eq!(chain.is_enabled(0), Some(false));
+        assert_eq!(chain.parameters(0), &[0.5, 1.0]);
+
+        // Selected again, the scene drops its edits too
+        chain.set_split_mix(1, 0.1).unwrap();
+        assert_eq!(
+            chain
+                .select_scene(1, SceneEdits::Discard)
+                .unwrap()
+                .commands
+                .len(),
+            1
+        );
+        assert!(!chain.differs_from(chain.scenes[1].as_ref()));
+    }
+
+    #[test]
+    fn stored_scenes_keep_their_edits_when_discarding() {
+        let mut chain = chain();
+        chain.store_scene();
+        chain.select_scene(1, SceneEdits::Discard).unwrap();
+        chain.set_parameter(0, 1, 0.2).unwrap();
+        assert!(chain.differs_from(chain.scenes[1].as_ref()));
+        // Saving: the scene becomes what it sounds like
+        chain.store_scene();
+        assert!(!chain.differs_from(chain.scenes[1].as_ref()));
+        chain.select_scene(0, SceneEdits::Discard).unwrap();
+        chain.select_scene(1, SceneEdits::Discard).unwrap();
+        assert_eq!(chain.parameters(0), &[0.5, 0.2]);
+    }
+
+    #[test]
+    fn a_scene_never_stored_is_stored_when_left() {
+        // A chain built by hand: scene 1 was never stored, so it is kept
+        let mut chain = chain();
+        chain.set_enabled(0, false).unwrap();
+        chain.select_scene(1, SceneEdits::Discard).unwrap();
+        chain.set_enabled(0, true).unwrap();
+        chain.select_scene(0, SceneEdits::Discard).unwrap();
+        assert_eq!(chain.is_enabled(0), Some(false));
+    }
+
+    #[test]
+    fn renaming_does_not_store_edits() {
+        let mut chain = chain();
+        chain.store_scene();
+        chain.set_enabled(0, false).unwrap();
+        chain.rename_scene(0, "Verse").unwrap();
+        assert_eq!(chain.scene_name(0), "Verse");
+        assert!(chain.scenes[0].as_ref().unwrap().enabled[&0]);
+        // Named but never visited: still a copy on its first visit
+        chain.rename_scene(3, "Solo").unwrap();
+        assert!(chain
+            .select_scene(3, SceneEdits::Discard)
+            .unwrap()
+            .commands
+            .is_empty());
+        assert_eq!(chain.scene_name(3), "Solo");
+        assert_eq!(chain.is_enabled(0), Some(false));
+    }
+
+    #[test]
+    fn scene_one_stored_alone_is_not_saved_as_scenes() {
+        let mut chain = chain();
+        chain.store_scene();
+        assert!(chain.saved_scenes().is_empty());
+        // The session keeps it: edits stay edits after a restart
+        assert_eq!(chain.stored_scenes().len(), SCENE_COUNT);
+        chain.rename_scene(0, "Intro").unwrap();
+        assert_eq!(chain.saved_scenes().len(), SCENE_COUNT);
+        assert_eq!(SceneEdits::default(), SceneEdits::Keep);
     }
 }

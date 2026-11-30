@@ -104,7 +104,7 @@ export component App inherits Window {
     // Focus on the presets, Live, looper and tuner pages
     private property <int> page-focus: 0;
     private property <int> page-slots: root.current-view == View.presets ? root.presets.length
-        : root.current-view == View.live ? root.live-tiles.length + 3
+        : root.current-view == View.live ? root.live-tiles.length + (root.live-mode == "scenes" ? 4 : 3)
         : root.current-view == View.looper ? 18
         : root.current-view == View.tuner ? 2
         : root.current-view == View.settings ? root.hardware-start + 1
@@ -122,7 +122,8 @@ export component App inherits Window {
         + (root.wifi-open-shown ? 2 : 0);
     private property <int> display-start: root.system-start
         + (root.system-available ? root.system-settings.length + (root.system-changed ? 2 : 0) : 0);
-    private property <int> midi-start: root.display-start + 1;
+    private property <int> scenes-start: root.display-start + 1;
+    private property <int> midi-start: root.scenes-start + 1;
     private property <int> netmidi-start: root.midi-start + (root.midi-available ? 2 : 0);
     private property <int> netmidi-session-start: root.netmidi-start + 3;
     private property <int> netmidi-device-start: root.netmidi-session-start
@@ -302,6 +303,11 @@ export component App inherits Window {
     in-out property <[MenuItem]> stomp-choices: [];
     in-out property <int> footswitch-count: 4;  // physical switches
     in-out property <bool> tap-switch: true;    // the last one taps the tempo
+    // Unsaved edits: saving would change the current preset; the scene
+    // played differs from the one it saved
+    in-out property <bool> preset-modified: false;
+    in-out property <bool> scene-edited: false;
+    in-out property <bool> scene-edits-discard: false;  // leaving a scene drops its edits
     in-out property <int> footswitch-down-mask: 0;  // bit n: switch n held
     // Settings → Hardware: GPIOs of the switches and encoder (-1: no button)
     in-out property <[int]> hardware-footswitch-pins: [];
@@ -519,6 +525,7 @@ export component App inherits Window {
     callback midi-channel-changed(int);
     callback midi-clock-changed(bool);
     callback light-theme-changed(bool);
+    callback scene-edits-changed(bool);         // true: Discard
     // Network MIDI (Settings → MIDI; on the pedalboard OS)
     in property <bool> netmidi-available: false;
     in property <bool> netmidi-enabled: false;
@@ -830,6 +837,10 @@ export component App inherits Window {
             root.tap-tempo();
         } else if (root.current-view == View.live && i == root.live-tiles.length + 2) {
             root.live-mode-changed(root.live-mode == "scenes" ? "stomp" : root.live-mode == "stomp" ? "setlist" : "scenes");
+        } else if (root.current-view == View.live && i == root.live-tiles.length + 3) {
+            if (root.current-preset-id != "" && root.preset-modified) {
+                root.update-preset();
+            }
         } else if (root.current-view == View.looper && i < 9) {
             if (i == 0) {
                 root.looper-record();
@@ -897,8 +908,11 @@ export component App inherits Window {
             let n = root.system-settings.length;
             return { what: r < n ? "system" : r == n ? "system-cancel" : "system-apply", index: r };
         }
-        if (i < root.midi-start) {
+        if (i < root.scenes-start) {
             return { what: "display-light", index: 0 };
+        }
+        if (i < root.midi-start) {
+            return { what: "scene-edits", index: 0 };
         }
         if (i < root.netmidi-start) {
             return { what: i == root.midi-start ? "midi-channel" : "midi-clock", index: 0 };
@@ -1097,6 +1111,10 @@ export component App inherits Window {
         } else if (s.what == "netmidi-new") {
             if (root.netmidi-allow-all != (d > 0)) {
                 root.netmidi-set-allow-all(d > 0);
+            }
+        } else if (s.what == "scene-edits") {
+            if (root.scene-edits-discard != (d > 0)) {
+                root.scene-edits-changed(d > 0);
             }
         } else if (s.what == "dsp-cores") {
             let cores = max(0, min(root.dsp-max-cores, root.dsp-cores + d));
@@ -1598,6 +1616,7 @@ export component App inherits Window {
                 presets: root.presets;
                 current-preset-name: root.current-preset-name;
                 current-preset-id: root.current-preset-id;
+                modified: root.preset-modified;
 
                 show-setlists(mode) => {
                     root.setlist-view-mode = mode;
@@ -1809,6 +1828,11 @@ export component App inherits Window {
                 preset-name: root.current-preset-name;
                 scene-name: root.live-scene-name;
                 scene-index: root.live-scene-index;
+                scene-edited: root.scene-edited;
+                can-save: root.current-preset-id != "" && root.preset-modified;
+                save => {
+                    root.update-preset();
+                }
                 setlist-name: root.current-scene-name == "No setlist" ? "" : root.current-scene-name;
                 tempo: root.tempo;
                 tempo-clock: root.tempo-clock;
@@ -1932,6 +1956,10 @@ export component App inherits Window {
                 }
                 light-theme-changed(on) => {
                     root.light-theme-changed(on);
+                }
+                scene-edits-discard: root.scene-edits-discard;
+                scene-edits-changed(discard) => {
+                    root.scene-edits-changed(discard);
                 }
                 netmidi-available: root.netmidi-available;
                 netmidi-enabled: root.netmidi-enabled;

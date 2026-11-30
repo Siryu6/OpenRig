@@ -141,6 +141,8 @@ export component LiveView inherits Rectangle {
     in property <string> preset-name;
     in property <string> scene-name;
     in property <int> scene-index;        // 0-based
+    in property <bool> scene-edited;      // differs from the scene saved
+    in property <bool> can-save;          // the preset has edits to save
     in property <string> setlist-name;    // "" when no setlist is loaded
     in property <float> tempo: 120;
     in property <bool> tempo-clock: false;  // set by an incoming MIDI clock
@@ -159,6 +161,7 @@ export component LiveView inherits Rectangle {
     callback assign-stomp(int, string);   // switch, "block id" or "block id:switch symbol" ("" = automatic)
     callback stomp-momentary(int, bool);  // switch, on while held
     callback open-setlists();
+    callback save();                      // the preset, scene as heard
 
     private property <bool> assigning;
     private property <int> assign-slot: -1;
@@ -216,13 +219,24 @@ export component LiveView inherits Rectangle {
                             font-weight: Theme.weight-bold;
                             overflow: elide;
                         }
-                        Text {
-                            text: root.scene-name.to-uppercase();
-                            color: Theme.accent;
-                            font-size: Theme.font-caption;
-                            font-weight: Theme.weight-bold;
-                            letter-spacing: 0.8px;
-                            overflow: elide;
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 6px;
+                            Text {
+                                text: root.scene-name.to-uppercase();
+                                color: Theme.accent;
+                                font-size: Theme.font-caption;
+                                font-weight: Theme.weight-bold;
+                                letter-spacing: 0.8px;
+                                overflow: elide;
+                            }
+                            // Unsaved edits on the scene played
+                            if root.scene-edited: VerticalLayout {
+                                alignment: center;
+                                Led {
+                                    lit: true;
+                                }
+                            }
                         }
                     }
                 }
@@ -389,6 +403,19 @@ export component LiveView inherits Rectangle {
                 clicked => {
                     root.new-name = root.scene-name;
                     root.renaming = true;
+                }
+            }
+            // Saves the preset, the scene as it sounds now; lit when there
+            // is something to save
+            if root.mode == "scenes": Button {
+                horizontal-stretch: 0;
+                icon: "save";
+                text: "Save";
+                variant: "primary";
+                enabled: root.can-save;
+                focused: root.focused == root.tiles.length + 3;
+                clicked => {
+                    root.save();
                 }
             }
             if root.mode == "stomp": Button {

@@ -665,6 +665,7 @@ fn build_snapshot(app: &App, state: &AppState, editor: bool) -> Snapshot {
             })
             .collect(),
         scene_name: chain.scene_name(chain.scene),
+        scene_edited: state.edit_status().scene_edited,
         bpm: chain.bpm,
         blocks,
         status: app.get_status_message().to_string(),

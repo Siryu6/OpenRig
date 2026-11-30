@@ -42,7 +42,7 @@ export component SettingRow inherits HorizontalLayout {
     @children
 }
 
-// Settings page, the settings used most first: Wi-Fi, audio, display, MIDI, remote control,
+// Settings page, the settings used most first: Wi-Fi, audio, display, scenes, MIDI, remote control,
 // TONE3000 Connect (links a tone3000.com account with the OAuth device flow: code + QR on
 // screen, approval on a phone), processing, and last the entry of the Hardware page.
 // Routing and Updates / About have their own place in the ⋮ menu.
@@ -73,6 +73,10 @@ export component SettingsView inherits Rectangle {
     callback midi-channel-changed(int);
     callback midi-clock-changed(bool);
     callback light-theme-changed(bool);
+
+    // Scenes: what leaving a scene does with the changes made to it
+    in property <bool> scene-edits-discard: false;
+    callback scene-edits-changed(bool);              // true: Discard
 
     // Network MIDI (RTP-MIDI, on the pedalboard OS only)
     in property <bool> netmidi-available: false;
@@ -597,6 +601,75 @@ export component SettingsView inherits Rectangle {
                             toggled(on) => {
                                 Theme.light = on;
                                 root.light-theme-changed(on);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --------------------------------------------------- Scenes
+            Card {
+                VerticalLayout {
+                    padding: Theme.space-lg;
+                    spacing: Theme.space-md;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                name: "scenes";
+                                color: Theme.accent;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: "Scenes";
+                                color: Theme.text-primary;
+                                font-size: Theme.font-title;
+                                font-weight: Theme.weight-semibold;
+                            }
+                            Text {
+                                text: root.scene-edits-discard
+                                    ? "Stomps and tweaks last until you leave the scene. It always comes back as saved."
+                                    : "Stomps and tweaks stay in the scene when you leave it.";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        property <bool> focused: root.encoder-what == "scene-edits";
+                        changed focused => {
+                            if (self.focused) {
+                                root.reveal-at(self.absolute-position.y, self.height);
+                            }
+                        }
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: "SCENE EDITS";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                                font-weight: Theme.weight-bold;
+                                letter-spacing: 0.8px;
+                            }
+                        }
+                        Segmented {
+                            width: 220px;
+                            options: ["Keep", "Discard"];
+                            current-index: root.scene-edits-discard ? 1 : 0;
+                            focused: root.encoder-what == "scene-edits";
+                            adjusting: root.encoder-adjusting;
+                            activated(i) => {
+                                root.scene-edits-changed(i == 1);
                             }
                         }
                     }

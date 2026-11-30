@@ -6,8 +6,8 @@ pub mod stomp;
 pub mod tempo;
 
 pub use app_state::{
-    data_dir, AppState, BlockSetting, ChainPlace, EffectChainState, FootswitchMode, LiveSettings,
-    ModelPack, PresetStep,
+    data_dir, AppState, BlockSetting, ChainPlace, EditStatus, EffectChainState, FootswitchMode,
+    LiveSettings, ModelPack, PresetStep,
 };
-pub use scenes::SCENE_COUNT;
+pub use scenes::{SceneEdits, SCENE_COUNT};
 pub use tempo::TapTempo;
