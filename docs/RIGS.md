@@ -121,22 +121,28 @@ label and the identifier) until the owner names it on the site
 or a moderator does. Other systems find nothing and the section is hidden.
 
 The site makes a board ("<login>'s board", renamed at will) when a
-pedalboard is linked, and right after the link the pedalboard sends its
-hardware to it once, on its own (`POST /api/v1/me/hardware`): linking is
-the user's go. If the hardware was not read yet, it is sent as soon as
-it is.
+pedalboard is linked; linking is the user's go for the pedalboard to
+keep that board in step on its own (`POST /api/v1/me/hardware`), with
+no button:
 
-After that, the hardware is read again every 10 s (a MIDI pedal plugged
-in, a sound card removed) and compared, labels aside, with what was sent
-last, kept in `<data>/board_hardware.json` (identifiers, time, board
-address; deleted on unlink). When it differs, the card shows **Update my
-board** with what changed ("UMC204HD new, 1 gone"); otherwise no button.
-Changes are **only sent on that tap**. The answer says how many parts
-the site recognised; with identifiers it does not know, "N not named
-yet: name them on" the board settings address, otherwise the board's
-address. An account without a board (`applied: false`, a site before
-boards were made at link time) is told to add it on the site, where the
-parts found are proposed.
+- The hardware is read every 5 s and counts once three reads in a row
+  agree (~10 s), so a hub's devices arriving one by one make one report.
+- It is sent when linked and it differs, labels aside, from what was
+  sent last, or when that was sent by another version of the app (an
+  update reports once more). What was sent is kept in
+  `<data>/board_hardware.json`: identifiers, time, board address, app
+  version (missing in files from before: counted as changed) and the
+  result line; deleted on unlink.
+- A failure (no network, 429) is retried quietly after 1, 2, 4… minutes,
+  up to an hour (at least 20 minutes after a 429); the card says "Not
+  sent yet: trying again later". A 401 unlinks. Never a popup.
+
+The card shows the last result line and when it was sent: how many
+parts the site recognised and, with identifiers it does not know, "N
+not named yet: name them on" the board settings address, otherwise the
+board's address. An account without a board (`applied: false`, a site
+before boards were made at link time) is told to add it on the site,
+where the parts found are proposed.
 
 ### TONE3000 on the profile
 

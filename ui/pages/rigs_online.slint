@@ -60,12 +60,12 @@ export global RigsOnline {
     in-out property <string> link-error: "";
     in-out property <bool> confirm-unlink: false;
 
-    // The board's hardware (Linux only): what this pedalboard is made of, compared with
-    // what was last sent to the account's board
+    // The board's hardware (Linux only): sent to the account's board on its own
+    // when it changed or the app was updated
     in-out property <bool> board-available: false;
-    in-out property <string> board-status: "";   // "" | "changed" | "sending" | "done" | "failed"
-    in-out property <string> board-changes: "";  // "UMC204HD new, 1 gone"
-    in-out property <string> board-message: "";  // the result of the last update
+    in-out property <string> board-status: "";   // "" | "sending" | "retry"
+    in-out property <string> board-message: "";  // what the site made of the last report
+    in-out property <string> board-when: "";     // "Sent on 30 Nov at 21:05"
 
     // The TONE3000 link shown on the openrig.eu profile
     in-out property <bool> t3k-shown: false;
@@ -100,7 +100,6 @@ export global RigsOnline {
     callback cancel-link();
     callback unlink();
     callback open-account();                     // the openrig.eu card in Settings
-    callback update-board();
     callback show-t3k(bool);
     callback open-publish();
     callback publish();

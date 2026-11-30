@@ -308,9 +308,26 @@ pub struct Pushed {
     pub at: u64,
     /// The board on the site ("" when the account had none yet)
     pub board_url: String,
+    /// The app that sent it ("" in files from before: an update reports
+    /// once more)
+    pub app_version: String,
+    /// What the site made of it, as shown
+    pub result: String,
 }
 
 impl Pushed {
+    /// The hardware found now must be sent: it differs from what was sent,
+    /// or another version of the app sent it (its readers may differ)
+    pub fn outdated(sent: Option<&Self>, now: &[HardwareId]) -> bool {
+        match sent {
+            None => true,
+            Some(sent) => {
+                sent.app_version != env!("CARGO_PKG_VERSION")
+                    || !Changes::between(&sent.ids, now).is_empty()
+            }
+        }
+    }
+
     pub fn path(data_dir: &Path) -> PathBuf {
         data_dir.join("board_hardware.json")
     }
@@ -598,11 +615,32 @@ mod tests {
             ids: vec![HardwareId::new("usb", "1397:0508", "UMC")],
             at: 1,
             board_url: "https://openrig.eu/u/marta".into(),
+            app_version: "0.20.0".into(),
+            result: "Board updated: 1 part recognised.".into(),
         };
         pushed.save(&dir).unwrap();
         assert_eq!(Pushed::load(&dir), Some(pushed));
         Pushed::delete(&dir);
         assert!(Pushed::load(&dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_update_or_new_hardware_sends_again() {
+        let ids = vec![HardwareId::new("usb", "1397:0508", "UMC204HD")];
+        let sent = Pushed {
+            ids: ids.clone(),
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            ..Pushed::default()
+        };
+        assert!(Pushed::outdated(None, &ids));
+        assert!(!Pushed::outdated(Some(&sent), &ids));
+        let relabelled = vec![HardwareId::new("usb", "1397:0508", "other label")];
+        assert!(!Pushed::outdated(Some(&sent), &relabelled));
+        assert!(Pushed::outdated(Some(&sent), &[]));
+        let older: Pushed =
+            serde_json::from_str(r#"{"ids": [{"kind": "usb", "value": "1397:0508"}], "at": 1}"#)
+                .unwrap();
+        assert!(Pushed::outdated(Some(&older), &ids));
     }
 }

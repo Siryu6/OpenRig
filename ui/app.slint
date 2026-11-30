@@ -133,14 +133,12 @@ export component App inherits Window {
     private property <int> remote-lead: RemoteControl.headless ? 0 : 1;
     private property <int> orc-start: root.remote-start + (!RemoteControl.available ? 0
         : root.remote-lead + (RemoteControl.enabled ? (RemoteControl.hotspot != "" ? 3 : 0) + 2 : 0));
-    // The openrig.eu card: Link or Cancel; once linked, Update my board (when the
-    // hardware changed), the TONE3000 toggle, Unlink (Cancel + Unlink to confirm)
-    private property <bool> orc-board-shown: RigsOnline.board-available
-        && (RigsOnline.board-status == "changed" || RigsOnline.board-status == "sending" || RigsOnline.board-status == "failed");
+    // The openrig.eu card: Link or Cancel; once linked, the TONE3000 toggle and
+    // Unlink (Cancel + Unlink to confirm)
     private property <bool> orc-t3k-shown: root.t3k-status == "connected" || RigsOnline.t3k-shown;
     private property <int> t3k-start: root.orc-start + (!RigsOnline.available ? 0
         : RigsOnline.link-status != "linked" ? 1
-        : (root.orc-board-shown ? 1 : 0) + (root.orc-t3k-shown ? 1 : 0) + (RigsOnline.confirm-unlink ? 2 : 1));
+        : (root.orc-t3k-shown ? 1 : 0) + (RigsOnline.confirm-unlink ? 2 : 1));
     private property <int> dsp-start: root.t3k-start + (!root.t3k-available ? 0
         : root.t3k-status == "signed-out" || root.t3k-status == "starting" ? 2
         : root.t3k-status == "waiting" ? 1
@@ -982,11 +980,9 @@ export component App inherits Window {
             if (RigsOnline.link-status != "linked") {
                 return { what: RigsOnline.link-status == "waiting" ? "orc-cancel" : "orc-link", index: 0 };
             }
-            let r = i - root.orc-start - (root.orc-board-shown ? 1 : 0);
-            let t = r - (root.orc-t3k-shown ? 1 : 0);
+            let t = i - root.orc-start - (root.orc-t3k-shown ? 1 : 0);
             return {
-                what: r < 0 ? "orc-board"
-                    : t < 0 ? "orc-t3k"
+                what: t < 0 ? "orc-t3k"
                     : RigsOnline.confirm-unlink && t == 0 ? "orc-keep" : "orc-unlink",
                 index: 0
             };
@@ -1139,10 +1135,6 @@ export component App inherits Window {
             }
         } else if (s.what == "orc-cancel") {
             RigsOnline.cancel-link();
-        } else if (s.what == "orc-board") {
-            if (RigsOnline.board-status != "sending") {
-                RigsOnline.update-board();
-            }
         } else if (s.what == "orc-t3k") {
             if (!RigsOnline.t3k-busy && (root.t3k-status == "connected" || RigsOnline.t3k-shown)) {
                 RigsOnline.show-t3k(!RigsOnline.t3k-shown);

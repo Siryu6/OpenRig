@@ -2,9 +2,9 @@
 //! open one, install it (downloaded, then the panel's import: plan, store
 //! plugins, TONE3000 models, new preset), favourites, and publishing the
 //! current preset. The account card in Settings: link the pedalboard
-//! (device code), fill the account's board with the hardware found here
-//! (once when linked, then on a tap, offered only when it changed), show
-//! the TONE3000 profile on the site.
+//! (device code), keep the account's board in step with the hardware
+//! found here (sent on its own when it changed or the app was updated),
+//! show the TONE3000 profile on the site.
 //! Every network call runs on a worker thread; answers come back through
 //! `ui()` and are dropped when the user moved on.
 
@@ -32,7 +32,9 @@ const PER_PAGE: u32 = 24;
 
 /// How often the hardware is read again (a MIDI pedal plugged in, a sound
 /// card removed): a few small sysfs files, cheap
-const HARDWARE_EVERY: Duration = Duration::from_secs(10);
+const HARDWARE_EVERY: Duration = Duration::from_secs(5);
+/// Reads in a row that must agree before the hardware counts (~10 s)
+const STABLE_READS: u32 = 3;
 
 #[derive(Default)]
 struct Page {
@@ -56,8 +58,9 @@ struct Page {
     hardware: Option<Vec<HardwareId>>,
     /// What was sent to the account's board last
     pushed: Option<Pushed>,
-    /// Just linked before the hardware was read: send it once read
-    report_on_scan: bool,
+    /// Reports that failed in a row, and the timer of the next try
+    board_failures: u32,
+    board_retry: Option<slint::Timer>,
 }
 
 thread_local! {
@@ -208,14 +211,6 @@ pub fn setup(app: &App, state: &Arc<AppState>) {
     }
     {
         let weak = app.as_weak();
-        online.on_update_board(move || {
-            if let Some(app) = weak.upgrade() {
-                update_board(&app);
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
         online.on_show_t3k(move |on| {
             if let Some(app) = weak.upgrade() {
                 show_t3k(&app, on);
@@ -260,6 +255,7 @@ fn apply_account(app: &App) {
             }
         }
     }
+    show_board(app);
 }
 
 /// The site refused the token: forget it here
@@ -687,15 +683,17 @@ fn link_event(app: &App, generation: u64, event: LinkEvent) {
             online.set_link_status("waiting".into());
         }
         LinkEvent::Linked(account) => {
+            // A new link is a new board to fill, whatever was sent before
             with_page(|p| {
                 p.account = Some(account);
                 p.linking = None;
+                p.pushed = None;
             });
+            Pushed::delete(&data_dir());
             apply_account(app);
             refresh_favourites(&app.as_weak());
             refresh_profile(&app.as_weak());
-            refresh_board(app);
-            first_report(app);
+            report_board(app);
             show_status(
                 app,
                 format!("Linked to {} as @{}", online.get_site(), online.get_login()).into(),
@@ -721,12 +719,12 @@ fn unlink(app: &App) {
     with_page(|p| {
         p.favourites.clear();
         p.pushed = None;
-        p.report_on_scan = false;
+        p.board_failures = 0;
+        p.board_retry = None;
     });
     // Another account may have another board
     Pushed::delete(&data_dir());
     apply_account(app);
-    refresh_board(app);
     refresh_cards(app);
     let weak = app.as_weak();
     spawn("openrig-unlink", move || {
@@ -967,28 +965,30 @@ fn show_t3k(app: &App, on: bool) {
     });
 }
 
-/// Read the hardware now and every few seconds on a worker; the UI hears
-/// only of changes
+/// Read the hardware every few seconds on a worker; the UI hears of it
+/// once it stopped changing (a hub's devices come one by one)
 fn watch_hardware(weak: Weak<App>) {
     spawn("openrig-hardware", move || {
         let mut last: Option<Vec<HardwareId>> = None;
+        let mut same = 0;
+        let mut told: Option<Vec<HardwareId>> = None;
         loop {
             let now = detect::scan();
-            if last.as_ref() != Some(&now) {
+            if last.as_ref() == Some(&now) {
+                same += 1;
+            } else {
                 last = Some(now.clone());
+                same = 1;
+            }
+            if same >= STABLE_READS && told.as_ref() != Some(&now) {
+                told = Some(now.clone());
                 // The app is gone: stop reading
                 if slint::invoke_from_event_loop({
                     let weak = weak.clone();
                     move || {
                         if let Some(app) = weak.upgrade() {
-                            let report = with_page(|p| {
-                                p.hardware = Some(now);
-                                std::mem::take(&mut p.report_on_scan)
-                            });
-                            refresh_board(&app);
-                            if report == Some(true) {
-                                first_report(&app);
-                            }
+                            with_page(|p| p.hardware = Some(now));
+                            report_board(&app);
                         }
                     }
                 })
@@ -1002,81 +1002,74 @@ fn watch_hardware(weak: Weak<App>) {
     });
 }
 
-/// Offer "Update my board" when the hardware differs from what was sent
-/// last; say where the board stands otherwise
-fn refresh_board(app: &App) {
+/// Show what the last report gave, and when it was sent
+fn show_board(app: &App) {
     let online = app.global::<RigsOnline>();
-    if online.get_board_status() == "sending" {
-        return; // the answer refreshes it
+    let Some((linked, pushed)) = with_page(|p| (p.account.is_some(), p.pushed.clone())) else {
+        return;
+    };
+    match pushed.filter(|_| linked) {
+        Some(pushed) => {
+            online.set_board_message(pushed.result.as_str().into());
+            online.set_board_when(sent_when(pushed.at).into());
+        }
+        None => {
+            online.set_board_status("".into());
+            online.set_board_message("".into());
+            online.set_board_when("".into());
+        }
     }
-    let Some((linked, hardware, pushed)) =
-        with_page(|p| (p.account.is_some(), p.hardware.clone(), p.pushed.clone()))
-    else {
+}
+
+/// "Sent on 30 Nov at 21:05"
+fn sent_when(at: u64) -> String {
+    i64::try_from(at)
+        .ok()
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("Sent on %-d %b at %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// Keep the account's board in step: when linked, send the hardware found
+/// here if it differs from what was sent last, or if another version of
+/// the app sent it. A failure tries again later, quietly
+fn report_board(app: &App) {
+    let online = app.global::<RigsOnline>();
+    if !detect::supported() || online.get_board_status() == "sending" {
+        return;
+    }
+    let Some((Some(account), Some(ids), pushed, waiting)) = with_page(|p| {
+        (
+            p.account.clone(),
+            p.hardware.clone(),
+            p.pushed.clone(),
+            p.board_retry.is_some(),
+        )
+    }) else {
         return;
     };
-    let Some(hardware) = hardware.filter(|_| linked) else {
-        online.set_board_status("".into());
-        online.set_board_changes("".into());
-        online.set_board_message("".into());
+    if waiting || ids.is_empty() || !Pushed::outdated(pushed.as_ref(), &ids) {
         return;
-    };
-    let sent = pushed
-        .as_ref()
-        .map(|p| p.ids.as_slice())
-        .unwrap_or_default();
-    let changes = Changes::between(sent, &hardware);
-    if changes.is_empty() {
-        online.set_board_status("".into());
-        online.set_board_changes("".into());
-        let message = match &pushed {
-            _ if hardware.is_empty() => "Nothing found here that describes this pedalboard.".into(),
-            Some(p) if p.board_url.is_empty() => no_board_yet(&online.get_site()),
-            _ => String::new(),
-        };
-        online.set_board_message(message.into());
+    }
+    let changes = Changes::between(
+        pushed
+            .as_ref()
+            .map(|p| p.ids.as_slice())
+            .unwrap_or_default(),
+        &ids,
+    );
+    let why = if changes.is_empty() {
+        "app updated".to_string()
     } else {
-        online.set_board_status("changed".into());
-        online.set_board_changes(changes.summary().into());
-        online.set_board_message("".into());
-    }
-}
-
-/// Right after linking, the hardware goes to the board the site made for
-/// the account, once, without a tap (the user asked for it by linking);
-/// later changes wait for "Update my board"
-fn first_report(app: &App) {
-    if !detect::supported() {
-        return;
-    }
-    let Some(hardware) = with_page(|p| {
-        let hardware = p.hardware.clone();
-        p.report_on_scan = hardware.is_none();
-        hardware
-    })
-    .flatten() else {
-        return; // sent when read
+        changes.summary()
     };
-    if !hardware.is_empty() {
-        update_board(app);
-    }
-}
-
-fn no_board_yet(site: &str) -> String {
-    format!("Add your board with a photo on {site}: the parts found here wait for you there.")
-}
-
-/// Send the hardware found here to the account's board (the user tapped)
-fn update_board(app: &App) {
-    let online = app.global::<RigsOnline>();
-    if online.get_board_status() == "sending" {
-        return;
-    }
-    let Some((Some(account), Some(ids))) = with_page(|p| (p.account.clone(), p.hardware.clone()))
-    else {
-        return;
-    };
+    info!(why = %why, "Sending the board hardware");
     online.set_board_status("sending".into());
-    online.set_board_message("".into());
+    let site = online.get_site().to_string();
     let weak = app.as_weak();
     spawn("openrig-board", move || {
         let result = account.client().send_hardware(&ids).map(|report| {
@@ -1091,9 +1084,11 @@ fn update_board(app: &App) {
                     .as_ref()
                     .map(|b| b.url.clone())
                     .unwrap_or_default(),
+                app_version: env!("CARGO_PKG_VERSION").to_string(),
+                result: board_result(&report, &site),
             };
             if let Err(e) = pushed.save(&data_dir()) {
-                // Sent all the same: the button comes back at the next start
+                // Sent all the same: sent again at the next start
                 warn!(
                     error = format_args!("{e:#}"),
                     "Board hardware state not saved"
@@ -1111,31 +1106,56 @@ fn update_board(app: &App) {
                         unknown = report.unknown.len(),
                         "Board hardware sent"
                     );
-                    with_page(|p| p.pushed = Some(pushed));
-                    online.set_board_status("done".into());
-                    online.set_board_changes("".into());
-                    online.set_board_message(board_result(&report, &online.get_site()).into());
-                    // The hardware changed while it was sent: offer it again
-                    let changed = with_page(|p| match (&p.pushed, &p.hardware) {
-                        (Some(sent), Some(now)) => !Changes::between(&sent.ids, now).is_empty(),
-                        _ => false,
+                    online.set_board_status("".into());
+                    with_page(|p| {
+                        p.pushed = Some(pushed);
+                        p.board_failures = 0;
                     });
-                    if changed == Some(true) {
-                        refresh_board(app);
-                    }
+                    show_board(app);
+                    // The hardware changed while it was sent
+                    report_board(app);
                 }
                 Err(ApiError::Unauthorized) => {
                     online.set_board_status("".into());
                     signed_out(app);
                 }
                 Err(e) => {
-                    warn!(error = %e, "Board hardware not sent");
-                    online.set_board_status("failed".into());
-                    online.set_board_message(e.to_string().into());
+                    let failures = with_page(|p| {
+                        p.board_failures += 1;
+                        p.board_failures
+                    })
+                    .unwrap_or(1);
+                    online.set_board_status("retry".into());
+                    let delay = retry_delay(&e, failures);
+                    warn!(error = %e, retry_in_s = delay.as_secs(), "Board hardware not sent");
+                    let weak = app.as_weak();
+                    let timer = slint::Timer::default();
+                    timer.start(slint::TimerMode::SingleShot, delay, move || {
+                        if let Some(app) = weak.upgrade() {
+                            with_page(|p| p.board_retry = None);
+                            report_board(&app);
+                        }
+                    });
+                    with_page(|p| p.board_retry = Some(timer));
                 }
             }
         });
     });
+}
+
+/// How long to wait before sending again after `failures` failures in a
+/// row: 1, 2, 4… minutes up to an hour; a full hourly quota waits longer
+fn retry_delay(error: &ApiError, failures: u32) -> Duration {
+    let minutes = 1u64 << failures.saturating_sub(1).min(6);
+    let minutes = match error {
+        ApiError::RateLimited(_) => minutes.max(20),
+        _ => minutes,
+    };
+    Duration::from_secs(minutes.min(60) * 60)
+}
+
+fn no_board_yet(site: &str) -> String {
+    format!("Add your board with a photo on {site}: the parts found here wait for you there.")
 }
 
 /// What the site made of the hardware, in words: where to name the parts

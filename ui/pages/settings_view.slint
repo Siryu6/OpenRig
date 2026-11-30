@@ -1051,7 +1051,7 @@ export component SettingsView inherits Rectangle {
                 // above still fill in (Wi-Fi networks…): keep the card in sight
                 // for a moment, until they settled
                 property <bool> landed: root.encoder-what == "orc-link" || root.encoder-what == "orc-cancel"
-                    || root.encoder-what == "orc-board" || root.encoder-what == "orc-t3k"
+                    || root.encoder-what == "orc-t3k"
                     || root.encoder-what == "orc-keep" || root.encoder-what == "orc-unlink";
                 property <int> settle-ticks: 0;
                 changed landed => {
@@ -1228,44 +1228,27 @@ export component SettingsView inherits Rectangle {
                             font-weight: Theme.weight-semibold;
                         }
 
-                        if RigsOnline.board-available: HorizontalLayout {
-                            property <bool> focused: root.encoder-what == "orc-board";
-                            changed focused => {
-                                if (self.focused) {
-                                    root.reveal-at(self.absolute-position.y, self.height);
-                                }
+                        if RigsOnline.board-available: VerticalLayout {
+                            spacing: 2px;
+                            Text {
+                                text: "MY BOARD";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                                letter-spacing: 0.8px;
                             }
-                            spacing: Theme.space-md;
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 2px;
-                                Text {
-                                    text: "MY BOARD";
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-caption;
-                                    letter-spacing: 0.8px;
-                                }
-                                Text {
-                                    text: RigsOnline.board-status == "changed" ? "New hardware since your last update: " + RigsOnline.board-changes
-                                        : RigsOnline.board-status == "sending" ? "Sending what this pedalboard is made of…"
-                                        : RigsOnline.board-message != "" ? RigsOnline.board-message
-                                        : "Your board on " + RigsOnline.site + " lists this hardware.";
-                                    color: RigsOnline.board-status == "failed" ? Theme.danger : Theme.text-secondary;
-                                    font-size: Theme.font-small;
-                                    wrap: word-wrap;
-                                }
+                            Text {
+                                text: RigsOnline.board-status == "sending" ? "Sending what this pedalboard is made of…"
+                                    : RigsOnline.board-status == "retry" ? "Not sent yet: trying again later."
+                                    : RigsOnline.board-message != "" ? RigsOnline.board-message
+                                    : "Your board on " + RigsOnline.site + " lists this hardware once it is sent.";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                                wrap: word-wrap;
                             }
-                            if RigsOnline.board-status == "changed" || RigsOnline.board-status == "sending" || RigsOnline.board-status == "failed": Button {
-                                horizontal-stretch: 0;
-                                icon: "refresh";
-                                text: RigsOnline.board-status == "sending" ? "Updating…" : "Update my board";
-                                variant: "primary";
-                                enabled: RigsOnline.board-status != "sending";
-                                focused: root.encoder-what == "orc-board";
-                                clicked => {
-                                    RigsOnline.update-board();
-                                }
+                            if RigsOnline.board-when != "" && RigsOnline.board-status != "sending": Text {
+                                text: RigsOnline.board-when;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
                             }
                         }
 

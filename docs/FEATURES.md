@@ -280,8 +280,8 @@ What OpenRig does, in more technical detail than the
   the community site, with the pedalboard linked to an account by a code
   in **Settings → openrig.eu**. Linking fills your board on the site
   with the hardware the pedalboard finds (USB devices, sound cards,
-  screen, computer model); later changes are offered as **Update my
-  board**, sent only on that tap. With TONE3000 connected, a switch links
+  screen, computer model), and keeps it in step on its own after a
+  hardware change or an app update. With TONE3000 connected, a switch links
   your TONE3000 profile from your openrig.eu profile.
   See [RIGS.md](RIGS.md).
 - **Live page**: 8 switch tiles in Stomp (block on/off, assignable),
