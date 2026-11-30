@@ -429,7 +429,7 @@ pub const IR_URI: &str = "urn:pedalboard:ir";
 pub const IR_SPACE_URI: &str = "urn:pedalboard:ir-space";
 
 /// URI of the built-in send block: copies the signal at that point to a
-/// send bus, which an output of the Routing page can play
+/// send bus, which an output of the Routing & EQ page can play
 pub const SEND_URI: &str = "urn:pedalboard:send";
 
 /// URI of the built-in return block: brings an input of the interface into
@@ -625,7 +625,7 @@ pub fn shape(uri: &str) -> &'static str {
 /// What a built-in block is for, shown in the plugin browser
 pub fn hint(uri: &str) -> &'static str {
     match uri {
-        SEND_URI => "Copies the signal here to an output of the Routing page",
+        SEND_URI => "Copies the signal here to an output of the Routing & EQ page",
         RETURN_URI => "Brings an input of the interface in here",
         _ => file_block(uri).map_or("", |b| b.hint),
     }

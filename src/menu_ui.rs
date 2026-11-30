@@ -32,7 +32,7 @@ fn items(menu: Menu) -> Vec<MenuItem> {
     if menu.tone3000 {
         items.push(item("tone3000", "TONE3000", "plug"));
     }
-    items.push(item("routing", "Routing", "routing"));
+    items.push(item("routing", "Routing & EQ", "routing"));
     // Without updates (desktop builds), the same dialog shows the version
     // and the license
     items.push(if menu.update {

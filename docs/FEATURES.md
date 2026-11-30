@@ -183,14 +183,17 @@ What OpenRig does, in more technical detail than the
   has no comb filtering (up to 100 ms per path). A change of latency fades
   over 10 ms, without a click. The total is reported to JACK, so a recorder
   can align what it records. See [ROUTING.md](ROUTING.md#latency).
-- **Inputs and outputs** (⋮ → Routing): every input and output of the
+- **Inputs and outputs** (⋮ → Routing & EQ): every input and output of the
   interface (up to 16 each). One input feeds the effects; each output or stereo pair plays
   the main mix, one of 4 sends, or an input passed straight through, with
   level, balance, mute, solo and polarity (kept for the rig in
   `routing.json`). Each output or pair also has a 6-band EQ (low and high
   cut, low and high shelf, two mids, drawn on a curve you drag) and a
   limiter that keeps peaks under a ceiling (on by default, −1 dBFS, with
-  a gain reduction meter). Send and Return blocks, placed anywhere in the rack,
+  a gain reduction meter). That EQ is the rig's global EQ: named EQ
+  profiles ("Club PA", "Headphones"), shared by every output, are saved and
+  recalled in one tap, renamed or deleted (`eq-profiles.json`; the limiter
+  stays with the output). Send and Return blocks, placed anywhere in the rack,
   copy the signal at their place to a send bus or bring an input in, with
   level, mix and bypass per scene. See [ROUTING.md](ROUTING.md).
 - **Stereo**: two outputs. The guitar comes in mono and becomes stereo where
