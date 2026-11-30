@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.1](https://github.com/Siryu6/OpenRig/compare/v0.21.0...v0.21.1) - 2026-11-30
+
+### Fixed
+
+- *(build)* update NeuralAudio so it builds with CMake 4.5 ([#273](https://github.com/Siryu6/OpenRig/pull/273))
+
+### Other
+
+- *(ui)* one text dialog for every name and password entry ([#269](https://github.com/Siryu6/OpenRig/pull/269))
+- *(editor)* block settings wiring in its own module ([#270](https://github.com/Siryu6/OpenRig/pull/270))
+- *(backup)* one rule for what a restore takes, leaves out or refuses ([#271](https://github.com/Siryu6/OpenRig/pull/271))
+
 ## [0.21.0](https://github.com/Siryu6/OpenRig/compare/v0.20.1...v0.21.0) - 2026-11-30
 
 ### Added
