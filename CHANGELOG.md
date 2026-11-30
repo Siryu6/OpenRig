@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0](https://github.com/Siryu6/OpenRig/compare/v0.20.1...v0.21.0) - 2026-11-30
+
+### Added
+
+- *(browser)* favorite effects on the Add effect page ([#267](https://github.com/Siryu6/OpenRig/pull/267))
+- *(routing)* named EQ profiles for the output EQ ([#265](https://github.com/Siryu6/OpenRig/pull/265))
+- *(scenes)* keep or discard scene edits when leaving a scene ([#262](https://github.com/Siryu6/OpenRig/pull/262))
+- *(rack)* add a new block right after the selected one ([#266](https://github.com/Siryu6/OpenRig/pull/266))
+- *(editor)* save and load block settings under a name ([#264](https://github.com/Siryu6/OpenRig/pull/264))
+
+### Fixed
+
+- *(ui)* open the on-screen keyboard with the caret after the text ([#260](https://github.com/Siryu6/OpenRig/pull/260))
+- *(backup)* restore a backup from a newer version, leaving out the files it does not know ([#261](https://github.com/Siryu6/OpenRig/pull/261))
+- *(scenes)* keep the preset tempo when recalling a scene ([#259](https://github.com/Siryu6/OpenRig/pull/259))
+
+### Other
+
+- *(backup)* use made-up file names for the newer-version backup ([#268](https://github.com/Siryu6/OpenRig/pull/268))
+
 ## [0.20.1](https://github.com/Siryu6/OpenRig/compare/v0.20.0...v0.20.1) - 2026-11-30
 
 ### Fixed
