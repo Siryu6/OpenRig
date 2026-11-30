@@ -102,8 +102,8 @@ export component PluginRack {
     in property <string> file-label: "Model";
     in property <string> preset-name: "";           // preset of the loaded tone
     // List fields after the parameters: the block's settings (saved, then
-    // the plugin's factory presets), and
-    // its model ("Choose another…", then the presets of the loaded tone)
+    // the plugin's factory presets), and its model ("Choose another…", then
+    // the presets of the loaded tone)
     in property <[string]> setting-labels: [];
     in property <[string]> model-labels: [];
     in property <int> model-current: -1;            // row of the loaded preset
@@ -710,8 +710,8 @@ export component PluginRack {
                         visible: floor(root.settings-pos / root.per-page) == root.page;
                         x: mod(root.settings-pos, root.per-page) * knobs.cell-width;
                         width: knobs.cell-width;
-                        name: "PRESETS";
-                        text: root.setting-labels.length == 1 ? "1 preset" : root.setting-labels.length + " presets";
+                        name: "SETTINGS";
+                        text: root.setting-labels.length == 1 ? "1 setting" : root.setting-labels.length + " settings";
                         open: root.list-row == -2;
                         tint: root.sel.tint;
                         changed open => {

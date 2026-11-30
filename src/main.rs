@@ -642,7 +642,7 @@ fn refresh_block_settings(app: &App, state: &AppState, instance_id: usize) {
     ));
 }
 
-/// "2 saved · 12 factory"
+/// "2 saved · 12 from the plugin"
 fn settings_summary(saved: usize, factory: usize) -> String {
     match (saved, factory) {
         (0, 0) => "None saved yet".to_string(),

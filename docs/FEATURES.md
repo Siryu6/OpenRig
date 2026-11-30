@@ -247,7 +247,7 @@ What OpenRig does, in more technical detail than the
   block's values (and its model or files) under a name, for every block of
   that plugin, and loads them in any preset. The list shows the saved ones
   (rename, delete) first, then the plugin's factory presets; the knob
-  strip's presets field lists both. Loading one is an ordinary edit of the
+  strip's Settings field lists both. Loading one is an ordinary edit of the
   current scene, applied live unless it changes a file. Stored in
   `<data>/block-presets/` and backed up with the presets. See
   [SCENES.md](SCENES.md#block-settings).

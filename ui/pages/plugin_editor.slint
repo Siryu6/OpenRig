@@ -677,7 +677,7 @@ export component PluginEditor {
     in property <[FileSlot]> file-slots: [];
     // Settings it can load: saved ones, then the plugin's factory ones
     in property <[BlockSetting]> settings: [];
-    in property <string> settings-summary: "";      // "2 saved · 12 factory"
+    in property <string> settings-summary: "";      // "2 saved · 12 from the plugin"
 
     callback parameter-changed(int, float); // LV2 param index, value
     callback bypass-toggled();

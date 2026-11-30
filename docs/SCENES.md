@@ -71,7 +71,7 @@ They are kept per plugin URI (built-in blocks have one too) in
 - Names are unique per plugin, whatever the case: saving under a name in
   use replaces that setting. At most 48 characters.
 - The Load list holds the saved settings first, by name, then the plugin's
-  factory presets (`pset:Preset` of its bundle). The knob strip's presets
+  factory presets (`pset:Preset` of its bundle). The knob strip's Settings
   field lists the same, in the same order.
 - Files are named `<end of the URI>-<FNV-1a 64 of the URI>.json`, the same
   on every machine and version. A file of a plugin under another name
