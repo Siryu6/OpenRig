@@ -1154,10 +1154,6 @@ fn retry_delay(error: &ApiError, failures: u32) -> Duration {
     Duration::from_secs(minutes.min(60) * 60)
 }
 
-fn no_board_yet(site: &str) -> String {
-    format!("Add your board with a photo on {site}: the parts found here wait for you there.")
-}
-
 /// What the site made of the hardware, in words: where to name the parts
 /// it does not know yet (they show raw on the board until then), else
 /// where the board is
@@ -1183,18 +1179,15 @@ fn board_result(report: &HardwareReport, site: &str) -> String {
             Some(format!("{n} not named yet: name them on {review}"))
         }
     };
-    match &report.board {
-        Some(board) if report.applied => match named {
-            Some(named) => format!("Board updated: {parts}, {named}"),
-            None => format!("Board updated: {parts}. See it on {}", short(&board.url)),
-        },
-        _ => {
-            let mut text = format!("{} ({parts})", no_board_yet(site).trim_end_matches('.'));
-            if let Some(named) = named {
-                text.push_str(&format!(". {named}"));
-            }
-            text
-        }
+    // The site makes the board when there is none, so it always names one
+    let board = report
+        .board
+        .as_ref()
+        .map(|b| short(&b.url))
+        .unwrap_or_else(|| site.to_string());
+    match named {
+        Some(named) => format!("Board updated: {parts}, {named}"),
+        None => format!("Board updated: {parts}. See it on {board}"),
     }
 }
 
@@ -1228,7 +1221,9 @@ mod tests {
             board_result(&report(true, 2), "openrig.eu"),
             "Board updated: no part recognised, 2 not named yet: name them on openrig.eu/settings/board"
         );
-        assert!(board_result(&report(false, 1), "openrig.eu")
-            .starts_with("Add your board with a photo on openrig.eu"));
+        assert_eq!(
+            board_result(&report(false, 0), "openrig.eu"),
+            "Board updated: no part recognised. See it on openrig.eu"
+        );
     }
 }
