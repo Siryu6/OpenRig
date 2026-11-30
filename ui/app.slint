@@ -618,6 +618,17 @@ export component App inherits Window {
     changed selected-plugin => {
         root.add-focused = false;
     }
+    // A preset loaded while the Add effect page is open (MIDI, a footswitch,
+    // the remote) clears the selection: the place picked belonged to the
+    // chain left, so the new block goes at the end of the new one
+    changed selected-instance-id => {
+        if (root.current-view == View.browser && root.selected-instance-id < 0) {
+            root.split-insertion-mode = 0;
+            root.target-split-index = -1;
+            root.insert-after = -1;
+            root.insert-label = "End of the main chain";
+        }
+    }
 
     // Select a node of the rack (its parameters are loaded for the quick controls)
     function select-node-at(idx: int) {

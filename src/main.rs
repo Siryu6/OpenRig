@@ -1158,8 +1158,7 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
             Ok(id)
         });
         if let Some(id) = report(&app, added) {
-            app.set_selected_instance_id(id as i32);
-            refresh_chain(&app, state);
+            select_block(&app, state, id);
             warn_if_loaded(&app);
         }
     });

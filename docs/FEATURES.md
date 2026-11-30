@@ -28,8 +28,9 @@ What OpenRig does, in more technical detail than the
   encoder's add button past the last block; the page shows where (INSERT:
   After Amp, End of the main chain, Top branch of the split). The new block
   is then the selected one, so its knobs show at once. A split from the
-  split button goes in the same place. Family chips and a search field narrow the list. The
-  search keeps the entries holding every word typed, in the name, the
+  split button goes in the same place. A preset loaded while the page is
+  open sends the block to the end of the new chain. Family chips and a
+  search field narrow the list. The search keeps the entries holding every word typed, in the name, the
   maker, the family (Amp & cab, EQ, Other…), the built-in block's
   description and, for a plugin the store catalog lists, its tags and
   what inspired it. Case and accents do not count: "echo" finds "Écho".
