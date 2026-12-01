@@ -256,18 +256,11 @@ fn usb_id(
     ))
 }
 
-/// ALSA drivers left out: USB sound cards (their USB id says more) and
-/// the Raspberry Pi's built-in outputs, on every Pi whatever it is built
-/// with
-const ALSA_SKIPPED: &[&str] = &["USB-Audio", "vc4-hdmi"];
-
-/// The Pi's own audio driver names its cards by output, cut to 15
-/// characters: `bcm2835_alsa`, `bcm2835_hdmi`, `bcm2835_headpho`
-const ALSA_SKIPPED_PREFIX: &str = "bcm2835";
-
-fn alsa_skipped(driver: &str) -> bool {
-    ALSA_SKIPPED.contains(&driver) || driver.starts_with(ALSA_SKIPPED_PREFIX)
-}
+/// ALSA drivers left out, by prefix: USB sound cards (their USB id says
+/// more) and the Raspberry Pi's built-in outputs, on every Pi whatever it
+/// is built with (`vc4-hdmi`, and `bcm2835_alsa`, `bcm2835_hdmi`,
+/// `bcm2835_headpho`: the driver name is cut to 15 characters)
+const ALSA_SKIPPED: &[&str] = &["USB-Audio", "vc4-hdmi", "bcm2835"];
 
 /// Sound cards that are not USB: audio HATs, a PC's own sound
 fn alsa(root: &Path) -> Vec<HardwareId> {
@@ -291,7 +284,7 @@ pub fn parse_asound_cards(text: &str) -> Vec<HardwareId> {
             .unwrap_or_default();
         let (driver, name) = rest.split_once(" - ").unwrap_or((rest, ""));
         let (driver, name) = (driver.trim(), name.trim());
-        if name.is_empty() || alsa_skipped(driver) {
+        if name.is_empty() || ALSA_SKIPPED.iter().any(|p| driver.starts_with(p)) {
             continue;
         }
         let label = long
