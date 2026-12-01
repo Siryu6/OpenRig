@@ -259,7 +259,15 @@ fn usb_id(
 /// ALSA drivers left out: USB sound cards (their USB id says more) and
 /// the Raspberry Pi's built-in outputs, on every Pi whatever it is built
 /// with
-const ALSA_SKIPPED: &[&str] = &["USB-Audio", "vc4-hdmi", "bcm2835 ALSA", "bcm2835_alsa"];
+const ALSA_SKIPPED: &[&str] = &["USB-Audio", "vc4-hdmi"];
+
+/// The Pi's own audio driver names its cards by output, cut to 15
+/// characters: `bcm2835_alsa`, `bcm2835_hdmi`, `bcm2835_headpho`
+const ALSA_SKIPPED_PREFIX: &str = "bcm2835";
+
+fn alsa_skipped(driver: &str) -> bool {
+    ALSA_SKIPPED.contains(&driver) || driver.starts_with(ALSA_SKIPPED_PREFIX)
+}
 
 /// Sound cards that are not USB: audio HATs, a PC's own sound
 fn alsa(root: &Path) -> Vec<HardwareId> {
@@ -283,7 +291,7 @@ pub fn parse_asound_cards(text: &str) -> Vec<HardwareId> {
             .unwrap_or_default();
         let (driver, name) = rest.split_once(" - ").unwrap_or((rest, ""));
         let (driver, name) = (driver.trim(), name.trim());
-        if name.is_empty() || ALSA_SKIPPED.contains(&driver) {
+        if name.is_empty() || alsa_skipped(driver) {
             continue;
         }
         let label = long
@@ -698,7 +706,7 @@ mod tests {
     #[test]
     fn audio_hats_are_kept_usb_cards_and_pi_outputs_left_to_usb() {
         let cards = parse_asound_cards(
-            " 0 [sndrpihifiberry]: RPi-simple - snd_rpi_hifiberry_dacplusadcpro\n                      snd_rpi_hifiberry_dacplusadcpro\n 1 [Headphones     ]: bcm2835_alsa - bcm2835 Headphones\n                      bcm2835 Headphones\n",
+            " 0 [sndrpihifiberry]: RPi-simple - snd_rpi_hifiberry_dacplusadcpro\n                      snd_rpi_hifiberry_dacplusadcpro\n 1 [Headphones     ]: bcm2835_alsa - bcm2835 Headphones\n                      bcm2835 Headphones\n 2 [Headphones_1   ]: bcm2835_headpho - bcm2835 Headphones\n                      bcm2835 Headphones\n 3 [b1             ]: bcm2835_hdmi - bcm2835 HDMI 1\n                      bcm2835 HDMI 1\n",
         );
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].value, "snd_rpi_hifiberry_dacplusadcpro");
