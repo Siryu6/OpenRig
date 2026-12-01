@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.2](https://github.com/Siryu6/OpenRig/compare/v0.22.1...v0.22.2) - 2026-12-01
+
+### Fixed
+
+- *(rigs)* leave out the Pi's headphone and HDMI outputs on newer kernels ([#281](https://github.com/Siryu6/OpenRig/pull/281))
+
+### Other
+
+- *(rigs)* one prefix list for the ALSA drivers left out ([#283](https://github.com/Siryu6/OpenRig/pull/283))
+
 ## [0.22.1](https://github.com/Siryu6/OpenRig/compare/v0.22.0...v0.22.1) - 2026-11-30
 
 ### Fixed
