@@ -54,20 +54,24 @@ gpio = ["dep:rppal", "dep:gpiocdev"]
 nam = ["dep:cmake"]
 # "TONE3000 Connect" in Settings: link a tone3000.com account (HTTPS client,
 # QR code, decoders of the tone pictures and avatars)
-tone3000 = ["dep:ureq", "dep:qrcodegen", "dep:zune-jpeg", "dep:png"]
+tone3000 = ["https", "dep:qrcodegen", "dep:zune-jpeg", "dep:png"]
 # MIDI input from USB / DIN interfaces (ALSA on Linux: libasound2-dev / alsa-lib)
 midi = ["dep:midir"]
 # pedalboard-splash (Linux framebuffer)
 splash = ["dep:png"]
 # "Check for updates" in ⋮ → Updates: latest release on GitHub; on the
 # pedalboard OS, downloads it and hands it to the system installer
-update = ["dep:ureq", "dep:ring"]
+update = ["https", "dep:ring"]
 # Plugin store: downloads the signed catalog index and installs LV2 bundles
 # into the data directory (minisign check, tar.xz / tar.gz in pure Rust)
-store = ["dep:ureq", "dep:ring", "dep:minisign-verify", "dep:lzma-rs"]
+store = ["https", "dep:ring", "dep:minisign-verify", "dep:lzma-rs"]
 # openrig.eu in the Rigs panel: browse, download, favourite and publish rigs
 # (HTTPS client, QR code of the link page)
-rigs-online = ["dep:ureq", "dep:qrcodegen"]
+rigs-online = ["https", "dep:qrcodegen"]
+# HTTPS client shared by the features above: ureq on rustls with the
+# aws-lc-rs provider, for the post-quantum key exchange X25519MLKEM768
+# (aws-lc-sys builds C code: needs a C compiler)
+https = ["dep:ureq", "dep:rustls"]
 # Remote control from a phone or tablet: a web app served by the pedal
 # (HTTP + WebSocket, off until a password is set)
 remote = ["dep:axum", "dep:tokio", "dep:argon2", "dep:getrandom", "dep:png", "dep:jpeg-encoder"]
@@ -118,8 +122,10 @@ fft-convolver = "0.4"
 # Spectrum of the EQ view (already used by fft-convolver)
 realfft = "3.5"
 hound = "3"
-ureq = { version = "3.4", features = ["json"], optional = true }
-ring = { version = "0.17", optional = true }  # SHA-256 of the updates (already in ureq's TLS)
+# No default TLS provider (ring): the agents get rustls with aws-lc-rs
+ureq = { version = "3.4", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip", "json"], optional = true }
+rustls = { version = "0.23.27", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "logging", "std", "tls12"], optional = true }
+ring = { version = "0.17", optional = true }  # SHA-256 of the updates
 qrcodegen = { version = "1.8", optional = true }
 midir = { version = "0.11.0", optional = true }  # MIDI input: ALSA, CoreMIDI, WinMM
 png = { version = "0.18", optional = true }
@@ -141,6 +147,7 @@ jpeg-encoder = { version = "0.7", optional = true }
 
 [dev-dependencies]
 blake2 = "0.11"  # minisign signatures of the store test
+webpki-roots = "1"  # handshake test of src/https.rs (already in ureq)
 
 [build-dependencies]
 slint-build = "1.18"

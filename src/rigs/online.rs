@@ -462,7 +462,7 @@ impl Client {
     /// Anonymous client of the site at `base` ("https://openrig.eu")
     pub fn new(base: &str) -> Self {
         let base = base.trim().trim_end_matches('/').to_string();
-        let agent = ureq::Agent::config_builder()
+        let agent = crate::https::agent_config()
             // Plain HTTP only for a site set by the owner (a local test)
             .https_only(!base.starts_with("http://"))
             .timeout_connect(Some(Duration::from_secs(10)))

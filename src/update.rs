@@ -281,7 +281,7 @@ pub fn check(app_version: &str, system: Option<&System>) -> Result<Check> {
 }
 
 fn agent(body_timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::https::agent_config()
         // A test server set by the system may be plain HTTP
         .https_only(std::env::var_os(URL_ENV).is_none())
         .timeout_connect(Some(Duration::from_secs(10)))
