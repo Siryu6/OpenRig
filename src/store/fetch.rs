@@ -14,7 +14,7 @@ use std::time::Duration;
 const MIN_RATE: u64 = 16 * 1024;
 
 fn agent(body_timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::https::agent_config()
         // A catalog set by the owner (OPENRIG_CATALOG_URL) may be plain HTTP
         .https_only(std::env::var_os(super::URL_ENV).is_none())
         .timeout_connect(Some(Duration::from_secs(10)))

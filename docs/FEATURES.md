@@ -410,3 +410,7 @@ What OpenRig does, in more technical detail than the
   latest GitHub release and, on the OS image, installs it: the app alone
   when the system did not change, else the whole system. See
   [Updates](https://docs.openrig.eu/setup/updates/).
+- **Post-quantum HTTPS**: every connection the app opens (updates, store,
+  TONE3000, openrig.eu) uses rustls with the aws-lc-rs provider, which
+  offers the hybrid key exchange X25519MLKEM768 first and falls back to
+  X25519 when a server does not support it.

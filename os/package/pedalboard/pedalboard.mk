@@ -27,7 +27,8 @@ PEDALBOARD_CARGO_BUILD_OPTS = \
 	--no-default-features \
 	--features $(subst $(space),$(comma),$(strip $(PEDALBOARD_FEATURES)))
 
-# The cc / cmake crates build NeuralAudio and ring with the cross compiler
+# The cc / cmake crates build NeuralAudio, ring and aws-lc-sys (TLS, built
+# with cc and its pregenerated bindings: no bindgen) with the cross compiler
 # (CC / CXX); host tools keep the host compiler. alsa-sys finds alsa-lib
 # through Buildroot's pkg-config, which points at the staging tree.
 PEDALBOARD_CARGO_ENV = \

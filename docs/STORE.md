@@ -12,7 +12,8 @@ to load in OpenRig. It is built with the `store` feature (on by default).
   loaded, whether or not it comes from the store. The store never touches a
   bundle it did not install.
 - **No account, no tracking.** The device downloads the index and the
-  archives over HTTPS from GitHub releases; it calls no API and sends
+  archives over HTTPS from GitHub releases (post-quantum key exchange
+  X25519MLKEM768 when the server offers it); it calls no API and sends
   nothing about the user.
 
 ## Where things are

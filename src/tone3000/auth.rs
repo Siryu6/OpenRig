@@ -341,7 +341,7 @@ fn parse_poll(status: u16, body: &str) -> Poll {
 
 /// HTTPS client for API calls
 pub(crate) fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::https::agent_config()
         .https_only(true)
         .timeout_global(Some(Duration::from_secs(20)))
         .http_status_as_error(false)
@@ -353,7 +353,7 @@ pub(crate) fn agent() -> ureq::Agent {
 /// HTTPS client for model downloads: a large model over a weak Wi-Fi link
 /// takes longer than an API call, as long as data keeps coming
 pub(crate) fn download_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    crate::https::agent_config()
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(20)))

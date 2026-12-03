@@ -6,6 +6,8 @@ pub mod backup;
 pub mod download;
 pub mod drives;
 pub mod hardware;
+#[cfg(feature = "https")]
+pub mod https;
 pub mod i2c_encoders;
 pub mod midi;
 pub mod monitor;
