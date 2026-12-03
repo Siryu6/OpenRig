@@ -403,7 +403,8 @@ What OpenRig does, in more technical detail than the
   with touch and encoders. Counts per detent do not apply; reverse flips
   the pots' direction.
 - **OS image** (`os/`): Buildroot image for the Pi 5 and x86_64 mini PCs,
-  `PREEMPT_RT` kernel, read-only system, boot logo, the UI full screen
+  `PREEMPT_RT` kernel (with Intel graphics on x86_64, and the firmware's
+  framebuffer as a fallback display), read-only system, boot logo, the UI full screen
   without X11 / Wayland, signed A/B updates (RAUC) that roll back when the
   new system does not start. See [OS.md](OS.md).
 - **Updates** (feature `update`, default): ⋮ → Updates checks the

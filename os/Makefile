@@ -88,9 +88,11 @@ docker-%:
 # SSH on 127.0.0.1:2222 with QEMU_KEYS (a public key file), VNC on :5900.
 # The disk is kept in output/x86_64/qemu; delete it for a first boot again.
 # QEMU_SCREEN sets the display size, e.g. 1024x600 for a 10" screen.
+# QEMU_GPU=std boots with a plain VGA card (no driver: simpledrm fallback).
 QEMU_DIR = $(OUTPUT)/x86_64/qemu
 QEMU_KEYS ?=
 QEMU_SCREEN ?= 1280x800
+QEMU_GPU ?= virtio
 
 .PHONY: qemu-x86_64
 qemu-x86_64:
@@ -99,7 +101,7 @@ qemu-x86_64:
 	$(if $(QEMU_KEYS),cp $(QEMU_KEYS) $(QEMU_DIR)/authorized_keys)
 	$(DOCKER) run --rm $(DOCKER_TTY) $(DOCKER_USER) \
 		$(if $(wildcard /dev/kvm),--device /dev/kvm) -p 127.0.0.1:2222:2222 -p 127.0.0.1:5900:5900 \
-		-e QEMU_SCREEN=$(QEMU_SCREEN) \
+		-e QEMU_SCREEN=$(QEMU_SCREEN) -e QEMU_GPU=$(QEMU_GPU) \
 		-v $(OUTPUT)/x86_64:$(OUTPUT)/x86_64 -v $(OS_DIR)/test:$(OS_DIR)/test:ro \
 		pedalboard-os-qemu $(OS_DIR)/test/qemu-x86_64.sh $(OUTPUT)/x86_64/images \
 		$(QEMU_DIR) $(if $(QEMU_KEYS),$(QEMU_DIR)/authorized_keys)

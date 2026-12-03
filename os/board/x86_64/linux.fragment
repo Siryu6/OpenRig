@@ -1,8 +1,16 @@
 # Mini PCs (Intel graphics, NVMe / SATA, Ethernet, Intel / Realtek Wi-Fi)
-# and QEMU (virtio) for testing the image. Graphics are built in, so the
-# display is ready when the UI starts.
-CONFIG_DRM_I915=y
+# and QEMU (virtio) for testing the image.
+# Intel graphics (i915) is a module: udev loads it once the root file
+# system is up, so its firmware (GuC, HuC, DMC in /lib/firmware/i915)
+# loads too; built in, it would probe before root is mounted and run
+# without. It needs the PREEMPT_RT patches in patches/linux.
+CONFIG_DRM_I915=m
 CONFIG_DRM_VIRTIO_GPU=y
+# Fallback display: the firmware's framebuffer (UEFI GOP) as a DRM device,
+# from the start of the boot until a GPU driver takes over, and for good
+# on a GPU we have no driver for (the UI then renders with llvmpipe)
+CONFIG_SYSFB_SIMPLEFB=y
+CONFIG_DRM_SIMPLEDRM=y
 CONFIG_BLK_DEV_NVME=y
 CONFIG_SATA_AHCI=y
 CONFIG_VIRTIO_PCI=y

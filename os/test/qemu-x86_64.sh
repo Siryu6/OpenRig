@@ -13,6 +13,10 @@
 #                itself has no console login)
 #   qmp.sock     QEMU monitor (screenshots: "screendump")
 # Ports: SSH on 2222, VNC on 5900.
+#
+# QEMU_GPU=std gives a plain VGA card instead of virtio-gpu: the image has
+# no driver for it, so the display stays on the firmware's framebuffer
+# (simpledrm), as on a PC whose GPU the image does not support.
 
 set -eu
 
@@ -20,6 +24,14 @@ images=$1
 work=$2
 keys=${3:-}
 screen=${QEMU_SCREEN:-1280x800}
+case "${QEMU_GPU:-virtio}" in
+virtio) gpu="virtio-vga,xres=${screen%x*},yres=${screen#*x}" ;;
+std) gpu="VGA,xres=${screen%x*},yres=${screen#*x}" ;;
+*)
+	echo "QEMU_GPU: virtio or std" >&2
+	exit 2
+	;;
+esac
 mkdir -p "$work"
 
 if [ ! -e "$work/disk.img" ]; then
@@ -58,7 +70,7 @@ exec qemu-system-x86_64 \
 	-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
 	-drive if=pflash,format=raw,file="$work/OVMF_VARS.fd" \
 	-drive if=virtio,format=raw,file="$work/disk.img" \
-	-device "virtio-vga,xres=${screen%x*},yres=${screen#*x}" -display none -vnc :0 \
+	-device "$gpu" -display none -vnc :0 \
 	-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 	-netdev user,id=net0,hostfwd=tcp::2222-:22 -device virtio-net-pci,netdev=net0 \
 	-device qemu-xhci -device usb-kbd -device usb-tablet \
