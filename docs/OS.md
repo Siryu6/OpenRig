@@ -328,8 +328,9 @@ syslogd keeps up to 1024 bytes of a message
 reason off warnings about files with long paths).
 
 `pedalboard-report` gathers the versions, settings, the display (outputs
-and their modes, drivers, touch devices; on a Pi the bootloader and the
-display overlays applied), sound cards and how JACK opened them, the HAT
+and their modes, drivers, touch devices; on a PC the graphics chips with
+their PCI ids and driver, and a line when the display runs on the simpledrm
+fallback; on a Pi the bootloader and the display overlays applied), sound cards and how JACK opened them, the HAT
 and `extra.txt` (Pi), the kernel's display and audio messages, the
 footswitch and encoder pins (`hardware.json`) and the kernel's GPIO
 messages, the Wi-Fi state (networks in range and their security, the
