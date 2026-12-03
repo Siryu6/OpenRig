@@ -20,6 +20,19 @@ about 1.8 times faster than with the baseline instruction set.
 Kernel fixes taken from newer Raspberry Pi kernels go in `os/board/rpi5/patches`
 (why each one is there: its README).
 
+On x86_64, the Intel graphics driver (i915) is not allowed on a
+`PREEMPT_RT` kernel in mainline: the image carries the PREEMPT_RT patch
+set's i915 patches (`os/board/x86_64/patches`, see its README). i915 is a
+module, loaded by udev once the root file system is mounted, so it finds
+its firmware (GuC, HuC, DMC). Until then, and for good on a GPU the image
+has no driver for (AMD, a future Intel), `simpledrm` drives the
+firmware's framebuffer: the splash and the UI still show, at the
+resolution the firmware chose, and the UI renders on the CPU (llvmpipe),
+which leaves less of it for the audio. Right after configuring the kernel,
+the build checks that every option of the kernel fragments made it into
+the configuration (`os/board/common/check-kernel-config.sh`) and stops if
+one was dropped.
+
 ## Build
 
 On Linux, with Buildroot's
@@ -80,7 +93,8 @@ image in `os/output/x86_64/qemu`, with a root shell on the serial console
 (`serial.sock`, logged to `serial.log`) and QMP on `qmp.sock`; delete
 `disk.img` there to start again from a first boot (the keys are only copied
 then). `QEMU_SCREEN=1024x600` sets
-the display size. The copy's JACK buffer is
+the display size. `QEMU_GPU=std` swaps virtio-gpu for a plain VGA card the
+image has no driver for, to check the `simpledrm` fallback. The copy's JACK buffer is
 1024 x 3: QEMU's sound card cannot keep up with 128 x 2.
 
 ## Flash
@@ -286,9 +300,11 @@ A boot logo shows from early in the boot until the UI appears:
 `/usr/libexec/pedalboard/splash` (the `pedalboard-splash` binary), started
 by `/etc/init.d/S01splash`, draws
 `/usr/share/pedalboard/splash.png` centered on the app background, turned
-like `display_rotation`, and scaled down if it does not fit. On a Pi 5 the
-firmware's framebuffer comes first (under a second after power-on), then the
-display driver replaces it about half a second later: the splash watches
+like `display_rotation`, and scaled down if it does not fit. The
+firmware's framebuffer comes first (on a Pi 5 under a second after
+power-on; on x86_64 through `simpledrm`), then the display driver replaces
+it (about half a second later on a Pi 5; on x86_64 when udev loads the
+Intel driver, a second or two later): the splash watches
 the framebuffer for 10 s and draws the logo again on each new one. The logo
 comes from `os/board/common/splash/splash.svg`, rendered by hand (command
 in the SVG); the build does not render it again. Any PNG works. Before Linux drives the display, the screen may show its own
@@ -341,6 +357,11 @@ boot does it too).
     replace `quiet loglevel=3` with `loglevel=7 earlycon=efifb keep_bootcon`.
   - The data partition is created on the first boot: if the disk still has
     only 2 partitions afterwards, Linux stopped before the system started.
+- **x86_64: low resolution, sluggish UI or audio dropouts on a PC with
+  a working picture.** The display may be on the firmware's framebuffer
+  (`simpledrm`) with the UI rendered on the CPU: the GPU has no driver in
+  the image, or the Intel driver failed (`dmesg | grep -iE "i915|drm"`
+  over SSH; `ls /sys/class/drm` shows `card0` driven by `simpledrm`).
 - **Wrong resolution, or no picture from an HDMI screen powered by the Pi.**
   Some small panels send no or wrong display data (EDID), or are not ready
   when the Pi starts. Add the mode at the end of `cmdline.txt`, e.g.
@@ -530,7 +551,8 @@ kernel and give the user real-time limits (`@audio - rtprio 95`,
   from a USB stick, then restart): for now with `pedalboard-update` over
   SSH. Writing a whole image to the card replaces the partition table, so
   `/data` is recreated empty: back up `/data/pedalboard` first.
-- AMD graphics on x86_64 (needs the amdgpu firmware and driver), `.local`
-  names (mDNS).
+- AMD graphics on x86_64 (needs the amdgpu firmware and driver; until then
+  the UI shows through `simpledrm`, rendered on the CPU), `.local` names
+  (mDNS).
 - The remote control's hotspot is not tested on hardware yet (QEMU has no
   Wi-Fi).
