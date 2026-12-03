@@ -12,7 +12,8 @@ PEDALBOARD_LICENSE = GPL-3.0-or-later
 PEDALBOARD_DEPENDENCIES = \
 	host-pkgconf \
 	$(BR2_CMAKE_HOST_DEPENDENCY) \
-	alsa-lib jack2 lilv libinput libxkbcommon libdrm
+	alsa-lib jack2 lilv libinput libxkbcommon libdrm \
+	fontconfig mesa3d # fontconfig-sys runs pkg-config, the KMS backend links -lgbm
 
 # Build outputs and Buildroot trees of the checkout
 PEDALBOARD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
