@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0](https://github.com/Siryu6/OpenRig/compare/v0.22.2...v0.23.0) - 2026-12-03
+
+### Added
+
+- *(os)* say in pedalboard-report which GPU drives the display and when the fallback is on ([#290](https://github.com/Siryu6/OpenRig/pull/290))
+
+### Fixed
+
+- *(os)* Intel graphics on x86_64 with the real-time kernel ([#289](https://github.com/Siryu6/OpenRig/pull/289))
+- *(os)* build the app after fontconfig and mesa3d it links ([#286](https://github.com/Siryu6/OpenRig/pull/286))
+- use post-quantum hybrid key exchange for HTTPS ([#285](https://github.com/Siryu6/OpenRig/pull/285))
+
+### Other
+
+- add the OpenRig logo in SVG and PNG under brand/ ([#284](https://github.com/Siryu6/OpenRig/pull/284))
+
 ## [0.22.2](https://github.com/Siryu6/OpenRig/compare/v0.22.1...v0.22.2) - 2026-12-01
 
 ### Fixed
