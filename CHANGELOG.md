@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.1](https://github.com/Siryu6/OpenRig/compare/v0.23.0...v0.23.1) - 2026-12-04
+
+### Fixed
+
+- *(os)* Wi-Fi and USB Ethernet on most x86_64 PCs and dongles ([#292](https://github.com/Siryu6/OpenRig/pull/292))
+
+### Other
+
+- *(audio)* wait for the crew's workers instead of counting idle ones in the DSP pool test ([#293](https://github.com/Siryu6/OpenRig/pull/293))
+
 ## [0.23.0](https://github.com/Siryu6/OpenRig/compare/v0.22.2...v0.23.0) - 2026-12-03
 
 ### Added
