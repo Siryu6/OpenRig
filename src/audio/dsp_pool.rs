@@ -427,6 +427,7 @@ mod tests {
         let crew = crew(3);
         let len = crew.len();
         assert!(len >= 1);
+        let used: Vec<&'static Worker> = crew.workers.iter().flatten().copied().collect();
         let hits: [AtomicUsize; MAX_WORKERS + 1] = Default::default();
         crew.run(&|k| {
             hits[k].fetch_add(1, Ordering::Relaxed);
@@ -434,8 +435,18 @@ mod tests {
         for (k, hit) in hits.iter().enumerate() {
             assert_eq!(hit.load(Ordering::Relaxed), usize::from(k <= len));
         }
-        // Its workers are free again
-        assert_eq!(super::crew(3).len(), len);
+        // Its workers are free again. Other tests share the pool and may
+        // hold a worker for a moment: wait for each one to be claimable
+        // rather than count the idle ones
+        for worker in used {
+            spin_until(|| {
+                worker
+                    .state
+                    .compare_exchange(IDLE, CLAIMED, Ordering::Acquire, Ordering::Relaxed)
+                    .is_ok()
+            });
+            worker.state.store(IDLE, Ordering::Release);
+        }
 
         // A job that panics on a worker panics its caller, once both
         // sides are done
