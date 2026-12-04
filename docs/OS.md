@@ -193,7 +193,7 @@ data partition:
 |---|---|---|---|
 | 1, FAT `PEDALBOARD` | 1, FAT (EFI) `PEDALBOARD` | `/boot`, read-only | `pedalboard.txt`, `authorized_keys`, the slot to start (`autoboot.txt` / GRUB's `grubenv`) |
 | 2, 3, FAT `SYSTEM` | | | Firmware and kernel of slots A and B |
-| 4, 5, ext4 | 2, 3, ext4 | `/`, read-only | System of slots A and B (1 GB partitions, 512 MB file systems, the kernel in `/boot` on x86_64): never written while running, so a power cut cannot damage it |
+| 4, 5, ext4 | 2, 3, ext4 | `/`, read-only | System of slots A and B (1 GB partitions, 512 MB file systems on the Pi and 768 MB on x86_64, the kernel in `/boot` on x86_64): never written while running, so a power cut cannot damage it |
 | 6, ext4 | 4, ext4 | `/data` | Created on first boot over the rest of the disk |
 
 System B and the data partition are created on first boot.
