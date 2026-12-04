@@ -28,7 +28,19 @@ its firmware (GuC, HuC, DMC). Until then, and for good on a GPU the image
 has no driver for (AMD, a future Intel), `simpledrm` drives the
 firmware's framebuffer: the splash and the UI still show, at the
 resolution the firmware chose, and the UI renders on the CPU (llvmpipe),
-which leaves less of it for the audio. Right after configuring the kernel,
+which leaves less of it for the audio.
+
+Network on x86_64: the kernel fragment lists each Wi-Fi chip, not only
+its family (`CONFIG_RTW88` alone builds no driver): Intel (DVM, MVM, MLD),
+Realtek (rtw89, rtw88, rtlwifi, rtl8xxxu, rtl8187), MediaTek and Ralink
+(mt76, rt2800), Qualcomm Atheros (ath9k, ath10k, ath11k, ath12k,
+carl9170), built into the PC (PCIe) or plugged in (USB), plus Ethernet
+(r8169, e1000/e1000e, igb, igc) and USB Ethernet adapters (r8152,
+ax88179, CDC ECM/NCM). Their firmware comes from
+`pedalboard_x86_64_defconfig`, and from `os/external.mk` for the files
+Buildroot has no option for. Broadcom and Marvell cards are not covered.
+When adding a chip, add its option to `os/board/x86_64/linux.fragment`
+and its firmware in the same change. Right after configuring the kernel,
 the build checks that every option of the kernel fragments made it into
 the configuration (`os/board/common/check-kernel-config.sh`) and stops if
 one was dropped.
