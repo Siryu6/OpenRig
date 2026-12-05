@@ -1401,6 +1401,13 @@ pub(crate) fn setlist_slot(app: &App, state: &AppState, slot: usize) {
     }
 }
 
+/// Settings → Audio interface: the input level and its label
+fn show_interface_input(app: &App, state: &AppState) {
+    let level = state.interface_input_dbu();
+    app.set_interface_input_dbu(level);
+    app.set_interface_input_label(pedalboard::plugins::interface_level::label(level).into());
+}
+
 /// Show the count-in, quantization, click and length settings of the looper
 fn show_looper_settings(app: &App, state: &AppState) {
     let settings = state.looper_settings();
@@ -1885,6 +1892,7 @@ fn main() -> Result<()> {
         ),
     }
     state.apply_dsp_cores();
+    state.apply_interface_input_dbu();
 
     #[cfg(feature = "headless")]
     if headless {
@@ -1909,6 +1917,20 @@ fn main() -> Result<()> {
     {
         let st = state.clone();
         app.on_light_theme_changed(move |on| st.set_light_theme(on));
+    }
+    show_interface_input(&app, &state);
+    {
+        use pedalboard::plugins::interface_level::{stepped, MAX, MIN};
+        app.global::<Features>().set_nam(cfg!(feature = "nam"));
+        app.set_interface_input_min(MIN);
+        app.set_interface_input_max(MAX);
+        let (weak, st) = (app.as_weak(), state.clone());
+        app.on_interface_input_step(move |delta| {
+            st.set_interface_input_dbu(stepped(st.interface_input_dbu(), delta.signum()));
+            if let Some(app) = weak.upgrade() {
+                show_interface_input(&app, &st);
+            }
+        });
     }
     app.set_dsp_cores(state.dsp_cores() as i32);
     app.set_dsp_max_cores(pedalboard::audio::dsp_pool::default_workers() as i32 + 1);

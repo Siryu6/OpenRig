@@ -2,7 +2,7 @@ use crate::sync::MutexExt;
 use anyhow::{anyhow, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::{debug, info, warn};
@@ -934,6 +934,10 @@ const MAX_PARAMETERS: usize = 1024;
 /// Stomp switches a block can be assigned to (bounds an index from the UI)
 const MAX_STOMP_SWITCHES: usize = 64;
 
+fn default_interface_input_dbu() -> f32 {
+    crate::plugins::interface_level::DEFAULT
+}
+
 fn default_parameters(host: &Lv2Host, uri: &str) -> Vec<f32> {
     host.scanner()
         .find_by_uri(uri)
@@ -989,6 +993,9 @@ pub struct AppState {
     light_theme: AtomicBool,
     /// Cores the effect chain runs on (0: as many as useful)
     dsp_cores: AtomicUsize,
+    /// Level (dBu) at which the audio interface input reaches 0 dBFS, as
+    /// f32 bits: neural blocks calibrate their input from it
+    interface_input_dbu: AtomicU32,
     /// Name written as the author of exported rigs
     rig_author: Mutex<String>,
 }
@@ -1087,6 +1094,9 @@ struct Session {
     /// Cores for the effect chain, 0 for all
     #[serde(default)]
     dsp_cores: usize,
+    /// Level (dBu) at which the audio interface input reaches 0 dBFS
+    #[serde(default = "default_interface_input_dbu")]
+    interface_input_dbu: f32,
     /// Count-in and bar quantization of the looper
     #[serde(default)]
     looper: LooperSettings,
@@ -1132,6 +1142,7 @@ impl AppState {
             favorites,
             light_theme: AtomicBool::new(false),
             dsp_cores: AtomicUsize::new(0),
+            interface_input_dbu: AtomicU32::new(crate::plugins::interface_level::DEFAULT.to_bits()),
             rig_author: Mutex::default(),
         })
     }
@@ -1318,6 +1329,7 @@ impl AppState {
             midi: self.midi_settings(),
             light_theme: self.light_theme(),
             dsp_cores: self.dsp_cores(),
+            interface_input_dbu: self.interface_input_dbu(),
             looper: self.looper_settings(),
             rig_author: self.rig_author(),
         };
@@ -1366,6 +1378,10 @@ impl AppState {
         self.light_theme
             .store(session.light_theme, Ordering::Relaxed);
         self.dsp_cores.store(session.dsp_cores, Ordering::Relaxed);
+        self.interface_input_dbu.store(
+            crate::plugins::interface_level::clamp(session.interface_input_dbu).to_bits(),
+            Ordering::Relaxed,
+        );
         self.looper.locked().set_settings(session.looper);
         *self.rig_author.locked() = session.rig_author;
         let mut midi = session.midi;
@@ -1939,7 +1955,13 @@ impl AppState {
         let values: Vec<f32> = info
             .control_inputs()
             .zip(&current)
-            .map(|(port, &value)| match value_of(&port.symbol) {
+            .map(|(port, &value)| {
+                // Saved before the control existed: from the one it split from
+                let saved = value_of(&port.symbol)
+                    .or_else(|| port.default_from.as_deref().and_then(&value_of));
+                (port, value, saved)
+            })
+            .map(|(port, value, saved)| match saved {
                 Some(v) if !port.tempo && !port.symbol.is_empty() => {
                     v.clamp(port.min.min(port.max), port.max.max(port.min))
                 }
@@ -2187,6 +2209,27 @@ impl AppState {
         self.dsp_cores.store(cores, Ordering::Relaxed);
         self.apply_dsp_cores();
         self.mark_dirty();
+    }
+
+    /// Level (dBu) at which the audio interface input reaches 0 dBFS
+    pub fn interface_input_dbu(&self) -> f32 {
+        f32::from_bits(self.interface_input_dbu.load(Ordering::Relaxed))
+    }
+
+    /// Set the interface input level (dBu, kept in range): the neural
+    /// blocks playing calibrate their input from it at once
+    pub fn set_interface_input_dbu(&self, dbu: f32) {
+        let dbu = crate::plugins::interface_level::clamp(dbu);
+        self.interface_input_dbu
+            .store(dbu.to_bits(), Ordering::Relaxed);
+        self.apply_interface_input_dbu();
+        self.mark_dirty();
+    }
+
+    /// Hand the saved interface input level to the neural blocks
+    pub fn apply_interface_input_dbu(&self) {
+        #[cfg(feature = "nam")]
+        crate::plugins::nam::set_interface_input_dbu(self.interface_input_dbu());
     }
 
     /// Start or resize the DSP workers to the saved core count
@@ -3525,6 +3568,33 @@ mod tests {
         let restored = AppState::with_host(Arc::new(Lv2Host::demo()), dir.clone()).unwrap();
         assert!(restored.restore_session().unwrap());
         assert_eq!(restored.rig_author(), "Siryu");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn session_keeps_the_interface_input_level() {
+        let (state, dir) = state();
+        assert_eq!(state.interface_input_dbu(), 12.0);
+        // Older sessions have no level: the default
+        state.save_session().unwrap();
+        let path = state.session_path();
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        json.as_object_mut().unwrap().remove("interface_input_dbu");
+        std::fs::write(&path, json.to_string()).unwrap();
+        let restored = AppState::with_host(Arc::new(Lv2Host::demo()), dir.clone()).unwrap();
+        assert!(restored.restore_session().unwrap());
+        assert_eq!(restored.interface_input_dbu(), 12.0);
+        // Set through the session file: the setter would change the level
+        // the neural blocks of other tests read
+        json["interface_input_dbu"] = 4.5.into();
+        std::fs::write(&path, json.to_string()).unwrap();
+        assert!(restored.restore_session().unwrap());
+        assert_eq!(restored.interface_input_dbu(), 4.5);
+        json["interface_input_dbu"] = 99.0.into();
+        std::fs::write(&path, json.to_string()).unwrap();
+        assert!(restored.restore_session().unwrap());
+        assert_eq!(restored.interface_input_dbu(), 30.0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

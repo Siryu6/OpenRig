@@ -139,7 +139,10 @@ What OpenRig does, in more technical detail than the
   the clean input and gates the model output); the amp blocks add a bass /
   middle / treble tone stack (after the model, or before it with EQ
   position Pre), and packed A2 captures a Full / Light quality
-  (Light is about four times cheaper). Saved in presets. See [NEURAL_MODELS.md](NEURAL_MODELS.md).
+  (Light is about four times cheaper). Normalize (output loudness) and
+  Calibrate (input level from the capture's `input_level_dbu` and the
+  interface level set in Settings → Audio interface) are separate switches,
+  as in the NAM plugin. Saved in presets. See [NEURAL_MODELS.md](NEURAL_MODELS.md).
 - **Cabinet and Space blocks**: impulse response loaders (`.wav`) for
   cabinets and rooms, with level, dry/wet mix (35 % by default on Space),
   loudness normalization (unity gain over the guitar band, 80 Hz – 5 kHz) and low / high cut. Zero latency; the tail of long room responses is

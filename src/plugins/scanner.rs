@@ -72,9 +72,15 @@ pub struct PortInfo {
     #[serde(default)]
     pub enabled: bool,
     /// Place on an OpenRig FX faceplate (`openrig:order`, from 1): read
-    /// only for trusted plugins (see [`super::faceplate`])
+    /// only for trusted plugins (see [`super::faceplate`]), set by some
+    /// built-in blocks
     #[serde(default)]
     pub order: Option<u32>,
+    /// Symbol of the control whose saved value this one takes when a
+    /// preset has none for it: a control split in two keeps the presets
+    /// saved before the split sounding the same (built-in blocks only)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_from: Option<String>,
     /// What the control means to the plugin's view (`openrig:role`, by its
     /// local name: "threshold", "delayTime"…): read only for trusted
     /// plugins, it wins over what the view infers from the name
@@ -297,16 +303,27 @@ impl PluginInfo {
         by_symbol: Option<&SymbolValues>,
     ) -> Vec<f32> {
         let by_position = by_position.unwrap_or(&[]);
-        self.ports
+        let controls: Vec<(usize, &PortInfo)> = self
+            .ports
             .iter()
             .filter(|p| p.port_type == PortType::ControlInput)
             .enumerate()
+            .collect();
+        let saved = |index: usize, port: &PortInfo| match by_symbol {
+            Some(saved) if !port.symbol.is_empty() => saved.get(&port.symbol).copied(),
+            _ => by_position.get(index).copied(),
+        };
+        controls
+            .iter()
             .filter(|(_, port)| !port.enabled)
-            .map(|(index, port)| match by_symbol {
-                Some(saved) if !port.symbol.is_empty() => {
-                    saved.get(&port.symbol).copied().unwrap_or(port.default)
-                }
-                _ => by_position.get(index).copied().unwrap_or(port.default),
+            .map(|&(index, port)| {
+                saved(index, port)
+                    .or_else(|| {
+                        let source = port.default_from.as_deref()?;
+                        let &(at, from) = controls.iter().find(|(_, p)| p.symbol == source)?;
+                        saved(at, from)
+                    })
+                    .unwrap_or(port.default)
             })
             .collect()
     }
@@ -646,6 +663,9 @@ pub fn uses_file(uri: &str) -> bool {
 pub const NAM_QUALITY: &str = "Quality";
 /// Tone stack before (0) or after (1, the default) the model, amp blocks only
 pub const NAM_EQ_POSITION: &str = "EQ position";
+/// Input gain from the capture's level and the interface's (see
+/// `nam::interface_input_dbu`), apart from Normalize (the output loudness)
+pub const NAM_CALIBRATE: &str = "Calibrate";
 
 /// Metadata kept next to downloaded models, never a model itself
 pub const TONE_INFO_FILE: &str = "tone.json";
@@ -726,6 +746,9 @@ pub fn builtin_plugins() -> Vec<PluginInfo> {
                 if block.tone_stack {
                     controls.push((NAM_EQ_POSITION, 0.0, 1.0, 1.0));
                 }
+                // Split from Normalize, which did both before: on by default,
+                // and presets saved before take their Normalize value
+                controls.push((NAM_CALIBRATE, 0.0, 1.0, 1.0));
                 let mut nam = demo_plugin(
                     block.uri,
                     block.name,
@@ -743,7 +766,21 @@ pub fn builtin_plugins() -> Vec<PluginInfo> {
                 }
                 nam.ports[4].toggled = true;
                 nam.ports[5].toggled = true;
+                // The editor shows Calibrate (the last control) right after Normalize
+                let mut shown: Vec<usize> = (2..nam.ports.len()).collect();
+                if let Some(calibrate) = shown.pop() {
+                    shown.insert(3, calibrate);
+                }
+                for (place, &i) in (1..).zip(&shown) {
+                    if let Some(port) = nam.ports.get_mut(i) {
+                        port.order = Some(place);
+                    }
+                }
                 for port in &mut nam.ports {
+                    if port.name == NAM_CALIBRATE {
+                        port.toggled = true;
+                        port.default_from = Some("normalize".to_string());
+                    }
                     let choices = match port.name.as_str() {
                         NAM_QUALITY => [("Full", QUALITY_FULL), ("Light", QUALITY_LIGHT)],
                         NAM_EQ_POSITION => [("Pre", 0.0), ("Post", 1.0)],
@@ -1129,7 +1166,8 @@ mod tests {
                 "middle",
                 "treble",
                 "quality",
-                "eq_position"
+                "eq_position",
+                "calibrate"
             ]
         );
     }
@@ -1158,6 +1196,41 @@ mod tests {
             plugin.values_from_saved(Some(&[700.0]), None),
             [700.0, 0.3, 0.3]
         );
+    }
+
+    #[cfg(feature = "nam")]
+    #[test]
+    fn neural_presets_saved_before_calibrate_keep_their_sound() {
+        for uri in [NAM_URI, NAM_PEDAL_URI] {
+            let plugin = builtin_plugins()
+                .into_iter()
+                .find(|p| p.uri == uri)
+                .unwrap();
+            let at = |symbol| plugin.parameter_index(symbol).unwrap();
+            let (normalize, calibrate) = (at("normalize"), at("calibrate"));
+            // A new block: both on
+            let defaults = plugin.default_parameters();
+            assert_eq!((defaults[normalize], defaults[calibrate]), (1.0, 1.0));
+            for old in [0.0, 1.0] {
+                // Saved by symbol, before Calibrate existed: it follows
+                // the old Normalize, which did both
+                let mut saved = plugin.values_by_symbol(&defaults);
+                saved.remove("calibrate");
+                saved.insert("normalize".to_string(), old);
+                let values = plugin.values_from_saved(None, Some(&saved));
+                assert_eq!((values[normalize], values[calibrate]), (old, old), "{uri}");
+                // Saved by position, older still
+                let mut by_position = defaults[..calibrate].to_vec();
+                by_position[normalize] = old;
+                let values = plugin.values_from_saved(Some(&by_position), None);
+                assert_eq!((values[normalize], values[calibrate]), (old, old), "{uri}");
+            }
+            // Saved with both: each keeps its own value
+            let mut saved = plugin.values_by_symbol(&defaults);
+            saved.insert("calibrate".to_string(), 0.0);
+            let values = plugin.values_from_saved(None, Some(&saved));
+            assert_eq!((values[normalize], values[calibrate]), (1.0, 0.0));
+        }
     }
 
     #[test]

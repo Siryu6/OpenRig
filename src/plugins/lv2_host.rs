@@ -633,6 +633,7 @@ mod discovery {
                         .then(|| port.get(&face_stream))
                         .flatten()
                         .and_then(|node| stream(world, &node)),
+                    default_from: None,
                 });
             }
             ports.sort_by_key(|p| p.index);

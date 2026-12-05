@@ -6,6 +6,7 @@
 // returned as text.
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <string>
@@ -86,13 +87,21 @@ extern "C"
 		return model->GetSampleRate();
 	}
 
-	// Gains (dB) bringing the input to the level the model expects and the
-	// output to a standard loudness, from the model metadata (0 if unknown)
-	float pb_nam_input_adjustment(NeuralAudio::NeuralModel* model)
+	// Level (dBu) of the signal that reached 0 dBFS on the interface the
+	// capture was made with: `input_level_dbu` of a .nam file, `in_gain` of
+	// a keras one. NAN when the file does not say: NeuralAudio then assumes
+	// its default level, and calibrating such a model would only guess.
+	float pb_nam_input_level_dbu(NeuralAudio::NeuralModel* model)
 	{
-		return model->GetRecommendedInputDBAdjustment();
+		// NeuralAudio keeps the level only as the difference with the
+		// interface level it was given (never set, so its default)
+		float level = model->GetAudioInputLevelDBu() - model->GetRecommendedInputDBAdjustment();
+		bool known = !model->GetMetadata("input_level_dbu").empty() || level != 12.0f;
+		return known ? level : NAN;
 	}
 
+	// Gain (dB) bringing the output to a standard loudness, from the model
+	// metadata (0 if unknown)
 	float pb_nam_output_adjustment(NeuralAudio::NeuralModel* model)
 	{
 		return model->GetRecommendedOutputDBAdjustment();
