@@ -99,6 +99,12 @@ export component SettingsView inherits Rectangle {
     callback netmidi-forget(string, string);
 
     // Audio processing
+    // Level at which the audio interface input reaches 0 dBFS (dBu)
+    in property <float> interface-input-dbu: 12;
+    in property <string> interface-input-label: "+12.0 dBu";
+    in property <float> interface-input-min: -20;
+    in property <float> interface-input-max: 30;
+    callback interface-input-step(int);
     in property <int> dsp-cores: 0;                  // 0 = Auto
     in property <int> dsp-max-cores: 1;              // cores the effect chain can use
     callback dsp-cores-changed(int);
@@ -1605,6 +1611,84 @@ export component SettingsView inherits Rectangle {
                             color: Theme.accent;
                             font-size: Theme.font-caption;
                         }
+                    }
+                }
+            }
+
+            // ------------------------------------------ Audio interface
+            if Features.nam: Card {
+                VerticalLayout {
+                    padding: Theme.space-lg;
+                    spacing: Theme.space-md;
+
+                    HorizontalLayout {
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                name: "plug";
+                                color: Theme.accent;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: "Audio interface";
+                                color: Theme.text-primary;
+                                font-size: Theme.font-title;
+                                font-weight: Theme.weight-semibold;
+                            }
+                            Text {
+                                text: "Neural amps with Calibrate on get hit as hard as the gear they captured";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        property <bool> focused: root.encoder-what == "interface-input";
+                        changed focused => {
+                            if (self.focused) {
+                                root.reveal-at(self.absolute-position.y, self.height);
+                            }
+                        }
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: "INPUT LEVEL";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                                font-weight: Theme.weight-bold;
+                                letter-spacing: 0.8px;
+                            }
+                        }
+                        Stepper {
+                            width: 180px;
+                            text: root.interface-input-label;
+                            focused: root.encoder-what == "interface-input";
+                            adjusting: root.encoder-adjusting;
+                            can-decrement: root.interface-input-dbu > root.interface-input-min;
+                            can-increment: root.interface-input-dbu < root.interface-input-max;
+                            decrement => {
+                                root.interface-input-step(-1);
+                            }
+                            increment => {
+                                root.interface-input-step(1);
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "The level at which the input reaches 0 dBFS: \"maximum input level\" in your interface's specs, for the input and gain you play through. +12 dBu if unsure.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
                     }
                 }
             }

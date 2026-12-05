@@ -111,10 +111,13 @@ impl IrBlock {
 
 /// Model plus the gains around it. Controls: input dB, output dB,
 /// normalize, gate on/off, gate threshold dB, then bass / middle / treble on
-/// the amp blocks only, then the quality, then the EQ position (amp blocks).
+/// the amp blocks only, then the quality, then the EQ position (amp blocks),
+/// then calibrate input.
 #[cfg(feature = "nam")]
 struct NamBlock {
     model: Option<super::nam::NamModel>,
+    /// Port of the Calibrate input control
+    calibrate_port: Option<usize>,
     /// Port of the Quality control, and the quality the model runs at
     quality_port: Option<usize>,
     quality: f32,
@@ -137,9 +140,14 @@ impl NamBlock {
         let control = |port: usize| controls.get(port).copied().unwrap_or(0.0);
         let (mut input_db, mut output_db) = (control(port::NAM_INPUT), control(port::NAM_OUTPUT));
         if let Some(model) = &self.model {
+            // Normalize: the output to a standard loudness. Calibrate: the
+            // input as hard as the captured gear was hit, given the level
+            // of the audio interface
             if control(port::NAM_NORMALIZE) >= 0.5 {
-                input_db += model.input_adjustment_db();
                 output_db += model.output_adjustment_db();
+            }
+            if self.calibrate_port.is_some_and(|port| control(port) >= 0.5) {
+                input_db += model.input_adjustment_db(super::nam::interface_input_dbu());
             }
         }
         let gain = |db: f32| 10f32.powf(db / 20.0);
@@ -478,6 +486,7 @@ impl PluginInstance {
                 .find(|p| p.name == name)
                 .map(|p| p.index)
         };
+        let calibrate_port = port_named(super::scanner::NAM_CALIBRATE);
         let quality_port = port_named(super::scanner::NAM_QUALITY);
         let eq_position_port = port_named(super::scanner::NAM_EQ_POSITION);
         let dry = if eq_position_port.is_some() {
@@ -487,6 +496,7 @@ impl PluginInstance {
         };
         let mut block = NamBlock {
             model,
+            calibrate_port,
             quality_port,
             // Applied by the first process
             quality: f32::NAN,
@@ -1249,6 +1259,36 @@ mod tests {
         let mut buffer = vec![0.5f32; 128];
         plugin.process_in_place(&mut buffer);
         assert!((buffer[127] - 0.5 * 10f32.powf(-6.0 / 20.0)).abs() < 1e-4);
+    }
+
+    #[cfg(feature = "nam")]
+    #[test]
+    fn nam_normalize_and_calibrate_are_separate() {
+        // Captured at +18.3 dBu, loudness -20 dB; the interface level is
+        // the default +12 dBu (tests never change it)
+        let model = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("third_party/NeuralAudio/deps/NeuralAmpModelerCore/example_models/wavenet.nam");
+        let info = builtin(crate::plugins::scanner::NAM_URI);
+        let normalize = info.parameter_index("normalize").unwrap();
+        let calibrate = info.parameter_index("calibrate").unwrap();
+        let mut plugin = PluginInstance::nam(info, 1, 48000.0, 64, Some(&model)).unwrap();
+        let mut gains_db = |normalize_on: bool, calibrate_on: bool| {
+            plugin.set_parameter(normalize, f32::from(u8::from(normalize_on)));
+            plugin.set_parameter(calibrate, f32::from(u8::from(calibrate_on)));
+            let Backend::Nam(block) = &plugin.backend else {
+                panic!("not a neural block")
+            };
+            let (input, output) = block.target_gains(&plugin.controls);
+            (20.0 * input.log10(), 20.0 * output.log10())
+        };
+        let close = |(a, b): (f32, f32), (c, d): (f32, f32)| {
+            assert!((a - c).abs() < 1e-3 && (b - d).abs() < 1e-3, "{a} {b}");
+        };
+        // Both on by default: what the single Normalize did
+        close(gains_db(true, true), (12.0 - 18.3, -18.0 + 20.0207));
+        close(gains_db(true, false), (0.0, -18.0 + 20.0207));
+        close(gains_db(false, true), (12.0 - 18.3, 0.0));
+        close(gains_db(false, false), (0.0, 0.0));
     }
 
     #[cfg(feature = "nam")]

@@ -98,12 +98,13 @@ models can be copied to another pedalboard together.
 |---|---|---|
 | Input | -24…24 dB | Drive into the model |
 | Output | -24…24 dB | Level after the model |
-| Normalize | on/off | Apply the input / output levels recommended by the model metadata, so captures have similar loudness |
+| Normalize | on/off (on) | Bring the output to a standard loudness (-18 dB) from the model metadata, so captures have similar levels |
 | Gate | on/off (off) | Noise gate |
 | Threshold | -100…0 dB (-80) | Level under which the gate closes |
 | Bass, Middle, Treble | 0…10 (5 = flat) | Tone stack, **Amp and Amp + Cab only** |
 | Quality | Full / Light (Full) | Size of the model used, **only for files holding several sizes** |
 | EQ position | Pre / Post (Post) | Tone stack before or after the model, **Amp and Amp + Cab only** |
+| Calibrate | on/off (on) | Hit the model as hard as the captured gear was hit, from the capture's input level and the interface's (see below); shown right after Normalize |
 
 The gate and the tone stack work like the ones of the NAM plugin, so the
 same settings sound the same:
@@ -126,6 +127,39 @@ same settings sound the same:
 
 Order in the block: input level, model, gate, tone stack, output level
 (Post), or input level, tone stack, model, gate, output level (Pre).
+
+### Normalize, Calibrate and the interface input level
+
+Two switches, as in the NAM plugin ("Normalize output" and "Calibrate
+input"):
+
+- **Normalize** sets the output: captures come in at very different
+  loudness, and the model metadata (`loudness`) gives the gain bringing
+  each one to -18 dB. Turn it off to hear the capture at its raw level.
+- **Calibrate** sets the input. A capture made with a recent NAM trainer
+  records `input_level_dbu`: the level, in dBu, at which the audio
+  interface used for the capture reached 0 dBFS. OpenRig compares it with
+  the level of *your* interface and adds the difference to Input, so a
+  guitar drives the model as hard as it drove the real amp: the same pick
+  attack breaks up the same way. Models without that level (older
+  captures, most RTNeural files) are left as they are. For keras models
+  the `in_gain` value is used, as NeuralAudio does.
+
+The level of your interface is a global setting: **Settings → Audio
+interface → Input level**, from -20 to +30 dBu in 0.5 dB steps, +12 dBu by
+default. It applies at once to every neural block playing and is saved
+with the session. To find it, look in the interface's spec sheet for the
+**maximum input level** of the input you plug the guitar into (instrument
+/ Hi-Z input, usually given in dBu, sometimes "dBu, minimum gain"). Some
+examples: an input rated "+12 dBu max" is +12; a sheet giving "+9 dBV" is
+about +11 dBu (add 2.2 dB). The value holds with the input gain knob at
+its minimum: turning the gain up lowers it by as much, so keep that knob
+where you measured it, or recalibrate. If the sheet does not say, leave
++12 dBu: that is what OpenRig used before the setting existed.
+
+Presets saved before Calibrate existed had one Normalize switch doing
+both: they load with Calibrate set as their Normalize, so they sound the
+same, and at the default +12 dBu nothing changes.
 
 ### Quality
 

@@ -7,6 +7,7 @@ pub mod eq_curve;
 pub mod faceplate;
 pub mod guard;
 pub mod instance;
+pub mod interface_level;
 pub mod ir;
 #[cfg(feature = "lv2")]
 pub mod lv2_features;
