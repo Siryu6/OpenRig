@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0](https://github.com/Siryu6/OpenRig/compare/v0.23.1...v0.24.0) - 2026-12-05
+
+### Added
+
+- *(nam)* split normalize and input calibration, with the interface input level ([#295](https://github.com/Siryu6/OpenRig/pull/295))
+
 ## [0.23.1](https://github.com/Siryu6/OpenRig/compare/v0.23.0...v0.23.1) - 2026-12-04
 
 ### Fixed
