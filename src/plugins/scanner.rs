@@ -766,7 +766,12 @@ pub fn builtin_plugins() -> Vec<PluginInfo> {
                 }
                 nam.ports[4].toggled = true;
                 nam.ports[5].toggled = true;
-                // The editor shows Calibrate (the last control) right after Normalize
+                // The editor shows Calibrate (the last control) right after
+                // Normalize; the knob strip keeps the port order, Calibrate
+                // last (a setting rarely changed while playing)
+                for (place, port) in (1..).zip(nam.ports.iter_mut().skip(2)) {
+                    port.primary = Some(place);
+                }
                 let mut shown: Vec<usize> = (2..nam.ports.len()).collect();
                 if let Some(calibrate) = shown.pop() {
                     shown.insert(3, calibrate);
@@ -1225,6 +1230,21 @@ mod tests {
                 let values = plugin.values_from_saved(Some(&by_position), None);
                 assert_eq!((values[normalize], values[calibrate]), (old, old), "{uri}");
             }
+            // The editor shows Calibrate after Normalize; the knob strip
+            // keeps the other controls where they were
+            let sorted = |key: fn(&PortInfo) -> Option<u32>| {
+                let mut ports: Vec<&PortInfo> = plugin.control_inputs().collect();
+                ports.sort_by_key(|p| key(p));
+                ports.iter().map(|p| p.symbol.clone()).collect::<Vec<_>>()
+            };
+            let editor = sorted(|p| p.order);
+            assert_eq!(editor[2..4], ["normalize", "calibrate"], "{uri}");
+            let strip = sorted(|p| p.primary);
+            assert_eq!(
+                strip[..5],
+                ["input", "output", "normalize", "gate", "threshold"]
+            );
+            assert_eq!(strip.last().map(String::as_str), Some("calibrate"));
             // Saved with both: each keeps its own value
             let mut saved = plugin.values_by_symbol(&defaults);
             saved.insert("calibrate".to_string(), 0.0);
