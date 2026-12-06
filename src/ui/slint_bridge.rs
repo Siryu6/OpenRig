@@ -248,24 +248,13 @@ pub fn plugin_views(state: &AppState) -> Vec<PluginView> {
 fn has_quality(path: &std::path::Path) -> bool {
     #[cfg(feature = "nam")]
     {
-        use std::collections::HashMap;
-        use std::sync::Mutex;
-        use std::time::SystemTime;
-        static KNOWN: Mutex<Option<HashMap<std::path::PathBuf, (SystemTime, bool)>>> =
-            Mutex::new(None);
-        let Ok(modified) = std::fs::metadata(path).and_then(|m| m.modified()) else {
-            return false;
-        };
-        let mut known = KNOWN.locked();
-        let known = known.get_or_insert_with(HashMap::new);
-        if let Some(&(time, quality)) = known.get(path) {
-            if time == modified {
-                return quality;
-            }
-        }
-        let quality = crate::plugins::nam::file_has_quality(path);
-        known.insert(path.to_path_buf(), (modified, quality));
-        quality
+        static KNOWN: crate::sync::MtimeCache<std::path::PathBuf, bool> =
+            crate::sync::MtimeCache::new();
+        KNOWN
+            .get_or(path.to_path_buf(), crate::sync::modified(path), || {
+                Some(crate::plugins::nam::file_has_quality(path))
+            })
+            .unwrap_or(false)
     }
     #[cfg(not(feature = "nam"))]
     {
@@ -393,7 +382,7 @@ pub fn scene_slot_views(state: &AppState) -> Vec<SceneSlotView> {
             None => return Vec::new(),
         }
     };
-    let presets = state.list_presets();
+    let presets = state.preset_refs();
     slots
         .into_iter()
         .enumerate()
@@ -404,8 +393,8 @@ pub fn scene_slot_views(state: &AppState) -> Vec<SceneSlotView> {
                 .map(|id| {
                     presets
                         .iter()
-                        .find(|p| &p.id == id)
-                        .map(|p| p.name.clone())
+                        .find(|(preset, _)| preset == id)
+                        .map(|(_, name)| name.clone())
                         .unwrap_or_else(|| "Missing preset".to_string())
                 })
                 .unwrap_or_default(),

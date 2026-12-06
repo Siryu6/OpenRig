@@ -858,8 +858,13 @@ pub(crate) fn refresh_scenes(app: &App, state: &AppState) {
         .collect();
     let current = state
         .current_scene_id()
-        .and_then(|id| state.list_scenes().into_iter().find(|s| s.id == id))
-        .map(|s| s.name)
+        .and_then(|id| {
+            state
+                .scene_refs()
+                .into_iter()
+                .find(|(scene, _)| *scene == id)
+        })
+        .map(|(_, name)| name)
         .unwrap_or_else(|| "No setlist".to_string());
     app.set_scenes(model(scenes));
     app.set_scene_slots(model(slots));
@@ -1057,10 +1062,7 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
         }
     });
     on!(app, state, on_refresh_models, |app, state| {
-        let uri = id(app.get_selected_instance_id()).and_then(|i| match state.chain().find(i) {
-            Some(ChainNode::Plugin { uri, .. }) => Some(uri.clone()),
-            _ => None,
-        });
+        let uri = id(app.get_selected_instance_id()).and_then(|i| state.plugin_uri(i));
         let current = app.get_selected_file();
         let packs = uri
             .map(|uri| state.list_packs(&uri))

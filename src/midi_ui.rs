@@ -344,9 +344,9 @@ fn program(app: &App, state: &AppState, n: usize) {
         return;
     }
     let index = MIDI.with(|m| m.borrow().group) * 128 + n;
-    match state.list_presets().get(index) {
-        Some(preset) if state.current_preset_id().as_ref() == Some(&preset.id) => {}
-        Some(preset) => crate::load_preset(app, state, &preset.id),
+    match state.preset_refs().get(index) {
+        Some((id, _)) if state.current_preset_id().as_ref() == Some(id) => {}
+        Some((id, _)) => crate::load_preset(app, state, id),
         None => show_status(app, format!("No preset {}", index + 1).into()),
     }
 }

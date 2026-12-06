@@ -81,3 +81,70 @@ mod tests {
         assert_eq!(*shared.locked(), 2);
     }
 }
+
+/// Values worked out from files, kept while the file times they were
+/// worked out at are unchanged
+pub struct MtimeCache<K, V>(
+    Mutex<Option<std::collections::HashMap<K, (std::time::SystemTime, V)>>>,
+);
+
+impl<K, V> Default for MtimeCache<K, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K, V> MtimeCache<K, V> {
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+}
+
+impl<K: Eq + std::hash::Hash, V: Clone> MtimeCache<K, V> {
+    /// The value of `key` kept at `time`, else `work()` kept for next time.
+    /// No `time` (the file is unreadable): `work()`, not kept.
+    pub fn get_or(
+        &self,
+        key: K,
+        time: Option<std::time::SystemTime>,
+        work: impl FnOnce() -> Option<V>,
+    ) -> Option<V> {
+        let Some(time) = time else {
+            return work();
+        };
+        if let Some((at, value)) = self.0.locked().as_ref().and_then(|m| m.get(&key)) {
+            if *at == time {
+                return Some(value.clone());
+            }
+        }
+        let value = work()?;
+        self.0
+            .locked()
+            .get_or_insert_with(Default::default)
+            .insert(key, (time, value.clone()));
+        Some(value)
+    }
+}
+
+/// Last modification time of `path`, if it can be read
+pub fn modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+#[cfg(test)]
+mod mtime_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn work_runs_again_only_when_the_time_changes() {
+        let cache = MtimeCache::new();
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(5);
+        assert_eq!(cache.get_or("a", Some(t), || Some(1)), Some(1));
+        assert_eq!(cache.get_or("a", Some(t), || Some(2)), Some(1));
+        let later = t + Duration::from_secs(1);
+        assert_eq!(cache.get_or("a", Some(later), || Some(3)), Some(3));
+        assert_eq!(cache.get_or("a", None, || Some(4)), Some(4));
+        assert_eq!(cache.get_or("a", Some(later), || Some(5)), Some(3));
+    }
+}
