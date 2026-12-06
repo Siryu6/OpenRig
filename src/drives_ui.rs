@@ -12,7 +12,7 @@ use tracing::{info, warn};
 
 use pedalboard::drives::{self, Drive};
 
-use crate::{backup_ui, rigs_ui, show_status, spawn, ui, App, Drives};
+use crate::{backup_ui, job, rigs_ui, show_status, ui, App, Drives};
 
 thread_local! {
     /// The drives as the pages last saw them
@@ -54,8 +54,7 @@ fn eject(app: &App) {
     let shown = g.get_drive();
     g.set_ejecting(true);
     show_status(app, "Ejecting the USB drive…".into());
-    let weak = app.as_weak();
-    let started = spawn("drives-eject", move || {
+    let work = move |_: &slint::Weak<App>| {
         let text = match drives::find(&shown) {
             None => "The USB drive is already gone".to_string(),
             Some(drive) => match drive.eject() {
@@ -69,16 +68,15 @@ fn eject(app: &App) {
                 }
             },
         };
-        let now = drives::list();
-        ui(&weak, move |app| {
-            app.global::<Drives>().set_ejecting(false);
+        (text, drives::list())
+    };
+    job(app, "drives-eject", work, |app, done| {
+        app.global::<Drives>().set_ejecting(false);
+        if let Some((text, now)) = done {
             show_status(app, text.into());
             update(app, now);
-        });
+        }
     });
-    if !started {
-        g.set_ejecting(false);
-    }
 }
 
 pub fn setup(app: &App) {

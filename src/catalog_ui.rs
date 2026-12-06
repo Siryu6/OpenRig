@@ -20,7 +20,7 @@ use pedalboard::store::{self, Status, Store};
 use pedalboard::ui::search;
 use pedalboard::ui::slint_bridge::{block_color, rack_color};
 
-use crate::{model, plates, rgb, spawn, ui, App, CatalogFamily, CatalogItem};
+use crate::{job, model, plates, rgb, spawn, ui, App, CatalogFamily, CatalogItem, Steps};
 
 /// Families in the order of the Add effect page
 const FAMILIES: [&str; 9] = [
@@ -52,6 +52,12 @@ struct Page {
     /// Last error per entry
     notes: HashMap<String, String>,
     pictures: HashMap<String, Image>,
+    /// The same pictures by plugin URI, for the rack and the browser, and
+    /// whether each shows the gear's face
+    faces: HashMap<String, (Image, bool)>,
+    /// Pictures arrived since the page was last redrawn, and whether one of
+    /// them is of an installed plugin (so the rack and browser show it too)
+    arrived: Option<bool>,
     /// Pictures being downloaded
     loading: HashSet<String>,
     query: String,
@@ -76,12 +82,7 @@ const PICTURE_WORKERS: usize = 4;
 /// The store picture of plugin `uri`, once downloaded, and whether it shows
 /// the gear's face (so may stand for its block in the rack)
 pub fn picture_for(uri: &str) -> Option<(Image, bool)> {
-    with_page(|p| {
-        let (_, plugin) = p.index.as_ref()?.entries().find(|(_, e)| e.uri == uri)?;
-        let image = p.pictures.get(&plugin.id)?.clone();
-        Some((image, plugin.media.picture.as_ref()?.block_face))
-    })
-    .flatten()
+    with_page(|p| p.faces.get(uri).cloned()).flatten()
 }
 
 fn colour(plugin: &Plugin) -> Color {
@@ -286,6 +287,8 @@ pub fn setup(app: &App, state: &Arc<AppState>) {
         jobs: HashMap::new(),
         notes: HashMap::new(),
         pictures: HashMap::new(),
+        faces: HashMap::new(),
+        arrived: None,
         loading: HashSet::new(),
         query: String::new(),
         family: "All".into(),
@@ -380,51 +383,74 @@ fn refresh(app: &App, state: &Arc<AppState>, rescan: bool) {
         return;
     };
     redraw(app, state);
-    let weak = app.as_weak();
     let st = state.clone();
-    let started = spawn("store-refresh", move || {
+    let work = move |_: &Weak<App>| {
         let result = store.refresh();
         if rescan {
             st.lv2_host.rescan();
         }
-        ui(&weak, move |app| {
-            with_page(|p| {
-                p.busy = false;
-                p.installed = p.store.installed();
-                match result {
-                    Ok(index) => {
-                        info!(serial = %index.serial, "Plugin catalog loaded");
-                        p.index = Some(index);
-                        p.error = None;
-                        p.refreshed = Some(Instant::now());
-                    }
-                    Err(e) => {
-                        warn!(
-                            error = format_args!("{e:#}"),
-                            "Plugin catalog not refreshed"
-                        );
-                        p.error = Some(format!("Cannot refresh the catalog: {e}"));
-                    }
-                }
-            });
-            // New plugins after a rescan; new store words to search by
-            crate::browser_ui::set_plugins(app, &st);
-            redraw(app, &st);
-            load_pictures(app, &st);
-        });
-    });
-    if !started {
+        result
+    };
+    let st = state.clone();
+    job(app, "store-refresh", work, move |app, result| {
+        let result = result.unwrap_or_else(|| Err(anyhow::anyhow!("cannot start it now")));
         with_page(|p| {
             p.busy = false;
-            p.error = Some("Cannot refresh the catalog now".into());
+            p.installed = p.store.installed();
+            match result {
+                Ok(index) => {
+                    info!(serial = %index.serial, "Plugin catalog loaded");
+                    p.index = Some(index);
+                    p.error = None;
+                    p.refreshed = Some(Instant::now());
+                }
+                Err(e) => {
+                    warn!(
+                        error = format_args!("{e:#}"),
+                        "Plugin catalog not refreshed"
+                    );
+                    p.error = Some(format!("Cannot refresh the catalog: {e}"));
+                }
+            }
         });
-        redraw(app, state);
-    }
+        // New plugins after a rescan; new store words to search by
+        crate::browser_ui::set_plugins(app, &st);
+        redraw(app, &st);
+        load_pictures(app, &st);
+    });
 }
 
 /// Pictures of the entries: from the media cache, else downloaded by a few
 /// worker threads and shown as they arrive. Plugins already on the board
 /// come first: their picture also shows in the rack and the Add effect page.
+/// How long pictures arriving together wait to be shown in one redraw
+const PICTURE_BATCH: Duration = Duration::from_millis(150);
+
+/// A picture is ready: redraw once for every picture of the next moment,
+/// not once per picture (the page, and with `here` the browser and rack)
+fn picture_arrived(app: &App, state: &Arc<AppState>, here: bool) {
+    let Some(first) = with_page(|p| {
+        let first = p.arrived.is_none();
+        p.arrived = Some(p.arrived.unwrap_or(false) || here);
+        first
+    }) else {
+        return;
+    };
+    if !first {
+        return;
+    }
+    let (weak, st) = (app.as_weak(), state.clone());
+    slint::Timer::single_shot(PICTURE_BATCH, move || {
+        let Some(app) = weak.upgrade() else { return };
+        let here = with_page(|p| p.arrived.take()).flatten().unwrap_or(false);
+        redraw(&app, &st);
+        if here {
+            crate::browser_ui::set_plugins(&app, &st);
+            crate::refresh_chain(&app, &st);
+        }
+    });
+}
+
 fn load_pictures(app: &App, state: &Arc<AppState>) {
     let scanner = state.lv2_host.scanner();
     let Some((store, wanted)) = with_page(|p| {
@@ -464,12 +490,12 @@ fn load_pictures(app: &App, state: &Arc<AppState>) {
                 let Some(path) = path else { return };
                 match Image::load_from_path(&path) {
                     Ok(image) => {
-                        with_page(|p| p.pictures.insert(plugin.id.clone(), image));
-                        redraw(app, &st);
-                        if here {
-                            crate::browser_ui::set_plugins(app, &st);
-                            crate::refresh_chain(app, &st);
-                        }
+                        let face = plugin.media.picture.as_ref().is_some_and(|m| m.block_face);
+                        with_page(|p| {
+                            p.faces.insert(plugin.uri.clone(), (image.clone(), face));
+                            p.pictures.insert(plugin.id.clone(), image);
+                        });
+                        picture_arrived(app, &st, here);
                     }
                     Err(e) => warn!(path = %path.display(), error = %e, "Store picture unreadable"),
                 }
@@ -502,19 +528,14 @@ fn install(app: &App, state: &Arc<AppState>, id: String) {
         return;
     };
     redraw(app, state);
-    let weak = app.as_weak();
-    let st = state.clone();
-    let job = id.clone();
-    let started = spawn("store-install", move || {
-        let mut shown = -1i32;
+    let (st, job_id) = (state.clone(), id.clone());
+    let work = move |weak: &Weak<App>| {
+        let mut steps = Steps::default();
         let result = store.install(&index, &id, |received, total| {
-            let fraction = received as f32 / total.max(1) as f32;
             // Downloading is most of the work; unpacking takes the rest
-            let percent = (fraction * 95.0) as i32;
-            if percent != shown {
-                shown = percent;
+            if let Some(percent) = steps.next(received, total, 95) {
                 let (id, st) = (id.clone(), st.clone());
-                ui(&weak, move |app| {
+                ui(weak, move |app| {
                     with_page(|p| p.jobs.insert(id, Job::Installing(percent as f32 / 100.0)));
                     redraw(app, &st);
                 });
@@ -523,17 +544,13 @@ fn install(app: &App, state: &Arc<AppState>, id: String) {
         if result.is_ok() {
             st.lv2_host.rescan();
         }
-        finish(&weak, &st, id, result, "installed");
+        result
+    };
+    let st = state.clone();
+    job(app, "store-install", work, move |app, result| {
+        let result = result.unwrap_or_else(|| Err(anyhow::anyhow!("cannot start the download")));
+        finish(app, &st, job_id, result, "installed");
     });
-    if !started {
-        finish(
-            &app.as_weak(),
-            state,
-            job,
-            Err(anyhow::anyhow!("cannot start the download")),
-            "installed",
-        );
-    }
 }
 
 /// Remove the bundle of entry `id`, on a worker thread
@@ -551,61 +568,52 @@ fn remove(app: &App, state: &Arc<AppState>, id: String) {
         return;
     };
     redraw(app, state);
-    let weak = app.as_weak();
-    let st = state.clone();
-    let job = id.clone();
-    let started = spawn("store-remove", move || {
+    let (st, job_id) = (state.clone(), id.clone());
+    let work = move |_: &Weak<App>| {
         let result = store.remove(&index, &id);
         if result.is_ok() {
             // Blocks already in the chain keep running until it is rebuilt;
             // a preset that uses the plugin keeps its settings for it
             st.lv2_host.rescan();
         }
-        finish(&weak, &st, id, result, "removed");
+        result
+    };
+    let st = state.clone();
+    job(app, "store-remove", work, move |app, result| {
+        let result = result.unwrap_or_else(|| Err(anyhow::anyhow!("cannot start the removal")));
+        finish(app, &st, job_id, result, "removed");
     });
-    if !started {
-        finish(
-            &app.as_weak(),
-            state,
-            job,
-            Err(anyhow::anyhow!("cannot start the removal")),
-            "removed",
-        );
-    }
 }
 
 /// Back on the UI thread after an install or a removal
 fn finish(
-    weak: &Weak<App>,
+    app: &App,
     state: &Arc<AppState>,
     id: String,
     result: anyhow::Result<()>,
     done: &'static str,
 ) {
-    let st = state.clone();
-    ui(weak, move |app| {
-        let name = with_page(|p| {
-            p.jobs.remove(&id);
-            p.installed = p.store.installed();
-            let name = p
-                .index
-                .as_ref()
-                .and_then(|i| i.find(&id))
-                .map(|(_, e)| e.name.clone())
-                .unwrap_or_else(|| id.clone());
-            if let Err(e) = &result {
-                warn!(id = %id, action = done, error = format_args!("{e:#}"), "Store job failed");
-                p.notes.insert(id.clone(), format!("{e}"));
-            }
-            name
-        })
-        .unwrap_or_default();
-        crate::browser_ui::set_plugins(app, &st);
-        redraw(app, &st);
-        let message = match &result {
-            Ok(()) => format!("{name} {done}"),
-            Err(e) => format!("{name}: {e}"),
-        };
-        crate::show_status(app, message.into());
-    });
+    let name = with_page(|p| {
+        p.jobs.remove(&id);
+        p.installed = p.store.installed();
+        let name = p
+            .index
+            .as_ref()
+            .and_then(|i| i.find(&id))
+            .map(|(_, e)| e.name.clone())
+            .unwrap_or_else(|| id.clone());
+        if let Err(e) = &result {
+            warn!(id = %id, action = done, error = format_args!("{e:#}"), "Store job failed");
+            p.notes.insert(id.clone(), format!("{e}"));
+        }
+        name
+    })
+    .unwrap_or_default();
+    crate::browser_ui::set_plugins(app, state);
+    redraw(app, state);
+    let message = match &result {
+        Ok(()) => format!("{name} {done}"),
+        Err(e) => format!("{name}: {e}"),
+    };
+    crate::show_status(app, message.into());
 }

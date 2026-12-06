@@ -18,7 +18,9 @@ use pedalboard::rigs::{self, export, CatalogPlugin, RigFile};
 use pedalboard::state::{data_dir, AppState};
 use pedalboard::ui::text::{self, plural};
 
-use crate::{drives_ui, model, show_status, spawn, ui, App, Drives, RigFileInfo, RigItem, Rigs};
+use crate::{
+    drives_ui, job, model, show_status, spawn, ui, App, Drives, RigFileInfo, RigItem, Rigs,
+};
 
 #[derive(Default)]
 struct Page {
@@ -239,9 +241,9 @@ fn export_current(app: &App, state: &Arc<AppState>, usb: bool) {
     let shown = app.global::<Drives>().get_drive();
     rigs.set_busy(true);
     set_note(app, "Exporting…");
-    let (weak, st) = (app.as_weak(), state.clone());
-    let started = spawn("rigs-export", move || {
-        let result = (|| {
+    let st = state.clone();
+    let work = move |_: &Weak<App>| {
+        (|| {
             let exported = export_preset(&st, &preset, author, options)?;
             let path = rigs::write(&rigs::rigs_dir(&data_dir()), &exported.rig)?;
             info!(path = %path.display(), "Rig exported");
@@ -276,22 +278,22 @@ fn export_current(app: &App, state: &Arc<AppState>, usb: bool) {
                 ));
             }
             anyhow::Ok(note)
-        })();
-        ui(&weak, move |app| {
-            app.global::<Rigs>().set_busy(false);
-            let note = result.unwrap_or_else(|e| {
-                warn!(error = format_args!("{e:#}"), "Rig not exported");
-                format!("Not exported: {e:#}").into()
-            });
-            show_status(app, note.text().into());
-            set_note(app, note);
-            list(&app.as_weak());
+        })()
+    };
+    job(app, "rigs-export", work, |app, result| {
+        app.global::<Rigs>().set_busy(false);
+        let Some(result) = result else {
+            set_note(app, "Cannot export now");
+            return;
+        };
+        let note = result.unwrap_or_else(|e| {
+            warn!(error = format_args!("{e:#}"), "Rig not exported");
+            format!("Not exported: {e:#}").into()
         });
+        show_status(app, note.text().into());
+        set_note(app, note);
+        list(&app.as_weak());
     });
-    if !started {
-        rigs.set_busy(false);
-        set_note(app, "Cannot export now");
-    }
 }
 
 /// Open the rig `index` of the list
@@ -325,8 +327,8 @@ pub(crate) fn open_rig(app: &App, state: &Arc<AppState>, rig: Rig, install_now: 
     rigs.set_plan_warning("".into());
     rigs.set_plan_items(model(Vec::new()));
     rigs.set_plan_open(true);
-    let (weak, st) = (app.as_weak(), state.clone());
-    let started = spawn("rigs-plan", move || {
+    let st = state.clone();
+    let work = move |_: &Weak<App>| {
         let catalog = catalog();
         let scanner = st.lv2_host.scanner();
         let installed = |uri: &str| scanner.find_by_uri(uri).is_some();
@@ -337,11 +339,18 @@ pub(crate) fn open_rig(app: &App, state: &Arc<AppState>, rig: Rig, install_now: 
             installed: &installed,
             tone3000: cfg!(feature = "tone3000"),
         };
-        let result = import::plan(rig, &context);
-        ui(&weak, move |app| {
-            let rigs = app.global::<Rigs>();
-            rigs.set_busy(false);
-            rigs.set_progress("".into());
+        import::plan(rig, &context)
+    };
+    let st = state.clone();
+    job(app, "rigs-plan", work, move |app, result| {
+        let rigs = app.global::<Rigs>();
+        rigs.set_busy(false);
+        rigs.set_progress("".into());
+        let Some(result) = result else {
+            rigs.set_plan_open(false);
+            return;
+        };
+        {
             match result {
                 Ok(plan) => {
                     show_plan(app, plan);
@@ -356,12 +365,8 @@ pub(crate) fn open_rig(app: &App, state: &Arc<AppState>, rig: Rig, install_now: 
                     rigs.set_installed(true); // nothing to install: Done only
                 }
             }
-        });
+        }
     });
-    if !started {
-        rigs.set_busy(false);
-        rigs.set_plan_open(false);
-    }
 }
 
 fn show_plan(app: &App, plan: Plan) {
@@ -530,8 +535,8 @@ fn install(app: &App, state: &Arc<AppState>) {
     };
     rigs.set_busy(true);
     rigs.set_progress("Starting…".into());
-    let (weak, st) = (app.as_weak(), state.clone());
-    let started = spawn("rigs-install", move || {
+    let st = state.clone();
+    let work = move |weak: &Weak<App>| {
         let mut installer = AppInstaller {
             weak: weak.clone(),
             models_dir: st.models_dir(),
@@ -549,13 +554,18 @@ fn install(app: &App, state: &Arc<AppState>) {
         if result.as_ref().is_ok_and(|o| o.plugins_installed) {
             st.lv2_host.rescan();
         }
-        ui(&weak, move |app| finish(app, &st, &plan, result));
+        (plan, result)
+    };
+    let st = state.clone();
+    job(app, "rigs-install", work, move |app, done| match done {
+        Some((plan, result)) => finish(app, &st, &plan, result),
+        None => {
+            let rigs = app.global::<Rigs>();
+            rigs.set_busy(false);
+            rigs.set_progress("".into());
+            show_status(app, "Cannot install now".into());
+        }
     });
-    if !started {
-        rigs.set_busy(false);
-        rigs.set_progress("".into());
-        show_status(app, "Cannot install now".into());
-    }
 }
 
 /// Back on the UI thread after an install
