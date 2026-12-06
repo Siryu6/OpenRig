@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
 
+use crate::sync::MutexExt;
+
 /// Workers at most: one per core besides the audio thread's, up to eight
 /// cores (a chain cut finer gains little: every stage waits for the first
 /// slice of the one before)
@@ -118,7 +120,7 @@ pub fn start(workers: usize) {
     });
     // One caller at a time spawns, so no worker gets two threads
     static SPAWNING: Mutex<()> = Mutex::new(());
-    let _spawning = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
+    let _spawning = SPAWNING.locked();
     for (k, worker) in pool.workers.iter().enumerate().take(workers) {
         if worker.thread.get().is_some() || worker.state.load(Ordering::Acquire) != IDLE {
             continue;

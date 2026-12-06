@@ -13,7 +13,6 @@ use slint::{ComponentHandle, Model, VecModel};
 use pedalboard::audio::loop_files::{self, SavedLoop};
 use pedalboard::audio::looper::{Looper, LooperState as Engine, SnapshotError};
 use pedalboard::state::AppState;
-use pedalboard::sync::MutexExt;
 
 use crate::{model, show_status, App, LooperState, SavedLoopInfo};
 
@@ -187,19 +186,12 @@ fn load(app: &App, state: &Arc<AppState>, id: String) {
 
 /// Refresh the page from the looper (every poll)
 pub fn poll(app: &App, state: &AppState) {
-    // (copied out in one lock: the audio thread skips the looper for a
-    // cycle when the lock is taken)
-    let bpm = state.tempo();
-    let (status, wave, longest) = {
-        let looper = state.looper.locked();
-        let status = looper.status();
-        let changed = WAVE_SHOWN.get() != status.wave_version;
-        (
-            status,
-            changed.then(|| looper.waveform()),
-            looper.longest_length(bpm),
-        )
+    // Published by the looper: never its lock, which would make the audio
+    // thread skip the loop for a block
+    let Some(status) = state.looper_monitor.status() else {
+        return;
     };
+    let longest = status.longest_length(state.tempo());
     app.set_looper_state(match status.state {
         Engine::Stopped => LooperState::Stopped,
         Engine::CountIn => LooperState::CountIn,
@@ -220,9 +212,15 @@ pub fn poll(app: &App, state: &AppState) {
     app.set_looper_longest_length(longest as i32);
     app.set_looper_half_speed(status.half_speed);
     app.set_looper_can_double(status.can_double);
-    if let Some(wave) = wave {
-        WAVE_SHOWN.set(status.wave_version);
-        show_wave(app, &scaled(wave));
+    if WAVE_SHOWN.get() != status.wave_version {
+        // The overview of a recording is published less often than the
+        // status: shown when one newer than the shown one is there
+        if let Some((version, wave)) = state.looper_monitor.waveform() {
+            if version != WAVE_SHOWN.get() {
+                WAVE_SHOWN.set(version);
+                show_wave(app, &scaled(wave));
+            }
+        }
     }
 }
 
