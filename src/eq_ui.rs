@@ -3,11 +3,9 @@
 //! (block_sound). The curve follows the editor's values, so it moves with
 //! the knobs; dragging a point turns the band's knobs.
 
-use pedalboard::plugins::eq_curve::{Band, BandState, Display, Shape};
-use pedalboard::plugins::view_infer;
-use pedalboard::state::AppState;
+use pedalboard::plugins::eq_curve::{BandState, Display, Shape};
 
-use crate::plugin_view::{self, area, band_handle, freq, line, Cache, Controls, VIEW};
+use crate::plugin_view::{self, area, band_handle, freq, line, Controls, VIEW};
 use crate::{App, EqView, PlotHandle};
 
 /// Gain axis of a block EQ: ± 24 dB
@@ -15,13 +13,9 @@ const PLOT: EqPlot = EqPlot { range: 24.0 };
 /// Points of the curve
 const STEPS: usize = 160;
 
-thread_local! {
-    static VIEWS: Cache<Display> = Cache::default();
-}
-
-/// Show the curve of the selected block, or hide it if it has none
-pub(crate) fn refresh(app: &App, state: &AppState) {
-    let (eq, points) = view(app, state).unwrap_or_default();
+/// Show the curve of the selected block, or hide it (`None`)
+pub(crate) fn refresh(app: &App, shown: Option<(&Controls, &Display)>) {
+    let (eq, points) = shown.map(view).unwrap_or_default();
     app.set_selected_eq(eq);
     let current = app.get_selected_eq_points();
     let points = plugin_view::in_place(&current, points);
@@ -30,9 +24,7 @@ pub(crate) fn refresh(app: &App, state: &AppState) {
     }
 }
 
-fn view(app: &App, state: &AppState) -> Option<(EqView, Vec<PlotHandle>)> {
-    let controls = Controls::of_selection(app, state)?;
-    let display = controls.inferred(&VIEWS, view_infer::eq)?;
+fn view((controls, display): (&Controls, &Display)) -> (EqView, Vec<PlotHandle>) {
     let value = |symbol: &str| controls.value(symbol);
     let enabled = display
         .enable
@@ -44,9 +36,9 @@ fn view(app: &App, state: &AppState) -> Option<(EqView, Vec<PlotHandle>)> {
         .iter()
         .map(|b| (b.state(&value), b.gain.is_some()))
         .collect();
-    Some(PLOT.draw(plugin_view::aspect(), enabled, &bands, |freqs| {
+    PLOT.draw(plugin_view::aspect(), enabled, &bands, |freqs| {
         display.response(&value, freqs)
-    }))
+    })
 }
 
 /// The graph of an EQ: the block EQ's and the output EQ's (routing_ui)
@@ -142,22 +134,11 @@ impl EqPlot {
     }
 }
 
-/// The selected block's controls, and its band `band`
-fn band(app: &App, state: &AppState, band: usize) -> Option<(Controls, Band)> {
-    let controls = Controls::of_selection(app, state)?;
-    let band = controls
-        .inferred(&VIEWS, view_infer::eq)?
-        .bands
-        .get(band)?
-        .clone();
-    Some((controls, band))
-}
-
 /// The point of band `n` dragged to (`x`, `y`): its frequency and gain (a
 /// fixed frequency, as on a graphic EQ, does not move); a band that is off
 /// is switched on
-pub(crate) fn drag(app: &App, state: &AppState, n: usize, x: f32, y: f32) {
-    let Some((controls, band)) = band(app, state, n) else {
+pub(crate) fn drag(app: &App, controls: &Controls, display: &Display, n: usize, x: f32, y: f32) {
+    let Some(band) = display.bands.get(n) else {
         return;
     };
     if !band.state(&|s: &str| controls.value(s)).on {
@@ -168,8 +149,8 @@ pub(crate) fn drag(app: &App, state: &AppState, n: usize, x: f32, y: f32) {
 }
 
 /// Switch band `n` on or off
-pub(crate) fn toggle(app: &App, state: &AppState, n: usize) {
-    let Some((controls, band)) = band(app, state, n) else {
+pub(crate) fn toggle(app: &App, controls: &Controls, display: &Display, n: usize) {
+    let Some(band) = display.bands.get(n) else {
         return;
     };
     let on = band.state(&|s: &str| controls.value(s)).on;

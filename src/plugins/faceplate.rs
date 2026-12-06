@@ -37,6 +37,14 @@ pub enum View {
     EchoTimeline,
     /// One bar in steps, from the plugin's `openrig:StepGrid` stream
     StepGrid,
+    /// One cycle of the modulation
+    Lfo,
+    /// Decay time, and against frequency
+    DecayCurve,
+    /// Pitch shift
+    Pitch,
+    /// Filter response along its sweep
+    Sweep,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,6 +273,10 @@ impl Terms {
             (Some("DynamicsView"), Some("Gate" | "Expander")) => Some(View::Gate),
             (Some("EchoTimelineView"), _) => Some(View::EchoTimeline),
             (Some("StepGridView"), _) => Some(View::StepGrid),
+            (Some("LfoView"), _) => Some(View::Lfo),
+            (Some("DecayCurveView"), _) => Some(View::DecayCurve),
+            (Some("PitchView"), _) => Some(View::Pitch),
+            (Some("SweepView"), _) => Some(View::Sweep),
             _ => None,
         };
         Some(Faceplate {
@@ -570,8 +582,10 @@ mod tests {
         assert_eq!(view("DynamicsView", Some("Gate")), Some(View::Gate));
         assert_eq!(view("EchoTimelineView", None), Some(View::EchoTimeline));
         assert_eq!(view("StepGridView", None), Some(View::StepGrid));
-        // Not drawn by the app, or a level curve of no known kind
-        assert_eq!(view("LfoView", None), None);
+        assert_eq!(view("LfoView", None), Some(View::Lfo));
+        assert_eq!(view("DecayCurveView", None), Some(View::DecayCurve));
+        // Unknown to the app, or a level curve of no known kind
+        assert_eq!(view("HologramView", None), None);
         assert_eq!(view("DynamicsView", None), None);
         assert_eq!(
             green_terms()

@@ -22,6 +22,7 @@ use pedalboard::audio::routing::{Fold, PortMeter, Routing, RoutingControl, Sourc
 use pedalboard::audio::{AudioEngine, ChainNode};
 use pedalboard::state::{AppState, EffectChainState};
 use pedalboard::ui::slint_bridge::{meter_position, METER_FLOOR_DB};
+use pedalboard::ui::text::{decibels, hertz};
 
 use pedalboard::plugins::scanner::{self, ret, send};
 
@@ -249,18 +250,6 @@ fn frequency_at(x: f32) -> f32 {
     }
 }
 
-fn freq_text(f: f32) -> String {
-    if f >= 1000.0 {
-        format!("{:.1} kHz", f / 1000.0)
-    } else {
-        format!("{f:.0} Hz")
-    }
-}
-
-fn db_text(db: f32) -> String {
-    format!("{}{db:.1} dB", if db > 0.0 { "+" } else { "" })
-}
-
 /// Show the EQ / limiter panel of the strip edited, or hide it
 fn show_master(app: &App, editor: &Editor) {
     let global = app.global::<OutputMaster>();
@@ -301,14 +290,14 @@ fn show_master(app: &App, editor: &Editor) {
         has_gain: kind.has_gain(),
         has_q: kind.has_q(),
         freq: freq::x(values.freq),
-        freq_text: freq_text(values.freq).into(),
+        freq_text: hertz(values.freq).into(),
         gain: values.gain_db,
-        gain_text: db_text(values.gain_db).into(),
+        gain_text: decibels(values.gain_db).into(),
         q: values.q,
         q_text: format!("{:.2}", values.q).into(),
         limiter_on: limiter.on,
         ceiling: limiter.ceiling_db,
-        ceiling_text: db_text(limiter.ceiling_db).into(),
+        ceiling_text: decibels(limiter.ceiling_db).into(),
         release: release_position(limiter.release_ms),
         release_text: format!("{:.0} ms", limiter.release_ms).into(),
         latency_text: format!("{} ms", master::LOOKAHEAD_MS).into(),

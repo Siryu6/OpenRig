@@ -361,6 +361,8 @@ pub fn dynamics(info: &PluginInfo) -> Option<Dynamics> {
         (None, "LimiterPlugin") => Kind::Limiter,
         (None, "GatePlugin" | "ExpanderPlugin") => Kind::Gate,
         (None, "DynamicsPlugin") if ratio_named => Kind::Compressor,
+        // A gate filed as a utility ("Noisegate")
+        (None, _) if has_any(&words(&info.name), &["gate", "noisegate"]) => Kind::Gate,
         _ => return None,
     };
     let mut d = Dynamics {
@@ -412,7 +414,9 @@ pub fn dynamics(info: &PluginInfo) -> Option<Dynamics> {
                 }
             }
             PortType::ControlInput => {
-                if has(&["threshold", "thresh", "thr", "thres"]) {
+                if has(&["threshold", "thresh", "thr", "thres"])
+                    || (kind == Kind::Gate && db && w == ["open"])
+                {
                     d.threshold = port.symbol.clone();
                 } else if has(&["ratio"]) {
                     d.ratio = symbol;
@@ -423,7 +427,9 @@ pub fn dynamics(info: &PluginInfo) -> Option<Dynamics> {
                     d.makeup = symbol;
                 } else if db && has(&["input", "drive", "pre"]) {
                     d.input_gain = symbol;
-                } else if db && has(&["range", "close", "floor", "depth"]) {
+                } else if db && has(&["range", "close", "floor", "depth"]) && w != ["close"] {
+                    // "Max gate close" is a range, "Close" alone the level
+                    // a gate closes at
                     d.range = symbol;
                 } else if db && w == ["gain"] && kind != Kind::Limiter {
                     d.makeup = symbol;
@@ -438,14 +444,35 @@ pub fn dynamics(info: &PluginInfo) -> Option<Dynamics> {
     usable.then_some(d)
 }
 
+/// The one view drawn above a plugin's parameters
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginView {
+    StepGrid(Stream),
+    Eq(Display),
+    Dynamics(Dynamics),
+    Scope(Scope),
+}
+
+/// The view of a plugin, if it gets one: a step grid, an EQ curve, a level
+/// curve, or else what it does to the sound, in that order
+pub fn infer(info: &PluginInfo) -> Option<PluginView> {
+    step_grid(info)
+        .map(PluginView::StepGrid)
+        .or_else(|| eq(info).map(PluginView::Eq))
+        .or_else(|| dynamics(info).map(PluginView::Dynamics))
+        .or_else(|| scope(info).map(PluginView::Scope))
+}
+
 /// The view of a delay, reverb, drive, modulation or cabinet block, from its
-/// class, else its category (and for simulators, its name: amp or cabinet)
+/// class, else its category (and for simulators, its name and controls)
 pub fn scope(info: &PluginInfo) -> Option<Scope> {
-    let named = |names: &[&str]| has_any(&words(&info.name), names);
     let kind = match stated_view(info) {
         Some(View::EchoTimeline) => ScopeKind::Delay,
+        // Until they have views of their own
+        Some(View::Lfo | View::Sweep) => ScopeKind::Modulation,
+        Some(View::DecayCurve) => ScopeKind::Reverb,
         Some(_) => return None,
-        None => scope_kind(info, named)?,
+        None => scope_kind(info)?,
     };
     let echoes = (kind == ScopeKind::Delay).then(|| echoes(info)).flatten();
     Some(Scope { kind, echoes })
@@ -474,7 +501,15 @@ fn stated_view(info: &PluginInfo) -> Option<View> {
 }
 
 /// The kind of scope of a plugin that states none
-fn scope_kind(info: &PluginInfo, named: impl Fn(&[&str]) -> bool) -> Option<ScopeKind> {
+fn scope_kind(info: &PluginInfo) -> Option<ScopeKind> {
+    let named = |names: &[&str]| has_any(&words(&info.name), names);
+    let control_named = |names: &[&str]| {
+        info.control_inputs()
+            .any(|p| has_any(&words(&p.name), names))
+    };
+    // An amp or a tone stack named otherwise ("GxSVT", "ToneStack"): its
+    // tone controls
+    let tone_stack = || control_named(&["bass"]) && control_named(&["treble", "treb"]);
     let kind = match info.class.as_str() {
         "DelayPlugin" => ScopeKind::Delay,
         "ReverbPlugin" => ScopeKind::Reverb,
@@ -491,9 +526,13 @@ fn scope_kind(info: &PluginInfo, named: impl Fn(&[&str]) -> bool) -> Option<Scop
             PluginCategory::Simulator if named(&["amp", "amplifier", "preamp", "head"]) => {
                 ScopeKind::Drive
             }
-            PluginCategory::Simulator if named(&["cab", "cabinet", "speaker"]) => {
+            PluginCategory::Simulator if named(&["cab", "cabs", "cabinet", "speaker"]) => {
                 ScopeKind::Cabinet
             }
+            PluginCategory::Simulator if named(&["leslie", "rotary", "rotor"]) => {
+                ScopeKind::Modulation
+            }
+            PluginCategory::Simulator if tone_stack() => ScopeKind::Drive,
             _ => return None,
         },
     };
@@ -883,6 +922,15 @@ mod tests {
     }
 
     #[test]
+    fn stated_views_without_a_drawing_yet_get_the_nearest_scope() {
+        let kind = |view| scope(&stated(Some(view), Vec::new())).map(|s| s.kind);
+        assert_eq!(kind(View::Lfo), Some(ScopeKind::Modulation));
+        assert_eq!(kind(View::Sweep), Some(ScopeKind::Modulation));
+        assert_eq!(kind(View::DecayCurve), Some(ScopeKind::Reverb));
+        assert_eq!(kind(View::Pitch), None);
+    }
+
+    #[test]
     fn a_step_grid_is_drawn_from_its_stream_alone() {
         // OR Splinter: a stutter whose grid port streams one bar in 96 cells
         let grid = |content: &str, channels| PortInfo {
@@ -1004,16 +1052,86 @@ mod tests {
         }
     }
 
+    fn simulator(name: &str, ports: Vec<PortInfo>) -> PluginInfo {
+        PluginInfo {
+            name: name.into(),
+            category: PluginCategory::Simulator,
+            ..plugin("SimulatorPlugin", ports)
+        }
+    }
+
+    #[test]
+    fn simulators_are_read_from_their_name_and_tone_controls() {
+        let knob = |name: &str| control(name, &name.to_lowercase(), None);
+        let kind = |p: PluginInfo| scope(&p).map(|s| s.kind);
+        let tone = || vec![knob("BASS"), knob("MIDDLE"), knob("TREBLE")];
+        assert_eq!(kind(simulator("GxSVT", tone())), Some(ScopeKind::Drive));
+        assert_eq!(kind(simulator("ToneStack", tone())), Some(ScopeKind::Drive));
+        assert_eq!(
+            kind(simulator("Cabs", vec![knob("Cab Size")])),
+            Some(ScopeKind::Cabinet)
+        );
+        assert_eq!(
+            kind(simulator("Leslie", vec![knob("Speed")])),
+            Some(ScopeKind::Modulation)
+        );
+        // Bass alone is not a tone stack
+        assert_eq!(kind(simulator("Thing", vec![knob("Bass")])), None);
+    }
+
+    #[test]
+    fn a_gate_filed_as_a_utility_is_a_gate() {
+        let db = |name: &str, min: f32| PortInfo {
+            min,
+            max: 0.0,
+            ..control(name, &name.to_lowercase(), Some("dB"))
+        };
+        let gate = PluginInfo {
+            name: "Noisegate".into(),
+            ..plugin("UtilityPlugin", vec![db("Open", -55.0), db("Close", -80.0)])
+        };
+        let d = dynamics(&gate).expect("a gate");
+        assert_eq!(
+            (d.kind, d.threshold.as_str(), d.range),
+            (Kind::Gate, "open", None)
+        );
+        // Not a name alone
+        let utility = PluginInfo {
+            name: "Splitter".into(),
+            ..gate.clone()
+        };
+        assert_eq!(dynamics(&utility), None);
+    }
+
+    #[test]
+    fn one_view_per_plugin_in_order() {
+        let eq_plugin = plugin(
+            "ParaEQPlugin",
+            vec![
+                control("Freq 1", "f1", Some("Hz")),
+                control("Gain 1", "g1", Some("dB")),
+            ],
+        );
+        assert!(matches!(infer(&eq_plugin), Some(PluginView::Eq(_))));
+        let mut gate = plugin("GatePlugin", vec![control("Threshold", "t", Some("dB"))]);
+        assert!(matches!(infer(&gate), Some(PluginView::Dynamics(_))));
+        gate.class = "ReverbPlugin".into();
+        assert!(matches!(infer(&gate), Some(PluginView::Scope(_))));
+        gate.class = "UtilityPlugin".into();
+        assert_eq!(infer(&gate), None);
+    }
+
     /// The view each catalog plugin gets: `cargo test views_of_the_catalog -- --nocapture`
     #[test]
     fn views_of_the_catalog() {
         for e in catalog::entries() {
-            let view = match (eq(&e.info), dynamics(&e.info), scope(&e.info)) {
-                (Some(d), _, _) => format!("EQ, {} bands", d.bands.len()),
-                (_, Some(d), _) => format!("{:?}", d.kind),
-                (_, _, Some(s)) if s.echoes.is_some() => format!("{:?}, echoes", s.kind),
-                (_, _, Some(s)) => format!("{:?}", s.kind),
-                _ => "knobs".into(),
+            let view = match infer(&e.info) {
+                Some(PluginView::Eq(d)) => format!("EQ, {} bands", d.bands.len()),
+                Some(PluginView::Dynamics(d)) => format!("{:?}", d.kind),
+                Some(PluginView::Scope(s)) if s.echoes.is_some() => format!("{:?}, echoes", s.kind),
+                Some(PluginView::Scope(s)) => format!("{:?}", s.kind),
+                Some(PluginView::StepGrid(_)) => "step grid".into(),
+                None => "knobs".into(),
             };
             println!("{:<20} {:<18} {}", e.id, e.info.class, view);
         }

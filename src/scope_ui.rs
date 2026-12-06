@@ -9,12 +9,13 @@ use std::cell::{Cell, RefCell};
 
 use pedalboard::plugins::response::{self, Probe};
 use pedalboard::plugins::scope::{Echoes, Scope, ScopeKind};
-use pedalboard::plugins::view_infer;
 use pedalboard::state::AppState;
 use slint::ComponentHandle;
 
+use pedalboard::ui::text::{hertz, seconds};
+
 use crate::level_history::{amplitude_up, down, History};
-use crate::plugin_view::{self, freq, line, Cache, Controls, VIEW};
+use crate::plugin_view::{self, freq, line, Controls, VIEW};
 use crate::{App, EchoBeat, EchoTap, PlotHandle, ScopeLive, ScopeView};
 
 /// How fast the shown levels fall back, dB per second: fast, so a reverb's
@@ -34,7 +35,6 @@ struct Setting {
 }
 
 thread_local! {
-    static VIEWS: Cache<Scope> = Cache::default();
     /// Time across the echoes when the drag of the first began: it is
     /// dragged against that, as the plot follows the time
     static HELD_SPAN: Cell<Option<f32>> = const { Cell::new(None) };
@@ -44,10 +44,12 @@ thread_local! {
     static MEASURED: RefCell<Option<(Setting, Vec<f32>)>> = const { RefCell::new(None) };
 }
 
-/// Show what the selected block does, if it has no EQ or level curve
-pub(crate) fn refresh(app: &App, state: &AppState) {
+/// Show what the selected block does, or hide it (`None`)
+pub(crate) fn refresh(app: &App, state: &AppState, shown: Option<(&Controls, &Scope)>) {
     let current = app.get_selected_scope();
-    let (mut view, taps, beats) = view(app, state).unwrap_or_default();
+    let (mut view, taps, beats) = shown
+        .map(|(controls, scope)| view(app, state, controls, scope))
+        .unwrap_or_default();
     view.echo_taps = plugin_view::in_place(&current.echo_taps, taps);
     view.echo_beats = plugin_view::in_place(&current.echo_beats, beats);
     if view != current {
@@ -145,12 +147,12 @@ fn seconds_at(x: f32, span: f32) -> f32 {
 }
 
 /// The view, the dry sound and echoes, and the beats behind them
-fn view(app: &App, state: &AppState) -> Option<(ScopeView, Vec<EchoTap>, Vec<EchoBeat>)> {
-    if app.get_selected_eq().shown || app.get_selected_dyn().shown {
-        return None;
-    }
-    let controls = Controls::of_selection(app, state)?;
-    let scope = controls.inferred(&VIEWS, view_infer::scope)?;
+fn view(
+    app: &App,
+    state: &AppState,
+    controls: &Controls,
+    scope: &Scope,
+) -> (ScopeView, Vec<EchoTap>, Vec<EchoBeat>) {
     let value = |symbol: &str| controls.value(symbol);
     let mut view = ScopeView {
         shown: true,
@@ -161,24 +163,24 @@ fn view(app: &App, state: &AppState) -> Option<(ScopeView, Vec<EchoTap>, Vec<Ech
         ScopeKind::Delay | ScopeKind::Reverb => view.right = "history".into(),
         ScopeKind::Drive => {
             view.right = "spectrum".into();
-            if let Some((path, summary)) = drawn_response(app, state, &controls) {
+            if let Some((path, summary)) = drawn_response(app, state, controls) {
                 view.response = path.into();
                 view.summary = summary.into();
             }
         }
         ScopeKind::Modulation | ScopeKind::Cabinet => view.right = "spectrum".into(),
     }
-    let Some(echoes) = scope.echoes else {
-        return Some((view, Vec::new(), Vec::new()));
+    let Some(echoes) = &scope.echoes else {
+        return (view, Vec::new(), Vec::new());
     };
-    let Some(layout) = Layout::of(&echoes, &value) else {
+    let Some(layout) = Layout::of(echoes, &value) else {
         view.summary = if echoes.synced(&value) {
             "tempo sync"
         } else {
             "no delay"
         }
         .into();
-        return Some((view, Vec::new(), Vec::new()));
+        return (view, Vec::new(), Vec::new());
     };
     let Layout { time, first, .. } = layout;
     view.left = "history".into();
@@ -218,7 +220,7 @@ fn view(app: &App, state: &AppState) -> Option<(ScopeView, Vec<EchoTap>, Vec<Ech
         if count == 1 { "" } else { "es" }
     )
     .into();
-    Some((view, taps, beats(state.tempo(), layout.span)))
+    (view, taps, beats(state.tempo(), layout.span))
 }
 
 /// The response of the selected block at its settings, as a line across the
@@ -302,29 +304,14 @@ fn ask(app: &App, state: &AppState, setting: Setting, values: Vec<(usize, f32)>)
     }
 }
 
-/// "720 Hz", "2.4 kHz"
-fn hertz(f: f32) -> String {
-    if f < 1000.0 {
-        format!("{f:.0} Hz")
-    } else {
-        format!("{:.1} kHz", f / 1000.0)
-    }
-}
-
 /// A delay's first echo dragged across to `x` (its time), or its second up
 /// and down to `y` (the feedback, against the first)
-pub(crate) fn drag(app: &App, state: &AppState, handle: &str, x: f32, y: f32) {
-    let Some(controls) = Controls::of_selection(app, state) else {
-        return;
-    };
-    let Some(echoes) = controls
-        .inferred(&VIEWS, view_infer::scope)
-        .and_then(|s| s.echoes)
-    else {
+pub(crate) fn drag(app: &App, controls: &Controls, scope: &Scope, handle: &str, x: f32, y: f32) {
+    let Some(echoes) = &scope.echoes else {
         return;
     };
     let value = |symbol: &str| controls.value(symbol);
-    let Some(layout) = Layout::of(&echoes, &value) else {
+    let Some(layout) = Layout::of(echoes, &value) else {
         return;
     };
     if handle == "time" {
@@ -345,15 +332,6 @@ pub(crate) fn drag(app: &App, state: &AppState, handle: &str, x: f32, y: f32) {
 /// The handle dragged was let go
 pub(crate) fn released() {
     HELD_SPAN.set(None);
-}
-
-/// "250 ms", "1.2 s"
-fn seconds(t: f32) -> String {
-    if t < 1.0 {
-        format!("{:.0} ms", t * 1000.0)
-    } else {
-        format!("{t:.1} s")
-    }
 }
 
 /// What went through, frame after frame
