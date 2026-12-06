@@ -367,14 +367,15 @@ impl EffectChainState {
         Some((block, mode))
     }
 
-    /// Set every parameter that follows the tempo to `bpm`, in the live
-    /// chain and in every scene (the tempo is the preset's, not a scene's:
-    /// recalling a scene must not bring an old tempo back); the commands for
-    /// the audio chain
+    /// Set every parameter that follows the tempo to its value at `bpm`
+    /// (`tempo_values` gives them per plugin URI), in the live chain and in
+    /// every scene (the tempo is the preset's, not a scene's: recalling a
+    /// scene must not bring an old tempo back); the commands for the audio
+    /// chain
     pub fn apply_tempo(
         &mut self,
         bpm: f32,
-        tempo_params: impl Fn(&str) -> Vec<usize>,
+        tempo_values: impl Fn(&str) -> Vec<(usize, f32)>,
     ) -> Vec<ChainCommand> {
         self.bpm = bpm;
         let plugins: Vec<(usize, String)> = self
@@ -389,12 +390,12 @@ impl EffectChainState {
             .collect();
         let mut commands = Vec::new();
         for (instance_id, uri) in plugins {
-            let indexes = tempo_params(&uri);
+            let tempo = tempo_values(&uri);
             for scene in self.scenes.iter_mut().flatten() {
                 if let Some(values) = scene.params.get_mut(&instance_id) {
-                    for index in &indexes {
-                        if let Some(value) = values.get_mut(*index) {
-                            *value = bpm;
+                    for &(index, value) in &tempo {
+                        if let Some(slot) = values.get_mut(index) {
+                            *slot = value;
                         }
                     }
                 }
@@ -402,14 +403,14 @@ impl EffectChainState {
             let Some(values) = self.params.get_mut(&instance_id) else {
                 continue;
             };
-            for index in indexes {
-                if let Some(value) = values.get_mut(index) {
-                    if *value != bpm {
-                        *value = bpm;
+            for (index, value) in tempo {
+                if let Some(slot) = values.get_mut(index) {
+                    if *slot != value {
+                        *slot = value;
                         commands.push(ChainCommand::SetParameter {
                             instance_id,
                             index,
-                            value: bpm,
+                            value,
                         });
                     }
                 }
@@ -520,17 +521,29 @@ mod tests {
     #[test]
     fn tempo_sets_bpm_parameters() {
         let mut chain = chain();
-        let commands = chain.apply_tempo(90.0, |uri| if uri == "urn:a" { vec![1] } else { vec![] });
+        let commands = chain.apply_tempo(90.0, |uri| {
+            if uri == "urn:a" {
+                vec![(1, 90.0)]
+            } else {
+                vec![]
+            }
+        });
         assert_eq!(commands.len(), 1);
         assert_eq!(chain.parameters(0), &[0.5, 90.0]);
         assert_eq!(chain.bpm, 90.0);
-        assert!(chain.apply_tempo(90.0, |_| vec![1]).is_empty());
+        assert!(chain.apply_tempo(90.0, |_| vec![(1, 90.0)]).is_empty());
     }
 
     #[test]
     fn scenes_follow_the_tempo() {
         let mut chain = chain();
-        let tempo = |uri: &str| if uri == "urn:a" { vec![1] } else { vec![] };
+        let tempo = |uri: &str| {
+            if uri == "urn:a" {
+                vec![(1, 90.0)]
+            } else {
+                vec![]
+            }
+        };
         chain.store_scene();
         chain.select_scene(1, SceneEdits::Discard).unwrap();
         chain.apply_tempo(90.0, tempo);

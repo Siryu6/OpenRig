@@ -1547,20 +1547,21 @@ impl AppState {
             .ok_or_else(|| anyhow!("Plugin not found: {}", uri))?;
         let mut values = info.default_parameters();
         let bpm = self.effect_chain.locked().bpm;
-        for index in info.tempo_parameters() {
+        for (index, tempo) in info.tempo_values(bpm) {
             if let Some(value) = values.get_mut(index) {
-                *value = bpm;
+                *value = tempo;
             }
         }
         Ok(values)
     }
 
-    /// Positions of the parameters of `uri` that follow the tempo
-    fn tempo_parameters(&self, uri: &str) -> Vec<usize> {
+    /// Positions and values at `bpm` of the parameters of `uri` that
+    /// follow the tempo
+    fn tempo_values(&self, uri: &str, bpm: f32) -> Vec<(usize, f32)> {
         self.lv2_host
             .scanner()
             .find_by_uri(uri)
-            .map(|info| info.tempo_parameters())
+            .map(|info| info.tempo_values(bpm))
             .unwrap_or_default()
     }
 
@@ -2120,7 +2121,7 @@ impl AppState {
         let mut chain = self.effect_chain.locked();
         if chain.bpm != bpm {
             self.send_command(ChainCommand::SetTempo { bpm });
-            for command in chain.apply_tempo(bpm, |uri| self.tempo_parameters(uri)) {
+            for command in chain.apply_tempo(bpm, |uri| self.tempo_values(uri, bpm)) {
                 self.send_command(command);
             }
             self.mark_dirty();
