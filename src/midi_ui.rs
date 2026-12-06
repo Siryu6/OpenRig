@@ -153,6 +153,9 @@ pub fn setup(
     );
     MIDI.with(|m| m.borrow_mut().timer = Some(timer));
 
+    // Without MIDI support there are no sessions to gate
+    #[cfg(not(feature = "midi"))]
+    drop(network);
     #[cfg(feature = "midi")]
     {
         let (weak, st) = (app.as_weak(), state.clone());
