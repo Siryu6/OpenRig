@@ -18,7 +18,10 @@ pub struct Preset {
     pub created_at: u64, // Unix timestamp
     pub modified_at: u64,
 
-    /// Plugin chain configuration
+    /// Flat plugin list of the first versions, read when there is no
+    /// `chain`. Written empty: older versions need the key, and use
+    /// `chain` when it is there.
+    #[serde(default)]
     pub plugins: Vec<PluginConfig>,
 
     /// Global settings

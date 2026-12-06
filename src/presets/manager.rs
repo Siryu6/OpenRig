@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use tracing::{debug, info};
 
-use super::snapshot::{PluginConfig, Preset};
+use super::snapshot::Preset;
 use super::store;
 
 /// Presets saved in a directory, one file each
@@ -45,19 +45,6 @@ impl PresetManager {
         self.files.insert(preset.id.clone(), path);
         self.presets.insert(preset.id.clone(), preset.clone());
         Ok(())
-    }
-
-    /// Create a preset from plugin configs and make it the current one
-    pub fn create_preset(
-        &mut self,
-        name: String,
-        plugins: Vec<PluginConfig>,
-        stereo_mode: bool,
-    ) -> Result<String> {
-        let mut preset = Preset::new(name);
-        preset.plugins = plugins;
-        preset.stereo_mode = stereo_mode;
-        self.add_preset(preset)
     }
 
     /// Save a new preset and make it the current one

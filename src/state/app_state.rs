@@ -18,7 +18,7 @@ use crate::plugins::scanner::{PluginInfo, PortInfo};
 use crate::plugins::{ChainCommand, ChainSpec, Lv2Host, SignalMap};
 use crate::presets::{
     BlockPreset, BlockPresets, PluginConfig, Preset, PresetChain, PresetManager, SavedMidiAssign,
-    SceneManager, SceneSnapshot, SymbolValues, DEFAULT_BPM,
+    SceneSnapshot, SetlistManager, SymbolValues, DEFAULT_BPM,
 };
 
 /// A setting a block can load (see [`AppState::block_settings`])
@@ -885,32 +885,6 @@ impl EffectChainState {
         state.store_scene_once();
         state
     }
-
-    /// Flat plugin list, kept in presets for compatibility
-    pub fn to_plugin_configs(&self, host: &Lv2Host) -> Vec<PluginConfig> {
-        self.plugins()
-            .into_iter()
-            .filter_map(|node| match node {
-                ChainNode::Plugin {
-                    instance_id,
-                    uri,
-                    enabled,
-                    ..
-                } => {
-                    let mut config = PluginConfig::new(
-                        uri.clone(),
-                        crate::plugins::lv2_host::plugin_name(host, uri),
-                    );
-                    config.bypassed = !enabled;
-                    for (index, value) in self.parameters(*instance_id).iter().enumerate() {
-                        config.set_parameter(index, *value);
-                    }
-                    Some(config)
-                }
-                _ => None,
-            })
-            .collect()
-    }
 }
 
 /// The chain and settings in use, restored at start-up
@@ -960,7 +934,7 @@ pub struct AppState {
     pub tuner: Arc<Mutex<Tuner>>,
     pub looper: Arc<Mutex<Looper>>,
     pub preset_manager: Arc<Mutex<PresetManager>>,
-    pub scene_manager: Arc<Mutex<SceneManager>>,
+    pub setlist_manager: Arc<Mutex<SetlistManager>>,
     audio: Mutex<AudioLink>,
     data_dir: PathBuf,
     /// Session changes so far, and when to save them
@@ -1080,6 +1054,7 @@ struct Session {
     chain: PresetChain,
     stereo_mode: bool,
     preset_id: Option<String>,
+    /// The open setlist (named from before setlists were called so)
     scene_id: Option<String>,
     #[serde(default)]
     live: LiveSettings,
@@ -1120,7 +1095,7 @@ impl AppState {
             tuner: Arc::new(Mutex::new(Tuner::new(48000.0))),
             looper: Arc::new(Mutex::new(Looper::new(48000.0))),
             preset_manager: Arc::new(Mutex::new(PresetManager::new(data_dir.join("presets"))?)),
-            scene_manager: Arc::new(Mutex::new(SceneManager::new(data_dir.join("scenes"))?)),
+            setlist_manager: Arc::new(Mutex::new(SetlistManager::new(data_dir.join("scenes"))?)),
             audio: Mutex::new(AudioLink::default()),
             session_file: crate::presets::BackgroundWriter::new(data_dir.join(SESSION_FILE)),
             data_dir,
@@ -1317,7 +1292,7 @@ impl AppState {
                 .locked()
                 .current_preset()
                 .map(|p| p.id.clone()),
-            scene_id: self.current_scene_id(),
+            scene_id: self.current_setlist_id(),
             live: self.live_settings(),
             midi: self.midi_settings(),
             light_theme: self.light_theme(),
@@ -1383,7 +1358,7 @@ impl AppState {
         }
         *self.midi.locked() = midi;
         if let Some(scene_id) = &session.scene_id {
-            if let Err(e) = self.load_scene(scene_id) {
+            if let Err(e) = self.load_setlist(scene_id) {
                 warn!(
                     id = %scene_id,
                     error = format_args!("{e:#}"),
@@ -2546,7 +2521,7 @@ impl AppState {
     /// Leave the current setlist (Program Change then addresses the preset
     /// list)
     pub fn close_setlist(&self) {
-        self.scene_manager.locked().close_scene();
+        self.setlist_manager.locked().close_setlist();
         self.mark_dirty();
     }
 
@@ -2565,10 +2540,10 @@ impl AppState {
             })
         };
         {
-            let scenes = self.scene_manager.locked();
-            if scenes.current_scene().is_some() {
-                let filled = scenes.playable_slots();
-                let at = scenes
+            let setlists = self.setlist_manager.locked();
+            if setlists.current_setlist().is_some() {
+                let filled = setlists.playable_slots();
+                let at = setlists
                     .active_slot()
                     .and_then(|s| filled.iter().position(|&f| f == s));
                 return next(filled.len(), at).map(|i| PresetStep::Slot(filled[i]));
@@ -2615,7 +2590,7 @@ impl AppState {
         // Lock order: presets, then scenes
         let mut presets = self.preset_manager.locked();
         presets.save_preset(&preset)?;
-        self.scene_manager.locked().refresh_preset(&preset);
+        self.setlist_manager.locked().refresh_preset(&preset);
         debug!(id = %preset.id, "Chain saved over the current preset");
         drop(presets);
         self.set_saved(self.chain());
@@ -2648,7 +2623,8 @@ impl AppState {
     /// Put the current chain into `preset`
     fn store_chain(&self, preset: &mut Preset) {
         let chain = self.chain();
-        preset.plugins = chain.to_plugin_configs(&self.lv2_host);
+        // The flat list of the first versions is read, no longer written
+        preset.plugins.clear();
         preset.stereo_mode = chain.stereo_mode;
         preset.chain = Some(chain.to_preset_chain(&self.lv2_host));
     }
@@ -2690,7 +2666,7 @@ impl AppState {
 
     pub fn delete_preset(&self, id: &str) -> Result<()> {
         self.preset_manager.locked().delete_preset(id)?;
-        self.scene_manager.locked().forget_preset(id)?;
+        self.setlist_manager.locked().forget_preset(id)?;
         self.mark_dirty();
         Ok(())
     }
@@ -2724,7 +2700,7 @@ impl AppState {
 
     /// Slot of the current setlist last switched to
     pub fn active_setlist_slot(&self) -> Option<usize> {
-        self.scene_manager.locked().active_slot()
+        self.setlist_manager.locked().active_slot()
     }
 
     pub fn current_preset_name(&self) -> String {
@@ -2737,28 +2713,30 @@ impl AppState {
 
     // === Scenes ===
 
-    pub fn create_scene(&self, name: String) -> Result<String> {
-        self.scene_manager.locked().create_scene(name)
+    pub fn create_setlist(&self, name: String) -> Result<String> {
+        self.setlist_manager.locked().create_setlist(name)
     }
 
     /// Make a scene current and preload all its presets in memory
-    pub fn load_scene(&self, scene_id: &str) -> Result<()> {
+    pub fn load_setlist(&self, setlist_id: &str) -> Result<()> {
         // Lock order: presets, then scenes
         let presets = self.preset_manager.locked();
-        self.scene_manager.locked().load_scene(scene_id, |id| {
-            presets
-                .get(id)
-                .cloned()
-                .ok_or_else(|| anyhow!("Preset not found: {}", id))
-        })?;
+        self.setlist_manager
+            .locked()
+            .load_setlist(setlist_id, |id| {
+                presets
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| anyhow!("Preset not found: {}", id))
+            })?;
         self.mark_dirty();
         Ok(())
     }
 
-    /// Switch to a slot of the current scene (presets are preloaded).
+    /// Switch to a slot of the open setlist (presets are preloaded).
     /// Returns false when the slot is empty.
-    pub fn switch_to_scene_slot(&self, slot: usize) -> Result<bool> {
-        let preset = self.scene_manager.locked().switch_to_slot(slot)?;
+    pub fn switch_to_setlist_slot(&self, slot: usize) -> Result<bool> {
+        let preset = self.setlist_manager.locked().switch_to_slot(slot)?;
         match preset {
             Some(preset) => {
                 // The preset becomes the current one, as when loaded by hand
@@ -2776,46 +2754,46 @@ impl AppState {
         }
     }
 
-    pub fn current_scene_id(&self) -> Option<String> {
-        self.scene_manager
+    pub fn current_setlist_id(&self) -> Option<String> {
+        self.setlist_manager
             .locked()
-            .current_scene()
+            .current_setlist()
             .map(|s| s.id.clone())
     }
 
-    /// Assign (or clear, with `None`) a slot of the current scene
-    pub fn set_current_scene_slot(&self, slot: usize, preset_id: Option<String>) -> Result<()> {
-        let scene_id = self
-            .current_scene_id()
-            .ok_or_else(|| anyhow!("No scene loaded"))?;
-        self.update_scene_slot(&scene_id, slot, preset_id)?;
+    /// Assign (or clear, with `None`) a slot of the open setlist
+    pub fn set_current_setlist_slot(&self, slot: usize, preset_id: Option<String>) -> Result<()> {
+        let setlist_id = self
+            .current_setlist_id()
+            .ok_or_else(|| anyhow!("No setlist open"))?;
+        self.update_setlist_slot(&setlist_id, slot, preset_id)?;
         // Reload so the new preset is preloaded
-        self.load_scene(&scene_id)
+        self.load_setlist(&setlist_id)
     }
 
-    pub fn update_scene_slot(
+    pub fn update_setlist_slot(
         &self,
-        scene_id: &str,
+        setlist_id: &str,
         slot: usize,
         preset_id: Option<String>,
     ) -> Result<()> {
-        self.scene_manager
+        self.setlist_manager
             .locked()
-            .update_scene_slot(scene_id, slot, preset_id)
+            .update_setlist_slot(setlist_id, slot, preset_id)
     }
 
-    pub fn list_scenes(&self) -> Vec<crate::presets::Scene> {
-        let manager = self.scene_manager.locked();
-        let mut scenes: Vec<_> = manager.list_scenes().into_iter().cloned().collect();
-        scenes.sort_by_key(|s| s.name.to_lowercase());
-        scenes
+    pub fn list_setlists(&self) -> Vec<crate::presets::Setlist> {
+        let manager = self.setlist_manager.locked();
+        let mut setlists: Vec<_> = manager.list_setlists().into_iter().cloned().collect();
+        setlists.sort_by_key(|s| s.name.to_lowercase());
+        setlists
     }
 
-    /// Ids and names of the setlists, in the order of `list_scenes`
-    pub fn scene_refs(&self) -> Vec<(String, String)> {
-        let manager = self.scene_manager.locked();
+    /// Ids and names of the setlists, in the order of `list_setlists`
+    pub fn setlist_refs(&self) -> Vec<(String, String)> {
+        let manager = self.setlist_manager.locked();
         let mut refs: Vec<_> = manager
-            .list_scenes()
+            .list_setlists()
             .into_iter()
             .map(|s| (s.id.clone(), s.name.clone()))
             .collect();
@@ -2823,8 +2801,8 @@ impl AppState {
         refs
     }
 
-    pub fn delete_scene(&self, scene_id: &str) -> Result<()> {
-        self.scene_manager.locked().delete_scene(scene_id)?;
+    pub fn delete_setlist(&self, setlist_id: &str) -> Result<()> {
+        self.setlist_manager.locked().delete_setlist(setlist_id)?;
         self.mark_dirty();
         Ok(())
     }
@@ -3496,6 +3474,17 @@ mod tests {
         state.set_parameter(od, 0, 0.9).unwrap();
         state.set_split_mix(split, 0.25).unwrap();
         let id = state.save_preset("Lead".into()).unwrap();
+        // The flat list of the first versions: still there for them, empty
+        let file = std::fs::read_dir(dir.join("presets"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(json["plugins"], serde_json::json!([]));
+        assert!(json["chain"].is_object());
 
         clear_chain(&state);
         assert_eq!(state.chain().nodes.len(), 0);
@@ -3941,11 +3930,11 @@ mod tests {
         let clean = state.save_preset("Clean".into()).unwrap();
         state.add_plugin(DELAY).unwrap();
         state.save_preset("Lead".into()).unwrap();
-        let scene = state.create_scene("Gig".into()).unwrap();
-        state.load_scene(&scene).unwrap();
-        state.set_current_scene_slot(0, Some(clean)).unwrap();
+        let scene = state.create_setlist("Gig".into()).unwrap();
+        state.load_setlist(&scene).unwrap();
+        state.set_current_setlist_slot(0, Some(clean)).unwrap();
 
-        assert!(state.switch_to_scene_slot(0).unwrap());
+        assert!(state.switch_to_setlist_slot(0).unwrap());
         assert_eq!(state.current_preset_name(), "Clean");
         assert_eq!(state.chain().plugins().len(), 1);
         let _ = std::fs::remove_dir_all(dir);
@@ -3955,10 +3944,10 @@ mod tests {
     fn saving_updates_the_current_preset_and_its_setlist_slot() {
         let (state, dir) = state();
         let clean = state.save_preset("Clean".into()).unwrap();
-        let scene = state.create_scene("Gig".into()).unwrap();
-        state.load_scene(&scene).unwrap();
+        let scene = state.create_setlist("Gig".into()).unwrap();
+        state.load_setlist(&scene).unwrap();
         state
-            .set_current_scene_slot(0, Some(clean.clone()))
+            .set_current_setlist_slot(0, Some(clean.clone()))
             .unwrap();
 
         state.add_plugin(OD).unwrap();
@@ -3966,7 +3955,7 @@ mod tests {
         assert_eq!(state.list_presets().len(), 1);
         // The setlist plays the new version, without reloading it
         state.add_plugin(DELAY).unwrap();
-        assert!(state.switch_to_scene_slot(0).unwrap());
+        assert!(state.switch_to_setlist_slot(0).unwrap());
         assert_eq!(state.chain().plugins().len(), 1);
 
         let restored = AppState::with_host(Arc::new(Lv2Host::demo()), dir.clone()).unwrap();
@@ -3980,20 +3969,20 @@ mod tests {
         let (state, dir) = state();
         let clean = state.save_preset("Clean".into()).unwrap();
         let lead = state.save_preset("Lead".into()).unwrap();
-        let scene = state.create_scene("Gig".into()).unwrap();
-        state.load_scene(&scene).unwrap();
+        let scene = state.create_setlist("Gig".into()).unwrap();
+        state.load_setlist(&scene).unwrap();
         state
-            .set_current_scene_slot(0, Some(clean.clone()))
+            .set_current_setlist_slot(0, Some(clean.clone()))
             .unwrap();
-        state.set_current_scene_slot(1, Some(lead)).unwrap();
-        assert!(state.switch_to_scene_slot(1).unwrap());
+        state.set_current_setlist_slot(1, Some(lead)).unwrap();
+        assert!(state.switch_to_setlist_slot(1).unwrap());
 
         state.delete_preset(&clean).unwrap();
         for step in [Step::Next, Step::Previous] {
             assert!(matches!(state.preset_step(step), Some(PresetStep::Slot(1))));
         }
         let restored = AppState::with_host(Arc::new(Lv2Host::demo()), dir.clone()).unwrap();
-        let slots = &restored.list_scenes()[0].preset_slots;
+        let slots = &restored.list_setlists()[0].preset_slots;
         assert_eq!(slots[0], None);
         let _ = std::fs::remove_dir_all(dir);
     }

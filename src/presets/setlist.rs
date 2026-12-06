@@ -7,20 +7,20 @@ use tracing::{debug, info, warn};
 
 use super::{store, Preset};
 
-/// Setlist (named Scene for file compatibility): up to 8 preset slots,
+/// Setlist: up to 8 preset slots,
 /// preloaded so that changing song is a crossfade with no disk access
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Scene {
+pub struct Setlist {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub description: String,
 
-    /// Preset IDs in this scene (max 8 for 8 footswitches)
+    /// Preset IDs in this setlist (max 8 for 8 footswitches)
     pub preset_slots: Vec<Option<String>>,
 }
 
-impl Scene {
+impl Setlist {
     pub fn new(name: String) -> Self {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
@@ -43,126 +43,128 @@ impl Scene {
     }
 }
 
-/// SceneManager - Manages scenes and handles preset preloading
-pub struct SceneManager {
-    scenes_dir: PathBuf,
-    scenes: HashMap<String, Scene>,
-    /// File each scene was loaded from or saved to
+/// The setlists, kept in the `scenes/` folder of the data directory (its
+/// name from before setlists were called so), with the presets of the
+/// open one preloaded
+pub struct SetlistManager {
+    dir: PathBuf,
+    setlists: HashMap<String, Setlist>,
+    /// File each setlist was loaded from or saved to
     files: HashMap<String, PathBuf>,
-    current_scene_id: Option<String>,
-    /// Slot last switched to in the current scene
+    current_setlist_id: Option<String>,
+    /// Slot last switched to in the current setlist
     active_slot: Option<usize>,
 
-    /// Preloaded preset states for active scene
+    /// Preloaded preset states for active setlist
     /// This allows instant switching without loading from disk
     preloaded_presets: HashMap<String, Preset>,
 }
 
-impl SceneManager {
-    /// Open (or create) a scenes directory and load its scenes
-    pub fn new(scenes_dir: impl Into<PathBuf>) -> Result<Self> {
-        let scenes_dir = scenes_dir.into();
+impl SetlistManager {
+    /// Open (or create) a setlists directory and load its setlists
+    pub fn new(dir: impl Into<PathBuf>) -> Result<Self> {
+        let dir = dir.into();
         let mut manager = Self {
-            scenes: HashMap::new(),
+            setlists: HashMap::new(),
             files: HashMap::new(),
-            current_scene_id: None,
+            current_setlist_id: None,
             active_slot: None,
             preloaded_presets: HashMap::new(),
-            scenes_dir,
+            dir,
         };
-        for (path, scene) in store::load_dir::<Scene>(&manager.scenes_dir)? {
-            manager.files.insert(scene.id.clone(), path);
-            manager.scenes.insert(scene.id.clone(), scene);
+        for (path, setlist) in store::load_dir::<Setlist>(&manager.dir)? {
+            manager.files.insert(setlist.id.clone(), path);
+            manager.setlists.insert(setlist.id.clone(), setlist);
         }
         info!(
-            count = manager.scenes.len(),
-            dir = %manager.scenes_dir.display(),
+            count = manager.setlists.len(),
+            dir = %manager.dir.display(),
             "Setlists loaded"
         );
         Ok(manager)
     }
 
-    /// Save a scene to disk (new or updated)
-    pub fn save_scene(&mut self, scene: &Scene) -> Result<()> {
-        let previous = self.files.get(&scene.id).map(PathBuf::as_path);
-        let path = store::save(&self.scenes_dir, &scene.id, scene, previous)?;
-        info!(name = %scene.name, path = %path.display(), "Setlist saved");
-        self.files.insert(scene.id.clone(), path);
-        self.scenes.insert(scene.id.clone(), scene.clone());
+    /// Save a setlist to disk (new or updated)
+    pub fn save_setlist(&mut self, setlist: &Setlist) -> Result<()> {
+        let previous = self.files.get(&setlist.id).map(PathBuf::as_path);
+        let path = store::save(&self.dir, &setlist.id, setlist, previous)?;
+        info!(name = %setlist.name, path = %path.display(), "Setlist saved");
+        self.files.insert(setlist.id.clone(), path);
+        self.setlists.insert(setlist.id.clone(), setlist.clone());
         Ok(())
     }
 
-    /// Create new scene
-    pub fn create_scene(&mut self, name: String) -> Result<String> {
-        let scene = Scene::new(name);
-        let id = scene.id.clone();
+    /// Create new setlist
+    pub fn create_setlist(&mut self, name: String) -> Result<String> {
+        let setlist = Setlist::new(name);
+        let id = setlist.id.clone();
 
-        self.save_scene(&scene)?;
+        self.save_setlist(&setlist)?;
 
         Ok(id)
     }
 
-    /// Delete scene
-    pub fn delete_scene(&mut self, id: &str) -> Result<()> {
-        let scene = self
-            .scenes
+    /// Delete setlist
+    pub fn delete_setlist(&mut self, id: &str) -> Result<()> {
+        let setlist = self
+            .setlists
             .get(id)
-            .ok_or_else(|| anyhow::anyhow!("Scene not found: {}", id))?;
+            .ok_or_else(|| anyhow::anyhow!("Setlist not found: {}", id))?;
 
-        let scene_name = scene.name.clone();
+        let name = setlist.name.clone();
         let path = self
             .files
             .get(id)
             .cloned()
-            .unwrap_or_else(|| store::file_for(&self.scenes_dir, id));
+            .unwrap_or_else(|| store::file_for(&self.dir, id));
         if path.exists() {
-            fs::remove_file(&path).context("Failed to delete scene file")?;
+            fs::remove_file(&path).context("Failed to delete setlist file")?;
         }
         self.files.remove(id);
 
-        self.scenes.remove(id);
+        self.setlists.remove(id);
 
-        if self.current_scene_id.as_ref() == Some(&id.to_string()) {
-            self.current_scene_id = None;
+        if self.current_setlist_id.as_ref() == Some(&id.to_string()) {
+            self.current_setlist_id = None;
             self.preloaded_presets.clear();
         }
 
-        info!(name = %scene_name, "Setlist deleted");
+        info!(name = %name, "Setlist deleted");
         Ok(())
     }
 
-    /// Get all scenes
-    pub fn list_scenes(&self) -> Vec<&Scene> {
-        self.scenes.values().collect()
+    /// Get all setlists
+    pub fn list_setlists(&self) -> Vec<&Setlist> {
+        self.setlists.values().collect()
     }
 
-    /// Get current scene
-    pub fn current_scene(&self) -> Option<&Scene> {
-        self.current_scene_id
+    /// Get current setlist
+    pub fn current_setlist(&self) -> Option<&Setlist> {
+        self.current_setlist_id
             .as_ref()
-            .and_then(|id| self.scenes.get(id))
+            .and_then(|id| self.setlists.get(id))
     }
 
-    /// Load scene and preload all its presets
-    /// This is the key feature: all presets in the scene are loaded into memory
-    pub fn load_scene(
+    /// Load setlist and preload all its presets
+    /// This is the key feature: all presets in the setlist are loaded into memory
+    pub fn load_setlist(
         &mut self,
         id: &str,
         preset_loader: impl Fn(&str) -> Result<Preset>,
     ) -> Result<()> {
-        let scene = self
-            .scenes
+        let setlist = self
+            .setlists
             .get(id)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Scene not found: {}", id))?;
+            .ok_or_else(|| anyhow::anyhow!("Setlist not found: {}", id))?;
 
-        debug!(name = %scene.name, slots = scene.preset_slots.len(), "Loading setlist");
+        debug!(name = %setlist.name, slots = setlist.preset_slots.len(), "Loading setlist");
 
-        // Preload all presets in the scene
+        // Preload all presets in the setlist
         self.preloaded_presets.clear();
         let mut loaded_count = 0;
 
-        for slot_preset_id in scene.preset_slots.iter().flatten() {
+        for slot_preset_id in setlist.preset_slots.iter().flatten() {
             match preset_loader(slot_preset_id) {
                 Ok(preset) => {
                     self.preloaded_presets.insert(preset.id.clone(), preset);
@@ -178,42 +180,42 @@ impl SceneManager {
             }
         }
 
-        self.current_scene_id = Some(id.to_string());
+        self.current_setlist_id = Some(id.to_string());
         self.active_slot = None;
 
         info!(
-            name = %scene.name,
+            name = %setlist.name,
             preloaded = loaded_count,
-            assigned = scene.preset_slots.iter().flatten().count(),
+            assigned = setlist.preset_slots.iter().flatten().count(),
             "Setlist loaded"
         );
 
         Ok(())
     }
 
-    /// Leave the current scene and free its preloaded presets
-    pub fn close_scene(&mut self) {
-        self.current_scene_id = None;
+    /// Leave the current setlist and free its preloaded presets
+    pub fn close_setlist(&mut self) {
+        self.current_setlist_id = None;
         self.active_slot = None;
         self.preloaded_presets.clear();
     }
 
-    /// Slot last switched to in the current scene
+    /// Slot last switched to in the current setlist
     pub fn active_slot(&self) -> Option<usize> {
         self.active_slot
     }
 
-    /// Switch to a preset slot in the current scene (instant, no disk I/O)
+    /// Switch to a preset slot in the current setlist (instant, no disk I/O)
     pub fn switch_to_slot(&mut self, slot: usize) -> Result<Option<Preset>> {
-        let scene = self
-            .current_scene()
-            .ok_or_else(|| anyhow::anyhow!("No scene loaded"))?;
+        let setlist = self
+            .current_setlist()
+            .ok_or_else(|| anyhow::anyhow!("No setlist loaded"))?;
 
-        if slot >= scene.preset_slots.len() {
+        if slot >= setlist.preset_slots.len() {
             return Err(anyhow::anyhow!("Slot {} out of range", slot));
         }
 
-        match scene.get_preset_slot(slot) {
+        match setlist.get_preset_slot(slot) {
             Some(preset_id) => {
                 let preset = self
                     .preloaded_presets
@@ -237,19 +239,19 @@ impl SceneManager {
         self.preloaded_presets.remove(id);
         // Empty its slots in every setlist, so Next / Previous never land
         // on it
-        let mut changed: Vec<Scene> = self
-            .scenes
+        let mut changed: Vec<Setlist> = self
+            .setlists
             .values()
             .filter(|s| s.preset_slots.iter().flatten().any(|p| p == id))
             .cloned()
             .collect();
-        for scene in &mut changed {
-            for slot in &mut scene.preset_slots {
+        for setlist in &mut changed {
+            for slot in &mut setlist.preset_slots {
                 if slot.as_deref() == Some(id) {
                     *slot = None;
                 }
             }
-            self.save_scene(scene)?;
+            self.save_setlist(setlist)?;
         }
         Ok(())
     }
@@ -264,10 +266,10 @@ impl SceneManager {
     /// Slots of the current setlist that can be played: assigned to a
     /// preset that is loaded
     pub fn playable_slots(&self) -> Vec<usize> {
-        let Some(scene) = self.current_scene() else {
+        let Some(setlist) = self.current_setlist() else {
             return Vec::new();
         };
-        scene
+        setlist
             .preset_slots
             .iter()
             .enumerate()
@@ -279,21 +281,21 @@ impl SceneManager {
             .collect()
     }
 
-    /// Update scene slot
-    pub fn update_scene_slot(
+    /// Update setlist slot
+    pub fn update_setlist_slot(
         &mut self,
-        scene_id: &str,
+        setlist_id: &str,
         slot: usize,
         preset_id: Option<String>,
     ) -> Result<()> {
-        let mut scene = self
-            .scenes
-            .get(scene_id)
+        let mut setlist = self
+            .setlists
+            .get(setlist_id)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Scene not found: {}", scene_id))?;
+            .ok_or_else(|| anyhow::anyhow!("Setlist not found: {}", setlist_id))?;
 
-        scene.set_preset_slot(slot, preset_id)?;
-        self.save_scene(&scene)?;
+        setlist.set_preset_slot(slot, preset_id)?;
+        self.save_setlist(&setlist)?;
 
         Ok(())
     }
