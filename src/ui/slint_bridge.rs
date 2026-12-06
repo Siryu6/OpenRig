@@ -360,9 +360,9 @@ pub fn preset_views(state: &AppState) -> Vec<PresetView> {
         .collect()
 }
 
-pub fn scene_views(state: &AppState) -> Vec<SceneView> {
+pub fn setlist_views(state: &AppState) -> Vec<SceneView> {
     state
-        .list_scenes()
+        .list_setlists()
         .into_iter()
         .map(|s| SceneView {
             preset_count: s.preset_slots.iter().flatten().count(),
@@ -373,12 +373,12 @@ pub fn scene_views(state: &AppState) -> Vec<SceneView> {
         .collect()
 }
 
-/// Slots of the current scene (empty if no scene is loaded)
-pub fn scene_slot_views(state: &AppState) -> Vec<SceneSlotView> {
+/// Slots of the open setlist (empty if no setlist is open)
+pub fn setlist_slot_views(state: &AppState) -> Vec<SceneSlotView> {
     let (slots, active) = {
-        let scenes = state.scene_manager.locked();
-        match scenes.current_scene() {
-            Some(scene) => (scene.preset_slots.clone(), scenes.active_slot()),
+        let setlists = state.setlist_manager.locked();
+        match setlists.current_setlist() {
+            Some(setlist) => (setlist.preset_slots.clone(), setlists.active_slot()),
             None => return Vec::new(),
         }
     };

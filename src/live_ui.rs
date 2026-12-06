@@ -476,7 +476,7 @@ pub fn refresh(app: &App, state: &AppState) {
                 }
             })
             .collect(),
-        FootswitchMode::Setlist => views::scene_slot_views(state)
+        FootswitchMode::Setlist => views::setlist_slot_views(state)
             .into_iter()
             .take(SCENE_COUNT)
             .map(|s| LiveTile {

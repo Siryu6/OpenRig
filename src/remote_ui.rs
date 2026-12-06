@@ -569,9 +569,9 @@ fn run(app: &App, state: &AppState, command: Command) {
 fn build_snapshot(app: &App, state: &AppState, editor: bool) -> Snapshot {
     let chain = state.chain();
     let current = state.current_preset_id();
-    let setlist = state.current_scene_id().map(|id| {
+    let setlist = state.current_setlist_id().map(|id| {
         let name = state
-            .scene_refs()
+            .setlist_refs()
             .into_iter()
             .find(|(scene, _)| *scene == id)
             .map(|(_, name)| name)
@@ -579,7 +579,7 @@ fn build_snapshot(app: &App, state: &AppState, editor: bool) -> Snapshot {
         Setlist {
             id,
             name,
-            slots: views::scene_slot_views(state)
+            slots: views::setlist_slot_views(state)
                 .into_iter()
                 .map(|s| SetlistSlot {
                     slot: s.slot,

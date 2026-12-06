@@ -241,19 +241,19 @@ fn on_message(app: &App, state: &AppState, message: MidiMessage) {
         MidiAction::Program(n) => program(app, state, usize::from(n)),
         MidiAction::BankMsb(group) => MIDI.with(|m| m.borrow_mut().group = usize::from(group)),
         MidiAction::Bank(0) => {
-            if state.current_scene_id().is_some() {
+            if state.current_setlist_id().is_some() {
                 state.close_setlist();
-                crate::refresh_scenes(app, state);
+                crate::refresh_setlists(app, state);
             }
         }
         MidiAction::Bank(n) => match usize::from(n)
             .checked_sub(1)
-            .and_then(|i| state.list_scenes().into_iter().nth(i))
+            .and_then(|i| state.list_setlists().into_iter().nth(i))
         {
             Some(setlist) => {
-                if state.current_scene_id().as_ref() != Some(&setlist.id) {
-                    report(app, state.load_scene(&setlist.id));
-                    crate::refresh_scenes(app, state);
+                if state.current_setlist_id().as_ref() != Some(&setlist.id) {
+                    report(app, state.load_setlist(&setlist.id));
+                    crate::refresh_setlists(app, state);
                 }
             }
             None => show_status(app, format!("No setlist {}", n).into()),
@@ -340,7 +340,7 @@ fn navigate_button(app: &App, down: bool) {
 /// would restart the tails).
 #[cfg(feature = "midi")]
 fn program(app: &App, state: &AppState, n: usize) {
-    if state.current_scene_id().is_some() {
+    if state.current_setlist_id().is_some() {
         if state.active_setlist_slot() != Some(n) {
             crate::setlist_slot(app, state, n);
         }

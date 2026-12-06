@@ -3,7 +3,18 @@
 use std::fs;
 
 // Import necessary types from the main crate
-use pedalboard::presets::{PluginConfig, PresetManager, SceneManager};
+use pedalboard::presets::{PluginConfig, Preset, PresetManager, SetlistManager};
+
+/// A preset in the format of the first versions: a flat plugin list, no chain
+fn add_flat_preset(
+    manager: &mut PresetManager,
+    name: &str,
+    plugins: Vec<PluginConfig>,
+) -> anyhow::Result<String> {
+    let mut preset = Preset::new(name.to_string());
+    preset.plugins = plugins;
+    manager.add_preset(preset)
+}
 
 #[test]
 fn test_preset_creation_and_persistence() {
@@ -33,9 +44,8 @@ fn test_preset_creation_and_persistence() {
     ];
 
     // Save the preset
-    let preset_id = manager
-        .create_preset("Test Preset".to_string(), plugins, false)
-        .expect("Failed to create preset");
+    let preset_id =
+        add_flat_preset(&mut manager, "Test Preset", plugins).expect("Failed to create preset");
 
     // Verify UUID format (should be 36 chars with dashes)
     assert_eq!(preset_id.len(), 36, "UUID should be 36 characters");
@@ -115,45 +125,44 @@ fn test_setlist_system() {
     let mut preset_manager =
         PresetManager::new(&presets_dir).expect("Failed to create preset manager");
 
-    let preset1_id = preset_manager
-        .create_preset(
-            "Clean Tone".to_string(),
-            vec![PluginConfig::new(
-                "plugin1".to_string(),
-                "Reverb".to_string(),
-            )],
-            false,
-        )
-        .expect("Failed to create preset 1");
+    let preset1_id = add_flat_preset(
+        &mut preset_manager,
+        "Clean Tone",
+        vec![PluginConfig::new(
+            "plugin1".to_string(),
+            "Reverb".to_string(),
+        )],
+    )
+    .expect("Failed to create preset 1");
 
-    let preset2_id = preset_manager
-        .create_preset(
+    let preset2_id = add_flat_preset(
+        &mut preset_manager,
+        "Distortion",
+        vec![PluginConfig::new(
+            "plugin2".to_string(),
             "Distortion".to_string(),
-            vec![PluginConfig::new(
-                "plugin2".to_string(),
-                "Distortion".to_string(),
-            )],
-            false,
-        )
-        .expect("Failed to create preset 2");
+        )],
+    )
+    .expect("Failed to create preset 2");
 
     // Create scene manager
-    let mut scene_manager = SceneManager::new(&scenes_dir).expect("Failed to create scene manager");
+    let mut setlist_manager =
+        SetlistManager::new(&scenes_dir).expect("Failed to create scene manager");
 
     // Create a scene
-    let scene_id = scene_manager
-        .create_scene("Live Set 1".to_string())
+    let scene_id = setlist_manager
+        .create_setlist("Live Set 1".to_string())
         .expect("Failed to create scene");
 
     assert_eq!(scene_id.len(), 36, "Scene ID should be a UUID");
 
     // Assign presets to scene slots
-    scene_manager
-        .update_scene_slot(&scene_id, 0, Some(preset1_id.clone()))
+    setlist_manager
+        .update_setlist_slot(&scene_id, 0, Some(preset1_id.clone()))
         .expect("Failed to update slot 0");
 
-    scene_manager
-        .update_scene_slot(&scene_id, 1, Some(preset2_id.clone()))
+    setlist_manager
+        .update_setlist_slot(&scene_id, 1, Some(preset2_id.clone()))
         .expect("Failed to update slot 1");
 
     // Verify scene file was created
@@ -177,12 +186,12 @@ fn test_setlist_system() {
             .ok_or_else(|| anyhow::anyhow!("Preset not found"))
     };
 
-    scene_manager
-        .load_scene(&scene_id, preset_loader)
+    setlist_manager
+        .load_setlist(&scene_id, preset_loader)
         .expect("Failed to load scene");
 
     // Test instant switching between slots
-    let preset_from_slot_0 = scene_manager
+    let preset_from_slot_0 = setlist_manager
         .switch_to_slot(0)
         .expect("Failed to switch to slot 0")
         .expect("Slot 0 should have a preset");
@@ -190,7 +199,7 @@ fn test_setlist_system() {
     assert_eq!(preset_from_slot_0.id, preset1_id);
     assert_eq!(preset_from_slot_0.name, "Clean Tone");
 
-    let preset_from_slot_1 = scene_manager
+    let preset_from_slot_1 = setlist_manager
         .switch_to_slot(1)
         .expect("Failed to switch to slot 1")
         .expect("Slot 1 should have a preset");
@@ -199,7 +208,7 @@ fn test_setlist_system() {
     assert_eq!(preset_from_slot_1.name, "Distortion");
 
     // Test switching to empty slot
-    let empty_slot = scene_manager
+    let empty_slot = setlist_manager
         .switch_to_slot(2)
         .expect("Failed to switch to slot 2");
     assert!(empty_slot.is_none(), "Slot 2 should be empty");
