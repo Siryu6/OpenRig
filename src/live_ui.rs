@@ -230,6 +230,7 @@ pub(crate) fn action(app: &App, state: &AppState, slot: usize) {
 
 /// CC 49–56: a momentary stomp switch is down while the value is high, up
 /// when it goes low; any value presses the other switches
+#[cfg(feature = "midi")]
 pub(crate) fn midi_switch(app: &App, state: &AppState, slot: usize, high: bool) {
     let momentary = state.live_settings().mode == FootswitchMode::Stomp
         && state.stomp(slot).is_some_and(|(_, mode)| mode.momentary);
