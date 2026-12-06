@@ -14,7 +14,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use pedalboard::plugins::scanner::{PluginInfo, PortInfo};
 use pedalboard::state::AppState;
 
-use crate::{block_uri, dynamics_ui, eq_ui, id, model, scope_ui, step_ui, App, PlotEvents};
+use crate::{dynamics_ui, eq_ui, id, model, scope_ui, step_ui, App, PlotEvents};
 
 /// Path coordinates: a plot is VIEW high and VIEW × its aspect wide (a Path
 /// keeps the proportions of its box)
@@ -55,7 +55,7 @@ pub(crate) struct Controls {
 impl Controls {
     pub fn of_selection(app: &App, state: &AppState) -> Option<Self> {
         let instance_id = id(app.get_selected_instance_id())?;
-        let uri = block_uri(&state.chain(), instance_id)?;
+        let uri = state.plugin_uri(instance_id)?;
         let info = state.lv2_host.scanner().find_by_uri(&uri)?.clone();
         let ports = info
             .control_inputs()

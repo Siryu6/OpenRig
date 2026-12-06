@@ -511,7 +511,7 @@ fn apply(app: &App, state: &AppState, command: Command) {
 
 /// The block `block` still is plugin `uri` (no preset loaded meanwhile)
 fn same_block(state: &AppState, block: usize, uri: &str) -> bool {
-    crate::block_uri(&state.chain(), block).is_some_and(|u| u == uri)
+    state.plugin_uri(block).is_some_and(|u| u == uri)
 }
 
 fn run(app: &App, state: &AppState, command: Command) {
@@ -571,10 +571,10 @@ fn build_snapshot(app: &App, state: &AppState, editor: bool) -> Snapshot {
     let current = state.current_preset_id();
     let setlist = state.current_scene_id().map(|id| {
         let name = state
-            .list_scenes()
+            .scene_refs()
             .into_iter()
-            .find(|s| s.id == id)
-            .map(|s| s.name)
+            .find(|(scene, _)| *scene == id)
+            .map(|(_, name)| name)
             .unwrap_or_default();
         Setlist {
             id,
@@ -648,12 +648,9 @@ fn build_snapshot(app: &App, state: &AppState, editor: bool) -> Snapshot {
             name: state.current_preset_name(),
         }),
         presets: state
-            .list_presets()
+            .preset_refs()
             .into_iter()
-            .map(|p| PresetRef {
-                id: p.id,
-                name: p.name,
-            })
+            .map(|(id, name)| PresetRef { id, name })
             .collect(),
         setlist,
         scenes: (0..SCENE_COUNT)

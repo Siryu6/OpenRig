@@ -13,7 +13,6 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use slint::{ComponentHandle, Image, Model as _, Rgba8Pixel, SharedPixelBuffer, SharedString};
 use tracing::{debug, error, warn};
 
-use pedalboard::audio::ChainNode;
 use pedalboard::plugins::scanner::{self, FileBlock, FileKind};
 use pedalboard::state::AppState;
 use pedalboard::tone3000::images;
@@ -900,13 +899,9 @@ fn setup_library(app: &App, shared: &Arc<Shared>) {
     let state = shared.clone();
     app.on_t3k_open(move |target_id| {
         let Some(app) = weak.upgrade() else { return };
-        let uri =
-            usize::try_from(target_id)
-                .ok()
-                .and_then(|id| match state.state.chain().find(id) {
-                    Some(ChainNode::Plugin { uri, .. }) => Some(uri.clone()),
-                    _ => None,
-                });
+        let uri = usize::try_from(target_id)
+            .ok()
+            .and_then(|id| state.state.plugin_uri(id));
         let block = uri.as_deref().and_then(scanner::file_block);
         let filters = gear_filters(block);
         app.set_t3k_gear_ids(model(

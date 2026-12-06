@@ -980,7 +980,7 @@ pub struct AppState {
     session_file: crate::presets::BackgroundWriter,
     /// Tones already read, by block and directory, with the time their
     /// folder last changed (the rack shows them at every refresh)
-    packs: Mutex<HashMap<(String, PathBuf), CachedPack>>,
+    packs: crate::sync::MtimeCache<(String, PathBuf), ModelPack>,
     live: Mutex<LiveSettings>,
     midi: Mutex<MidiSettings>,
     tap: Mutex<TapTempo>,
@@ -1074,9 +1074,6 @@ fn yes() -> bool {
     true
 }
 
-/// A tone read from disk, with the last change time of its folder
-type CachedPack = (Option<std::time::SystemTime>, ModelPack);
-
 /// Chain saved on exit and restored at startup
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Session {
@@ -1133,7 +1130,7 @@ impl AppState {
             loads: AtomicU64::new(0),
             saved: Mutex::default(),
             edits: Mutex::default(),
-            packs: Mutex::default(),
+            packs: Default::default(),
             live: Mutex::default(),
             midi: Mutex::default(),
             tap: Mutex::default(),
@@ -1276,26 +1273,22 @@ impl AppState {
             let root = self.models_dir();
             // A file added or removed, or tone.json rewritten, changes one
             // of these times
-            let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            let modified = crate::sync::modified;
             let changed =
                 modified(&root.join(&dir)).max(modified(&root.join(&dir).join("tone.json")));
-            let key = (uri.to_string(), dir.clone());
-            if let Some((time, pack)) = self.packs.locked().get(&key) {
-                if changed.is_some() && *time == changed {
-                    return Some(pack.clone());
-                }
-            }
-            let mut files: Vec<String> = std::fs::read_dir(root.join(&dir))
-                .ok()?
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_file() && crate::plugins::scanner::accepts_file(uri, p))
-                .filter_map(|p| Some(portable(&dir.join(p.file_name()?))))
-                .collect();
-            files.sort_by_key(|f| f.to_lowercase());
-            let pack = ModelPack::new(&root, &dir, files);
-            self.packs.locked().insert(key, (changed, pack.clone()));
-            return Some(pack);
+            return self
+                .packs
+                .get_or((uri.to_string(), dir.clone()), changed, || {
+                    let mut files: Vec<String> = std::fs::read_dir(root.join(&dir))
+                        .ok()?
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| p.is_file() && crate::plugins::scanner::accepts_file(uri, p))
+                        .filter_map(|p| Some(portable(&dir.join(p.file_name()?))))
+                        .collect();
+                    files.sort_by_key(|f| f.to_lowercase());
+                    Some(ModelPack::new(&root, &dir, files))
+                });
         };
         Some(ModelPack::new(&self.models_dir(), &dir, files))
     }
@@ -1804,11 +1797,17 @@ impl AppState {
     // === Block settings: saved by the user, or shipped by the plugin ===
 
     /// URI of the plugin of block `instance_id`
-    fn block_uri(&self, instance_id: usize) -> Result<String> {
-        match self.effect_chain.locked().find(instance_id) {
-            Some(ChainNode::Plugin { uri, .. }) => Ok(uri.clone()),
-            _ => Err(anyhow!("Plugin {} not found", instance_id)),
+    /// URI of the plugin block `instance_id`, without cloning the chain
+    pub fn plugin_uri(&self, instance_id: usize) -> Option<String> {
+        match self.effect_chain.locked().find(instance_id)? {
+            ChainNode::Plugin { uri, .. } => Some(uri.clone()),
+            ChainNode::Split { .. } => None,
         }
+    }
+
+    fn block_uri(&self, instance_id: usize) -> Result<String> {
+        self.plugin_uri(instance_id)
+            .ok_or_else(|| anyhow!("Plugin {} not found", instance_id))
     }
 
     /// Settings block `instance_id` can load, by position: the ones saved
@@ -2575,10 +2574,12 @@ impl AppState {
                 return next(filled.len(), at).map(|i| PresetStep::Slot(filled[i]));
             }
         }
-        let presets = self.list_presets();
+        let presets = self.preset_refs();
         let current = self.current_preset_id();
-        let at = presets.iter().position(|p| Some(&p.id) == current.as_ref());
-        next(presets.len(), at).map(|i| PresetStep::Preset(presets[i].id.clone()))
+        let at = presets
+            .iter()
+            .position(|(id, _)| Some(id) == current.as_ref());
+        next(presets.len(), at).map(|i| PresetStep::Preset(presets[i].0.clone()))
     }
 
     // === Presets ===
@@ -2701,6 +2702,19 @@ impl AppState {
         presets
     }
 
+    /// Ids and names of the presets, in the order of `list_presets`,
+    /// without cloning their chains
+    pub fn preset_refs(&self) -> Vec<(String, String)> {
+        let manager = self.preset_manager.locked();
+        let mut refs: Vec<_> = manager
+            .list_presets()
+            .into_iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        refs.sort_by_key(|(_, name)| name.to_lowercase());
+        refs
+    }
+
     pub fn current_preset_id(&self) -> Option<String> {
         self.preset_manager
             .locked()
@@ -2795,6 +2809,18 @@ impl AppState {
         let mut scenes: Vec<_> = manager.list_scenes().into_iter().cloned().collect();
         scenes.sort_by_key(|s| s.name.to_lowercase());
         scenes
+    }
+
+    /// Ids and names of the setlists, in the order of `list_scenes`
+    pub fn scene_refs(&self) -> Vec<(String, String)> {
+        let manager = self.scene_manager.locked();
+        let mut refs: Vec<_> = manager
+            .list_scenes()
+            .into_iter()
+            .map(|s| (s.id.clone(), s.name.clone()))
+            .collect();
+        refs.sort_by_key(|(_, name)| name.to_lowercase());
+        refs
     }
 
     pub fn delete_scene(&self, scene_id: &str) -> Result<()> {
