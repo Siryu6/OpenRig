@@ -280,26 +280,14 @@ pub fn check(app_version: &str, system: Option<&System>) -> Result<Check> {
     Ok(Check { release, plan })
 }
 
-fn agent(body_timeout: Duration) -> ureq::Agent {
-    crate::https::agent_config()
-        // A test server set by the system may be plain HTTP
-        .https_only(std::env::var_os(URL_ENV).is_none())
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_response(Some(Duration::from_secs(20)))
-        .timeout_recv_body(Some(body_timeout))
-        .http_status_as_error(false)
-        .user_agent(concat!("openrig/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
-}
-
 fn get(url: &str) -> Result<ureq::http::Response<ureq::Body>> {
     fetch(url, Duration::from_secs(20))
 }
 
 fn fetch(url: &str, body_timeout: Duration) -> Result<ureq::http::Response<ureq::Body>> {
-    let response = agent(body_timeout)
-        .get(url)
+    // A test server set by the system may be plain HTTP
+    let agent = crate::https::agent(std::env::var_os(URL_ENV).is_none());
+    let response = crate::https::body_timeout(agent.get(url), body_timeout)
         .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| anyhow!("Cannot reach GitHub: {e}"))?;

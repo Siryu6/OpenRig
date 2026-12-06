@@ -14,6 +14,7 @@ use tracing::{info, warn};
 use pedalboard::backup::{self, Manifest, Options, Part};
 use pedalboard::drives::{self, Drive, Note};
 use pedalboard::state::{data_dir, AppState};
+use pedalboard::ui::text::{self, plural};
 
 use crate::{
     drives_ui, model, show_status, spawn, ui, App, Backup, BackupFile, BackupPart, Drives,
@@ -53,22 +54,9 @@ fn read(path: &Path) -> Result<Manifest, String> {
         })
 }
 
+/// When a backup was made, in local time ("06/11/2026 18:30")
 fn local_time(rfc3339: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .map(|t| {
-            t.with_timezone(&chrono::Local)
-                .format("%d/%m/%Y %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|_| rfc3339.to_string())
-}
-
-fn plural(n: usize, word: &str) -> String {
-    if n == 1 {
-        format!("1 {word}")
-    } else {
-        format!("{n} {word}s")
-    }
+    text::from_rfc3339(rfc3339).map_or_else(|| rfc3339.to_string(), text::date_time)
 }
 
 fn file_row(found: &Found) -> BackupFile {
@@ -87,7 +75,7 @@ fn file_row(found: &Found) -> BackupFile {
             detail: format!(
                 "OpenRig {} · {} · {}",
                 m.app_version,
-                backup::human_size(std::fs::metadata(&found.path).map_or(m.bytes, |x| x.len())),
+                text::size(std::fs::metadata(&found.path).map_or(m.bytes, |x| x.len())),
                 place
             )
             .into(),
@@ -135,8 +123,8 @@ fn scan(data: &Path) -> Scan {
     let (models, plugins) = backup::sizes(data);
     let large = format!(
         "Models {}, plugins {}",
-        backup::human_size(models),
-        backup::human_size(plugins)
+        text::size(models),
+        text::size(plugins)
     );
     let (manifest, _) = backup::plan(data, Options::default());
     let mut only_here = Vec::new();
@@ -414,7 +402,7 @@ fn back_up(app: &App, state: &Arc<AppState>) {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    let size = backup::human_size(size);
+                    let size = text::size(size);
                     let mut note = Note::default();
                     match &drive {
                         Some(d) => {

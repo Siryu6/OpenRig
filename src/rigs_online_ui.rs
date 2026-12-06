@@ -24,6 +24,7 @@ use pedalboard::rigs::online::{
     Query, Summary,
 };
 use pedalboard::state::{data_dir, AppState};
+use pedalboard::ui::text::{self, plural};
 
 use crate::{model, show_status, spawn, ui, App, OnlineDep, OnlineRig, Rigs, RigsOnline};
 
@@ -366,11 +367,7 @@ fn shown(app: &App, generation: u64, tab: i32, result: Result<RigPage, ApiError>
         p.rigs.extend(page.items);
     });
     online.set_has_more(more);
-    online.set_count(if total == 1 {
-        "1 rig".into()
-    } else {
-        format!("{total} rigs").into()
-    });
+    online.set_count(plural(total, "rig").into());
     refresh_cards(app);
 }
 
@@ -392,13 +389,6 @@ fn refresh_cards(app: &App) {
             favourite,
             ..detail
         });
-    }
-}
-
-fn plural(n: impl Into<i64>, word: &str) -> String {
-    match n.into() {
-        1 => format!("1 {word}"),
-        n => format!("{n} {word}s"),
     }
 }
 
@@ -553,12 +543,8 @@ fn show_detail(app: &App, detail: &Detail, here: &[bool]) {
         .iter()
         .take(5)
         .map(|v| {
-            let date = chrono::DateTime::from_timestamp(v.created_at, 0)
-                .map(|d| {
-                    d.with_timezone(&chrono::Local)
-                        .format(" (%d/%m/%Y)")
-                        .to_string()
-                })
+            let date = text::from_timestamp(v.created_at)
+                .map(|d| format!(" ({})", text::date(d)))
                 .unwrap_or_default();
             if v.changelog.trim().is_empty() {
                 format!("v{}{date}", v.version)
@@ -1025,12 +1011,8 @@ fn show_board(app: &App) {
 fn sent_when(at: u64) -> String {
     i64::try_from(at)
         .ok()
-        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-        .map(|d| {
-            d.with_timezone(&chrono::Local)
-                .format("Sent on %-d %b at %H:%M")
-                .to_string()
-        })
+        .and_then(text::from_timestamp)
+        .map(|d| d.format("Sent on %-d %b at %H:%M").to_string())
         .unwrap_or_default()
 }
 

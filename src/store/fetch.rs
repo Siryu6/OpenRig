@@ -13,22 +13,10 @@ use std::time::Duration;
 /// A download slower than this on average is given up
 const MIN_RATE: u64 = 16 * 1024;
 
-fn agent(body_timeout: Duration) -> ureq::Agent {
-    crate::https::agent_config()
-        // A catalog set by the owner (OPENRIG_CATALOG_URL) may be plain HTTP
-        .https_only(std::env::var_os(super::URL_ENV).is_none())
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_response(Some(Duration::from_secs(20)))
-        .timeout_recv_body(Some(body_timeout))
-        .http_status_as_error(false)
-        .user_agent(concat!("openrig/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
-}
-
 fn open(url: &str, body_timeout: Duration) -> Result<ureq::Body> {
-    let response = agent(body_timeout)
-        .get(url)
+    // A catalog set by the owner (OPENRIG_CATALOG_URL) may be plain HTTP
+    let agent = crate::https::agent(std::env::var_os(super::URL_ENV).is_none());
+    let response = crate::https::body_timeout(agent.get(url), body_timeout)
         .call()
         .map_err(|e| anyhow!("Cannot reach the plugin store: {e}"))?;
     match response.status().as_u16() {
@@ -41,16 +29,8 @@ fn open(url: &str, body_timeout: Duration) -> Result<ureq::Body> {
 
 /// A small file (index, signature, picture), at most `max` bytes
 pub fn get(url: &str, max: u64) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    open(url, Duration::from_secs(30))?
-        .into_reader()
-        .take(max.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .context("Download interrupted")?;
-    if bytes.len() as u64 > max {
-        bail!("Unexpectedly large file: {url}");
-    }
-    Ok(bytes)
+    let mut body = open(url, Duration::from_secs(30))?;
+    crate::https::read_bounded(&mut body, max).with_context(|| format!("Cannot download {url}"))
 }
 
 /// Download `url` to `path`, checking its size and SHA-256; `progress`

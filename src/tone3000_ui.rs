@@ -4,6 +4,7 @@
 //! creators.
 
 use pedalboard::sync::{CondvarExt, MutexExt};
+use pedalboard::ui::text::plural;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -541,17 +542,9 @@ pub fn setup(app: &App, state: &Arc<AppState>) {
 fn tone_detail(tone: &Tone) -> String {
     if tone.format == "ir" {
         let count = tone.irs_count.max(tone.models_count);
-        return if count == 1 {
-            "1 IR".into()
-        } else {
-            format!("{count} IRs")
-        };
+        return plural(count, "IR");
     }
-    let count = if tone.models_count == 1 {
-        "1 model".to_string()
-    } else {
-        format!("{} models", tone.models_count)
-    };
+    let count = plural(tone.models_count, "model");
     let a1 = tone.a1_models_count + tone.custom_models_count > 0;
     let a2 = tone.a2_models_count > 0;
     match (a1, a2) {
@@ -856,11 +849,10 @@ fn download_worker(weak: slint::Weak<App>, shared: Arc<Shared>) {
 
 /// What to tell once the queue is empty
 fn download_summary(downloads: &Downloads) -> Option<String> {
-    let plural = |n: usize| if n == 1 { "" } else { "s" };
     let done = downloads.done;
     match (done, downloads.failed, &downloads.last_error) {
         (0, 0, _) => None,
-        (n, 0, _) => Some(format!("Downloaded {n} model{}", plural(n))),
+        (n, 0, _) => Some(format!("Downloaded {}", plural(n, "model"))),
         (n, f, Some(e)) => Some(format!("Downloaded {n} of {}: {e}", n + f)),
         (n, f, None) => Some(format!("Downloaded {n} of {}", n + f)),
     }

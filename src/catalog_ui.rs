@@ -84,15 +84,6 @@ pub fn picture_for(uri: &str) -> Option<(Image, bool)> {
     .flatten()
 }
 
-/// "39.5 MB", "820 KB"
-fn size(bytes: u64) -> String {
-    if bytes >= 1_000_000 {
-        format!("{:.1} MB", bytes as f64 / 1e6)
-    } else {
-        format!("{} KB", bytes.div_ceil(1000))
-    }
-}
-
 fn colour(plugin: &Plugin) -> Color {
     let name = match (plugin.kind.as_str(), plugin.family.as_str()) {
         ("cab", _) => "orange",
@@ -197,7 +188,7 @@ impl Page {
             official: package.origin == "upstream",
             size: package
                 .artifact()
-                .map(|a| size(a.size))
+                .map(|a| pedalboard::ui::text::size(a.size))
                 .unwrap_or_default()
                 .into(),
             controls: plugin.controls.len() as i32,

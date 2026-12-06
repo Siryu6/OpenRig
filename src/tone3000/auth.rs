@@ -339,29 +339,9 @@ fn parse_poll(status: u16, body: &str) -> Poll {
     }
 }
 
-/// HTTPS client for API calls
-pub(crate) fn agent() -> ureq::Agent {
-    crate::https::agent_config()
-        .https_only(true)
-        .timeout_global(Some(Duration::from_secs(20)))
-        .http_status_as_error(false)
-        .user_agent(concat!("pedalboard/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
-}
-
-/// HTTPS client for model downloads: a large model over a weak Wi-Fi link
-/// takes longer than an API call, as long as data keeps coming
-pub(crate) fn download_agent() -> ureq::Agent {
-    crate::https::agent_config()
-        .https_only(true)
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_response(Some(Duration::from_secs(20)))
-        .timeout_recv_body(Some(Duration::from_secs(300)))
-        .http_status_as_error(false)
-        .user_agent(concat!("pedalboard/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
+/// HTTPS client of TONE3000
+pub(crate) fn agent() -> &'static ureq::Agent {
+    crate::https::agent(true)
 }
 
 /// POST a form, returning the status and the body

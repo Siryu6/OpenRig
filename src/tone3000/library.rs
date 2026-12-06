@@ -14,7 +14,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use super::auth::{download_agent, get_json, AuthError};
+use super::auth::{agent, get_json, AuthError};
 use crate::plugins::scanner::{FileKind, TONE_INFO_FILE, TONE_PICTURE_FILE};
 
 pub use crate::tone_info::{file_name, gear_label, FOLDER, GEARS};
@@ -399,6 +399,9 @@ pub fn download_for_rig(
 /// Largest model or IR file accepted (NAM models are a few MB at most)
 const MAX_MODEL_BYTES: u64 = 64 << 20;
 
+/// Time for the body of a model download
+const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// Download one model into `models_dir`; returns its path relative to it.
 /// An existing file is kept. The caller waits for its turn in `limiter`
 /// first.
@@ -417,8 +420,10 @@ pub fn download(token: &str, models_dir: &Path, tone: &Tone, model: &Model) -> R
     let dir = path.parent().unwrap_or(models_dir);
     std::fs::create_dir_all(dir).with_context(|| format!("Cannot create {}", dir.display()))?;
 
-    let response = download_agent()
-        .get(&model.model_url)
+    // A large model over a weak Wi-Fi link takes longer than an API call,
+    // as long as data keeps coming
+    let request = crate::https::body_timeout(agent().get(&model.model_url), DOWNLOAD_TIMEOUT);
+    let response = request
         .header("Authorization", format!("Bearer {token}"))
         .call()
         .map_err(|e| anyhow!("Cannot reach TONE3000: {e}"))?;
