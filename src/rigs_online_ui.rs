@@ -26,7 +26,7 @@ use pedalboard::rigs::online::{
 use pedalboard::state::{data_dir, AppState};
 use pedalboard::ui::text::{self, plural};
 
-use crate::{model, show_status, spawn, ui, App, OnlineDep, OnlineRig, Rigs, RigsOnline};
+use crate::{job, model, show_status, spawn, ui, App, OnlineDep, OnlineRig, Rigs, RigsOnline};
 
 /// Rigs asked for per page
 const PER_PAGE: u32 = 24;
@@ -324,18 +324,17 @@ fn load(app: &App, more: bool) {
     online.set_loading(true);
     online.set_error("".into());
     let client = client();
-    let weak = app.as_weak();
-    let started = spawn("openrig-list", move || {
-        let result = if tab == 1 {
+    let work = move |_: &Weak<App>| {
+        if tab == 1 {
             client.favourites()
         } else {
             client.list(&query)
-        };
-        ui(&weak, move |app| shown(app, generation, tab, result));
+        }
+    };
+    job(app, "openrig-list", work, move |app, result| match result {
+        Some(result) => shown(app, generation, tab, result),
+        None => app.global::<RigsOnline>().set_loading(false),
     });
-    if !started {
-        online.set_loading(false);
-    }
 }
 
 /// A page arrived
@@ -577,11 +576,18 @@ fn install(app: &App, state: &Arc<AppState>, slug: &str) {
     .unwrap_or_else(|| slug.to_string());
     online.set_progress(format!("Downloading {name}…").into());
     let client = client();
-    let (weak, st, slug) = (app.as_weak(), state.clone(), slug.to_string());
-    let started = spawn("openrig-download", move || {
-        let result = client.download(&slug, None);
-        ui(&weak, move |app| {
-            let online = app.global::<RigsOnline>();
+    let (st, slug) = (state.clone(), slug.to_string());
+    let work = {
+        let slug = slug.clone();
+        move |_: &Weak<App>| client.download(&slug, None)
+    };
+    job(app, "openrig-download", work, move |app, result| {
+        let online = app.global::<RigsOnline>();
+        let Some(result) = result else {
+            online.set_progress("".into());
+            return;
+        };
+        {
             match result {
                 Ok(rig) => {
                     online.set_progress("".into());
@@ -594,11 +600,8 @@ fn install(app: &App, state: &Arc<AppState>, slug: &str) {
                     show_status(app, format!("Not downloaded: {e}").into());
                 }
             }
-        });
+        }
     });
-    if !started {
-        online.set_progress("".into());
-    }
 }
 
 /// Favourite the opened rig, or not any more
@@ -756,28 +759,33 @@ fn open_publish(app: &App, state: &Arc<AppState>) {
     online.set_publish_url("".into());
     online.set_publish_open(true);
     let author = state.rig_author();
-    let (weak, st) = (app.as_weak(), state.clone());
-    let started = spawn("openrig-publish-check", move || {
-        let result =
-            crate::rigs_ui::export_preset(&st, &preset, author, export::Options::default()).map(
-                |exported| {
-                    let blockers = online::publish_blockers(&exported);
-                    let own = if blockers.is_empty() {
-                        account
-                            .client()
-                            .own_rig(&account.login, &exported.rig.meta.name)
-                            .unwrap_or_else(|e| {
-                                warn!(error = %e, "openrig.eu: own rigs not checked");
-                                None
-                            })
-                    } else {
-                        None
-                    };
-                    (exported.rig, blockers, own)
-                },
-            );
-        ui(&weak, move |app| {
-            let online = app.global::<RigsOnline>();
+    let st = state.clone();
+    let work = move |_: &Weak<App>| {
+        crate::rigs_ui::export_preset(&st, &preset, author, export::Options::default()).map(
+            |exported| {
+                let blockers = online::publish_blockers(&exported);
+                let own = if blockers.is_empty() {
+                    account
+                        .client()
+                        .own_rig(&account.login, &exported.rig.meta.name)
+                        .unwrap_or_else(|e| {
+                            warn!(error = %e, "openrig.eu: own rigs not checked");
+                            None
+                        })
+                } else {
+                    None
+                };
+                (exported.rig, blockers, own)
+            },
+        )
+    };
+    job(app, "openrig-publish-check", work, |app, result| {
+        let online = app.global::<RigsOnline>();
+        let Some(result) = result else {
+            online.set_publish_open(false);
+            return;
+        };
+        {
             match result {
                 Ok((_, blockers, _)) if !blockers.is_empty() => {
                     let blockers: Vec<slint::SharedString> =
@@ -804,11 +812,8 @@ fn open_publish(app: &App, state: &Arc<AppState>) {
                     online.set_publish_state("blocked".into());
                 }
             }
-        });
+        }
     });
-    if !started {
-        online.set_publish_open(false);
-    }
 }
 
 /// Upload the exported preset: a new rig, or a new version of the
@@ -845,19 +850,25 @@ fn publish(app: &App) {
     };
     online.set_publish_state("publishing".into());
     online.set_publish_message("".into());
-    let weak = app.as_weak();
-    let started = spawn("openrig-publish", move || {
+    let new_version = version_of.is_some();
+    let work = move |_: &Weak<App>| {
         let client = account.client();
-        let result = match &version_of {
+        match &version_of {
             Some(slug) => client.new_version(slug, &file, &changelog),
             None => client.publish(&file, &style),
+        }
+    };
+    job(app, "openrig-publish", work, move |app, result| {
+        let online = app.global::<RigsOnline>();
+        let Some(result) = result else {
+            online.set_publish_state("failed".into());
+            return;
         };
-        ui(&weak, move |app| {
-            let online = app.global::<RigsOnline>();
+        {
             match result {
                 Ok(summary) => {
                     info!(slug = %summary.slug, version = summary.version, "Rig published on openrig.eu");
-                    let message = if version_of.is_some() {
+                    let message = if new_version {
                         format!(
                             "Version {} of \"{}\" published",
                             summary.version, summary.name
@@ -882,11 +893,8 @@ fn publish(app: &App) {
                     online.set_publish_state("failed".into());
                 }
             }
-        });
+        }
     });
-    if !started {
-        online.set_publish_state("failed".into());
-    }
 }
 
 /// Whether the profile shows a TONE3000 link (`GET /me`)

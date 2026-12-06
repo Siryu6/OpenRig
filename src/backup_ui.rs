@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Weak};
 use tracing::{info, warn};
 
 use pedalboard::backup::{self, Manifest, Options, Part};
@@ -17,7 +17,7 @@ use pedalboard::state::{data_dir, AppState};
 use pedalboard::ui::text::{self, plural};
 
 use crate::{
-    drives_ui, model, show_status, spawn, ui, App, Backup, BackupFile, BackupPart, Drives,
+    drives_ui, job, model, show_status, spawn, ui, App, Backup, BackupFile, BackupPart, Drives,
 };
 
 /// A backup file found, with its manifest or why it cannot be read
@@ -304,7 +304,7 @@ fn ask_undo(app: &App) {
     g.set_confirm_undo(true);
 }
 
-fn confirm(app: &App, state: &Arc<AppState>) {
+fn confirm(app: &App) {
     let g = app.global::<Backup>();
     if g.get_busy() {
         return;
@@ -318,38 +318,34 @@ fn confirm(app: &App, state: &Arc<AppState>) {
     }
     g.set_busy(true);
     g.set_progress("Checking the backup…".into());
-    let (weak, _st) = (app.as_weak(), state.clone());
-    let started = spawn("backup-restore", move || {
+    let work = move |_: &Weak<App>| {
         let data = data_dir();
-        let result = match &path {
+        match &path {
             _ if undo => backup::stage_undo(&data).map(|_| ()),
             Some(path) => std::fs::File::open(path)
                 .map_err(anyhow::Error::from)
                 .and_then(|f| backup::stage(&data, std::io::BufReader::new(f)).map(|_| ())),
             None => Ok(()),
-        };
-        ui(&weak, move |app| {
-            let g = app.global::<Backup>();
-            g.set_busy(false);
-            g.set_selected(-1);
-            g.set_confirm_undo(false);
-            match result {
-                Ok(()) => {
-                    g.set_progress("Restarting to restore…".into());
-                    crate::restart(app);
-                }
-                Err(e) => {
-                    warn!(error = format_args!("{e:#}"), "Backup not restored");
-                    g.set_progress("".into());
-                    message(app, format!("Not restored: {e:#}"), true);
-                }
-            }
-        });
-    });
-    if !started {
+        }
+    };
+    job(app, "backup-restore", work, |app, result| {
+        let g = app.global::<Backup>();
         g.set_busy(false);
         g.set_progress("".into());
-    }
+        let Some(result) = result else { return };
+        g.set_selected(-1);
+        g.set_confirm_undo(false);
+        match result {
+            Ok(()) => {
+                g.set_progress("Restarting to restore…".into());
+                crate::restart(app);
+            }
+            Err(e) => {
+                warn!(error = format_args!("{e:#}"), "Backup not restored");
+                message(app, format!("Not restored: {e:#}"), true);
+            }
+        }
+    });
 }
 
 fn back_up(app: &App, state: &Arc<AppState>) {
@@ -376,8 +372,7 @@ fn back_up(app: &App, state: &Arc<AppState>) {
     g.set_busy(true);
     g.set_progress("Backing up…".into());
     message(app, "", false);
-    let weak = app.as_weak();
-    let started = spawn("backup-write", move || {
+    let work = move |_: &Weak<App>| {
         let data = data_dir();
         // The drive the panel shows; the pedal when there was none (or it is gone)
         let drive = drives::find(&shown);
@@ -389,41 +384,38 @@ fn back_up(app: &App, state: &Arc<AppState>) {
         if result.is_ok() && drive.is_none() {
             backup::prune_local(&data);
         }
-        let scan = scan(&data);
-        ui(&weak, move |app| {
-            let g = app.global::<Backup>();
-            g.set_busy(false);
-            g.set_progress("".into());
-            match result {
-                Ok((path, manifest)) => {
-                    info!(path = %path.display(), files = manifest.files.len(), "Backup written");
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    let size = text::size(size);
-                    let mut note = Note::default();
-                    match &drive {
-                        Some(d) => {
-                            note.push_on(d, format!("Saved on {}: {name} ({size})", d.name()))
-                        }
-                        None => note.push(format!("Saved on the pedal: {name} ({size})")),
-                    }
-                    message(app, note, false);
-                }
-                Err(e) => {
-                    warn!(error = format_args!("{e:#}"), "Backup not written");
-                    message(app, format!("Not saved: {e:#}"), true);
-                }
-            }
-            show(app, scan);
-        });
-    });
-    if !started {
+        (drive, result, scan(&data))
+    };
+    job(app, "backup-write", work, |app, done| {
+        let g = app.global::<Backup>();
         g.set_busy(false);
         g.set_progress("".into());
-    }
+        let Some((drive, result, scan)) = done else {
+            return;
+        };
+        match result {
+            Ok((path, manifest)) => {
+                info!(path = %path.display(), files = manifest.files.len(), "Backup written");
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                let size = text::size(size);
+                let mut note = Note::default();
+                match &drive {
+                    Some(d) => note.push_on(d, format!("Saved on {}: {name} ({size})", d.name())),
+                    None => note.push(format!("Saved on the pedal: {name} ({size})")),
+                }
+                message(app, note, false);
+            }
+            Err(e) => {
+                warn!(error = format_args!("{e:#}"), "Backup not written");
+                message(app, format!("Not saved: {e:#}"), true);
+            }
+        }
+        show(app, scan);
+    });
 }
 
 /// Install the store plugins and download the TONE3000 models the last
@@ -436,14 +428,14 @@ fn get_missing(app: &App, state: &Arc<AppState>) {
     g.set_busy(true);
     g.set_progress("Starting…".into());
     message(app, "", false);
-    let (weak, st) = (app.as_weak(), state.clone());
-    let started = spawn("backup-missing", move || {
+    let st = state.clone();
+    let work = move |weak: &Weak<App>| {
         let data = data_dir();
         let (plugins, models) = backup::missing(&data);
         let total = plugins.len() + models.len();
         let progress = |done: usize, label: &str| {
             let text = format!("{} of {total}: {label}", done + 1);
-            ui(&weak, move |app| {
+            ui(weak, move |app| {
                 app.global::<Backup>().set_progress(text.into())
             });
         };
@@ -497,33 +489,33 @@ fn get_missing(app: &App, state: &Arc<AppState>) {
         if installed > 0 {
             st.lv2_host.rescan();
         }
-        let scan = scan(&data);
-        ui(&weak, move |app| {
-            let g = app.global::<Backup>();
-            g.set_busy(false);
-            g.set_progress("".into());
-            if installed > 0 {
-                crate::browser_ui::set_plugins(app, &st);
-            }
-            let mut text = format!(
-                "{} installed, {} downloaded",
-                plural(installed, "plugin"),
-                plural(downloaded, "model")
-            );
-            if let Some(first) = failed.first() {
-                text.push_str(&format!(". {} failed: {first}", failed.len()));
-            }
-            message(app, text, !failed.is_empty());
-            show(app, scan);
-            if installed + downloaded > 0 {
-                show_status(app, "Downloaded: reload the preset to use them".into());
-            }
-        });
-    });
-    if !started {
+        (installed, downloaded, failed, scan(&data))
+    };
+    let st = state.clone();
+    job(app, "backup-missing", work, move |app, done| {
+        let g = app.global::<Backup>();
         g.set_busy(false);
         g.set_progress("".into());
-    }
+        let Some((installed, downloaded, failed, scan)) = done else {
+            return;
+        };
+        if installed > 0 {
+            crate::browser_ui::set_plugins(app, &st);
+        }
+        let mut text = format!(
+            "{} installed, {} downloaded",
+            plural(installed, "plugin"),
+            plural(downloaded, "model")
+        );
+        if let Some(first) = failed.first() {
+            text.push_str(&format!(". {} failed: {first}", failed.len()));
+        }
+        message(app, text, !failed.is_empty());
+        show(app, scan);
+        if installed + downloaded > 0 {
+            show_status(app, "Downloaded: reload the preset to use them".into());
+        }
+    });
 }
 
 #[cfg(feature = "tone3000")]
@@ -596,10 +588,10 @@ pub fn setup(app: &App, state: &Arc<AppState>) {
             ask_undo(&app);
         }
     });
-    let (weak, st) = (app.as_weak(), state.clone());
+    let weak = app.as_weak();
     g.on_confirm(move || {
         if let Some(app) = weak.upgrade() {
-            confirm(&app, &st);
+            confirm(&app);
         }
     });
     let weak = app.as_weak();

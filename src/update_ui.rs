@@ -11,7 +11,7 @@ use tracing::{error, info, warn};
 
 use pedalboard::update::{self, Download, Installer, Kind, Plan, Status, System};
 
-use crate::{ui, App, Features};
+use crate::{ui, App, Features, Steps};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Longest wait for the installer (a whole system on a slow card)
@@ -140,12 +140,10 @@ fn worker(
 fn install(app: &Weak<App>, installer: &Installer, download: &Download) -> anyhow::Result<()> {
     info!(file = %download.file, "Downloading update");
     let dir = pedalboard::state::data_dir().join("update");
-    let mut shown = 0.0f32;
+    let mut steps = Steps::default();
     let path = update::download(download, &dir, |received, total| {
-        let progress = received as f32 / total.max(1) as f32;
-        if progress - shown >= 0.01 || received == total {
-            shown = progress;
-            ui(app, move |app| app.set_update_progress(progress));
+        if let Some(step) = steps.next(received, total, 100) {
+            ui(app, move |app| app.set_update_progress(step as f32 / 100.0));
         }
     })?;
 

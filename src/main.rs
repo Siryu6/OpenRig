@@ -242,6 +242,52 @@ pub(crate) fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> bool {
     }
 }
 
+/// A slow task of a page: `work` on its own thread (it gets the app, to
+/// show progress), then `done` on the UI thread with what it returned.
+/// When no thread can start, `done` gets `None` at once, to put the page
+/// back as it was.
+pub(crate) fn job<T: Send + 'static>(
+    app: &App,
+    name: &str,
+    work: impl FnOnce(&slint::Weak<App>) -> T + Send + 'static,
+    done: impl FnOnce(&App, Option<T>) + Send + 'static,
+) {
+    // Shared so that `done` is still here when the thread does not start
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(done)));
+    let (weak, later) = (app.as_weak(), slot.clone());
+    let started = spawn(name, move || {
+        let result = work(&weak);
+        if let Some(done) = later.locked().take() {
+            ui(&weak, move |app| done(app, Some(result)));
+        }
+    });
+    if !started {
+        if let Some(done) = slot.locked().take() {
+            done(app, None);
+        }
+    }
+}
+
+/// Progress shown in whole steps: a callback called for every block of a
+/// download tells the UI only when the number shown changes
+#[cfg(any(feature = "update", feature = "store"))]
+#[derive(Default)]
+pub(crate) struct Steps(Option<u32>);
+
+#[cfg(any(feature = "update", feature = "store"))]
+impl Steps {
+    /// `done` of `total` as a step out of `steps`, when it differs from the
+    /// last one given
+    pub(crate) fn next(&mut self, done: u64, total: u64, steps: u32) -> Option<u32> {
+        let step =
+            (u128::from(done.min(total)) * u128::from(steps) / u128::from(total.max(1))) as u32;
+        (self.0 != Some(step)).then(|| {
+            self.0 = Some(step);
+            step
+        })
+    }
+}
+
 thread_local! {
     /// Counts toasts, so the same text shown twice restarts the timeout
     static STATUS_SHOWN: Cell<u32> = const { Cell::new(0) };
@@ -2014,6 +2060,18 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(any(feature = "update", feature = "store"))]
+    #[test]
+    fn progress_is_told_once_per_step() {
+        let mut steps = super::Steps::default();
+        assert_eq!(steps.next(0, 1000, 100), Some(0));
+        assert_eq!(steps.next(5, 1000, 100), None);
+        assert_eq!(steps.next(10, 1000, 100), Some(1));
+        assert_eq!(steps.next(1000, 1000, 95), Some(95));
+        // An unknown total does not divide by zero
+        assert_eq!(steps.next(10, 0, 100), Some(0));
+    }
+
     #[test]
     fn chain_errors_follow_the_pinned_toast() {
         use super::with_chain_errors;
