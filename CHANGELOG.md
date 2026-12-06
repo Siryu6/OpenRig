@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0](https://github.com/Siryu6/OpenRig/compare/v0.24.0...v0.25.0) - 2026-12-06
+
+### Added
+
+- *(midi)* navigate the screen with CC57 and CC58 like the encoder ([#298](https://github.com/Siryu6/OpenRig/pull/298))
+
 ## [0.24.0](https://github.com/Siryu6/OpenRig/compare/v0.23.1...v0.24.0) - 2026-12-05
 
 ### Added
