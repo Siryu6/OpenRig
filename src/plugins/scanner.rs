@@ -134,6 +134,19 @@ impl PortInfo {
             ..Default::default()
         }
     }
+
+    /// Value of a tempo port at `bpm`, in the port's own unit: one beat as
+    /// a rate or a time when the plugin asks for one, kept in its range
+    pub fn tempo_value(&self, bpm: f32) -> f32 {
+        let value = match self.unit.as_deref() {
+            Some("Hz") => bpm / 60.0,
+            Some("kHz") => bpm / 60_000.0,
+            Some("ms") => 60_000.0 / bpm,
+            Some("s") => 60.0 / bpm,
+            _ => bpm,
+        };
+        value.max(self.min).min(self.max)
+    }
 }
 
 /// Plugin metadata from LV2 discovery
@@ -253,12 +266,13 @@ impl PluginInfo {
         (count(PortType::AudioInput), count(PortType::AudioOutput))
     }
 
-    /// Positions of the parameters that follow the global tempo
-    pub fn tempo_parameters(&self) -> Vec<usize> {
+    /// Positions and values at `bpm` of the parameters that follow the
+    /// global tempo
+    pub fn tempo_values(&self, bpm: f32) -> Vec<(usize, f32)> {
         self.control_inputs()
             .enumerate()
             .filter(|(_, p)| p.tempo)
-            .map(|(i, _)| i)
+            .map(|(i, p)| (i, p.tempo_value(bpm)))
             .collect()
     }
 
@@ -1017,6 +1031,25 @@ fn demo_plugins() -> Vec<PluginInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tempo_ports_get_a_beat_in_their_own_unit() {
+        let port = |unit: Option<&str>, min: f32, max: f32| PortInfo {
+            unit: unit.map(str::to_string),
+            min,
+            max,
+            tempo: true,
+            ..PortInfo::control(0, "Tempo", min, max, min)
+        };
+        assert_eq!(port(Some("BPM"), 20.0, 300.0).tempo_value(120.0), 120.0);
+        assert_eq!(port(None, 20.0, 300.0).tempo_value(120.0), 120.0);
+        assert_eq!(port(Some("Hz"), 0.0, 20.0).tempo_value(120.0), 2.0);
+        assert_eq!(port(Some("ms"), 0.0, 2000.0).tempo_value(120.0), 500.0);
+        assert_eq!(port(Some("s"), 0.0, 4.0).tempo_value(120.0), 0.5);
+        // Kept in the port's range
+        assert_eq!(port(Some("ms"), 0.0, 400.0).tempo_value(120.0), 400.0);
+        assert_eq!(port(Some("Hz"), 5.0, 20.0).tempo_value(120.0), 5.0);
+    }
 
     #[test]
     fn pitch_shifters_have_their_own_family() {

@@ -185,7 +185,9 @@ average of the last four intervals between taps, restarting after a 2 s pause), 
 
 The tempo is sent to every LV2 control port designated
 `time:beatsPerMinute`, or whose unit is BPM, and new blocks start at the
-current tempo. Those ports take the new tempo in every scene too: the tempo
+current tempo. A port gets one beat in its own unit: the BPM itself, a rate
+in Hz (bpm / 60) or a time in ms or s (60 / bpm), kept in the port's range.
+Those ports take the new tempo in every scene too: the tempo
 belongs to the preset, so recalling a scene never brings an old one back,
 and a tempo change is not an edit of the scene. A MIDI clock can drive the
 tempo too (see [MIDI.md](MIDI.md)).
