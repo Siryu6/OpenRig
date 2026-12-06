@@ -6,11 +6,10 @@
 
 use pedalboard::audio::spectrum::{BlockTap, StreamFrame};
 use pedalboard::audio::transport::BEATS_PER_BAR;
-use pedalboard::plugins::scanner::Stream;
-use pedalboard::plugins::view_infer::{self, STEP_ROWS};
+use pedalboard::plugins::view_infer::STEP_ROWS;
 use pedalboard::state::AppState;
 
-use crate::plugin_view::{self, Cache, Controls};
+use crate::plugin_view;
 use crate::{App, StepBox, StepLive, StepView};
 
 /// Narrowest cell, logical pixels: neighbours are merged above that
@@ -20,26 +19,20 @@ const HEADROOM: f32 = 30.0;
 /// Space each side of a run of cells, logical pixels
 const GAP: f32 = 1.0;
 
-thread_local! {
-    static VIEWS: Cache<Stream> = Cache::default();
-}
-
-/// Show the bar of the selected block, if its plugin streams one
-pub(crate) fn refresh(app: &App, state: &AppState) {
-    let view = view(app, state).unwrap_or_default();
+/// Show the bar of the selected block when its plugin streams one
+/// (`shown`), else hide it
+pub(crate) fn refresh(app: &App, state: &AppState, shown: bool) {
+    let view = match shown {
+        true => StepView {
+            shown: true,
+            beats: BEATS_PER_BAR as i32,
+            summary: format!("1 bar · {:.0} BPM", state.tempo()).into(),
+        },
+        false => StepView::default(),
+    };
     if view != app.get_selected_step() {
         app.set_selected_step(view);
     }
-}
-
-fn view(app: &App, state: &AppState) -> Option<StepView> {
-    let controls = Controls::of_selection(app, state)?;
-    controls.inferred(&VIEWS, view_infer::step_grid)?;
-    Some(StepView {
-        shown: true,
-        beats: BEATS_PER_BAR as i32,
-        summary: format!("1 bar · {:.0} BPM", state.tempo()).into(),
-    })
 }
 
 /// One cell as drawn

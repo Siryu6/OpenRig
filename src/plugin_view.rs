@@ -4,14 +4,15 @@
 //! draws, and reads the handles back: the UI only gives positions
 //! (PlotEvents), as fractions of the plot from its bottom left.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::thread::LocalKey;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
+use pedalboard::plugins::lv2_host::Catalogue;
 use pedalboard::plugins::scanner::{PluginInfo, PortInfo};
+use pedalboard::plugins::view_infer::PluginView;
 use pedalboard::state::AppState;
 
 use crate::{dynamics_ui, eq_ui, id, model, scope_ui, step_ui, App, PlotEvents};
@@ -39,16 +40,16 @@ pub(crate) fn size() -> (f32, f32) {
     SIZE.get()
 }
 
-/// Views read from plugins' ports, by plugin URI
-pub(crate) type Cache<T> = RefCell<HashMap<String, Option<T>>>;
-
-/// The selected block's plugin, and the editor's values of its controls
+/// The selected block's plugin, its view, and the editor's values of its
+/// controls
 pub(crate) struct Controls {
     pub uri: String,
-    pub info: PluginInfo,
-    /// Editor row and port of each control input, by symbol: rows are
-    /// numbered like the plugin's control inputs
-    ports: HashMap<String, (usize, PortInfo)>,
+    catalogue: Arc<Catalogue>,
+    /// The plugin's view (see `view_infer`), read once per scan
+    pub view: Option<Arc<PluginView>>,
+    /// Editor row of each control input, by symbol: rows are numbered
+    /// like the plugin's control inputs
+    rows: HashMap<String, usize>,
     values: HashMap<usize, f32>,
 }
 
@@ -56,12 +57,14 @@ impl Controls {
     pub fn of_selection(app: &App, state: &AppState) -> Option<Self> {
         let instance_id = id(app.get_selected_instance_id())?;
         let uri = state.plugin_uri(instance_id)?;
-        let info = state.lv2_host.scanner().find_by_uri(&uri)?.clone();
-        let ports = info
+        let catalogue = state.lv2_host.scanner();
+        let info = catalogue.find_by_uri(&uri)?;
+        let rows = info
             .control_inputs()
             .enumerate()
-            .map(|(i, p)| (p.symbol.clone(), (i, p.clone())))
+            .map(|(row, p)| (p.symbol.clone(), row))
             .collect();
+        let view = catalogue.view(&uri);
         let values = app
             .get_selected_parameters()
             .iter()
@@ -69,57 +72,55 @@ impl Controls {
             .collect();
         Some(Self {
             uri,
-            info,
-            ports,
+            catalogue,
+            view,
+            rows,
             values,
         })
     }
 
-    /// The plugin's view, read from its ports by `infer` the first time
-    pub fn inferred<T: Clone + 'static>(
-        &self,
-        cache: &'static LocalKey<Cache<T>>,
-        infer: fn(&PluginInfo) -> Option<T>,
-    ) -> Option<T> {
-        cache.with_borrow_mut(|views| {
-            views
-                .entry(self.uri.clone())
-                .or_insert_with(|| infer(&self.info))
-                .clone()
-        })
+    /// The plugin, as scanned
+    pub fn info(&self) -> Option<&PluginInfo> {
+        self.catalogue.find_by_uri(&self.uri)
+    }
+
+    /// Editor row and port of a control input
+    fn port(&self, symbol: &str) -> Option<(usize, &PortInfo)> {
+        let row = *self.rows.get(symbol)?;
+        Some((row, self.info()?.control_inputs().nth(row)?))
     }
 
     pub fn value(&self, symbol: &str) -> Option<f32> {
-        let (i, port) = self.ports.get(symbol)?;
-        Some(self.values.get(i).copied().unwrap_or(port.default))
+        let (row, port) = self.port(symbol)?;
+        Some(self.values.get(&row).copied().unwrap_or(port.default))
     }
 
     /// Value of every control, by its row (as `PluginInstance::set_parameter`
     /// takes it)
     pub fn values(&self) -> Vec<(usize, f32)> {
         let mut values: Vec<(usize, f32)> = self
-            .ports
-            .values()
-            .map(|(i, port)| (*i, self.values.get(i).copied().unwrap_or(port.default)))
+            .rows
+            .keys()
+            .filter_map(|symbol| Some((self.port(symbol)?.0, self.value(symbol)?)))
             .collect();
-        values.sort_by_key(|(i, _)| *i);
+        values.sort_by_key(|(row, _)| *row);
         values
     }
 
     /// The control exists (a handle on it can be dragged)
     pub fn has(&self, symbol: Option<&str>) -> bool {
-        symbol.is_some_and(|s| self.ports.contains_key(s))
+        symbol.is_some_and(|s| self.rows.contains_key(s))
     }
 
     pub fn range(&self, symbol: Option<&str>) -> (f32, f32) {
         symbol
-            .and_then(|s| self.ports.get(s))
+            .and_then(|s| self.port(s))
             .map_or((0.0, 0.0), |(_, p)| (p.min, p.max))
     }
 
     /// Turn a control to `value`, within its range, as its knob would
     pub fn set(&self, app: &App, symbol: Option<&str>, value: f32) {
-        let Some((row, port)) = symbol.and_then(|s| self.ports.get(s)) else {
+        let Some((row, port)) = symbol.and_then(|s| self.port(s)) else {
             return;
         };
         let (low, high) = (port.min.min(port.max), port.max.max(port.min));
@@ -128,7 +129,7 @@ impl Controls {
             return;
         }
         let value = value.clamp(low, high);
-        app.invoke_set_parameter(app.get_selected_instance_id(), *row as i32, value);
+        app.invoke_set_parameter(app.get_selected_instance_id(), row as i32, value);
     }
 }
 
@@ -156,14 +157,25 @@ pub(crate) fn setup(app: &App, state: &Arc<AppState>) {
     events.on_released(released);
 }
 
-/// Show the view of the selected block: the bar its plugin streams, its EQ
-/// curve, its level curve, or else what it does to the sound. In that
-/// order: the scope is shown only when the plugin has none of the others.
+/// Show the view of the selected block, and hide the others: a plugin has
+/// one view at most (see `view_infer::infer`)
 pub(crate) fn refresh(app: &App, state: &AppState) {
-    step_ui::refresh(app, state);
-    eq_ui::refresh(app, state);
-    dynamics_ui::refresh(app, state);
-    scope_ui::refresh(app, state);
+    let controls = Controls::of_selection(app, state);
+    let view = controls
+        .as_ref()
+        .and_then(|c| Some((c, c.view.as_deref()?)));
+    let (mut step, mut eq, mut dynamics, mut scope) = (false, None, None, None);
+    match view {
+        Some((_, PluginView::StepGrid(_))) => step = true,
+        Some((c, PluginView::Eq(display))) => eq = Some((c, display)),
+        Some((c, PluginView::Dynamics(d))) => dynamics = Some((c, d)),
+        Some((c, PluginView::Scope(s))) => scope = Some((c, s)),
+        None => {}
+    }
+    step_ui::refresh(app, state, step);
+    eq_ui::refresh(app, eq);
+    dynamics_ui::refresh(app, dynamics);
+    scope_ui::refresh(app, state, scope);
 }
 
 /// The wide plot was laid out at `width` × `height`
@@ -175,16 +187,20 @@ pub(crate) fn resized(app: &App, state: &AppState, width: f32, height: f32) {
     }
 }
 
-/// A handle was dragged to (`x`, `y`)
+/// A handle was dragged to (`x`, `y`): passed to the view shown
 pub(crate) fn drag(app: &App, state: &AppState, handle: &str, x: f32, y: f32) {
-    match handle {
-        "threshold" | "ratio" => dynamics_ui::drag(app, state, handle, x, y),
-        "time" | "feedback" => scope_ui::drag(app, state, handle, x, y),
-        _ => {
+    let Some(controls) = Controls::of_selection(app, state) else {
+        return;
+    };
+    match controls.view.as_deref() {
+        Some(PluginView::Eq(display)) => {
             if let Some(band) = band(handle) {
-                eq_ui::drag(app, state, band, x, y);
+                eq_ui::drag(app, &controls, display, band, x, y);
             }
         }
+        Some(PluginView::Dynamics(d)) => dynamics_ui::drag(app, &controls, d, handle, x, y),
+        Some(PluginView::Scope(scope)) => scope_ui::drag(app, &controls, scope, handle, x, y),
+        Some(PluginView::StepGrid(_)) | None => {}
     }
 }
 
@@ -195,8 +211,11 @@ pub(crate) fn released() {
 
 /// A handle was double-tapped
 pub(crate) fn double_tapped(app: &App, state: &AppState, handle: &str) {
-    if let Some(band) = band(handle) {
-        eq_ui::toggle(app, state, band);
+    let Some(controls) = Controls::of_selection(app, state) else {
+        return;
+    };
+    if let (Some(PluginView::Eq(display)), Some(band)) = (controls.view.as_deref(), band(handle)) {
+        eq_ui::toggle(app, &controls, display, band);
     }
 }
 

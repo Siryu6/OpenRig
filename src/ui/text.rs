@@ -1,4 +1,5 @@
-//! Short texts shown to people: counts, sizes, dates
+//! Short texts shown to people: counts, sizes, dates, frequencies, times
+//! and levels
 
 use chrono::{DateTime, Local};
 
@@ -56,9 +57,46 @@ pub fn date(time: DateTime<Local>) -> String {
     time.format("%d/%m/%Y").to_string()
 }
 
+/// "720 Hz", "2.4 kHz"
+pub fn hertz(f: f32) -> String {
+    if f.round() < 1000.0 {
+        format!("{f:.0} Hz")
+    } else {
+        format!("{:.1} kHz", f / 1000.0)
+    }
+}
+
+/// "250 ms", "1.2 s"
+pub fn seconds(t: f32) -> String {
+    if (t * 1000.0).round() < 1000.0 {
+        format!("{:.0} ms", t * 1000.0)
+    } else {
+        format!("{t:.1} s")
+    }
+}
+
+/// A gain: "+3.0 dB", "-12.5 dB", "0.0 dB" (never "-0.0")
+pub fn decibels(db: f32) -> String {
+    let db = (db * 10.0).round() / 10.0 + 0.0;
+    format!("{}{db:.1} dB", if db > 0.0 { "+" } else { "" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn units_switch_where_the_rounding_does() {
+        assert_eq!(hertz(720.4), "720 Hz");
+        assert_eq!(hertz(999.7), "1.0 kHz");
+        assert_eq!(hertz(2400.0), "2.4 kHz");
+        assert_eq!(seconds(0.25), "250 ms");
+        assert_eq!(seconds(0.9996), "1.0 s");
+        assert_eq!(seconds(1.24), "1.2 s");
+        assert_eq!(decibels(3.0), "+3.0 dB");
+        assert_eq!(decibels(-12.46), "-12.5 dB");
+        assert_eq!(decibels(-0.04), "0.0 dB");
+    }
 
     #[test]
     fn counts() {

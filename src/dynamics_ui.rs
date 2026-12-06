@@ -5,11 +5,11 @@
 
 use pedalboard::audio::spectrum::BlockTap;
 use pedalboard::plugins::dynamics::{Dynamics, Kind};
-use pedalboard::plugins::view_infer;
+use pedalboard::plugins::view_infer::PluginView;
 use pedalboard::state::AppState;
 
 use crate::level_history::{down, up, History, FLOOR};
-use crate::plugin_view::{self, line, Cache, Controls, VIEW};
+use crate::plugin_view::{self, line, Controls, VIEW};
 use crate::{App, DynLive, DynView, PlotHandle};
 
 /// Points of the curve
@@ -22,20 +22,9 @@ const RELEASE: f32 = 40.0;
 /// Steepest ratio the handle sets (a limiter's, for the curve)
 const MAX_RATIO: f32 = 100.0;
 
-thread_local! {
-    static VIEWS: Cache<Dynamics> = Cache::default();
-}
-
-/// The selected block's controls, and its level curve
-fn selected(app: &App, state: &AppState) -> Option<(Controls, Dynamics)> {
-    let controls = Controls::of_selection(app, state)?;
-    let d = controls.inferred(&VIEWS, view_infer::dynamics)?;
-    Some((controls, d))
-}
-
-/// Show the curve of the selected block, or hide it if it has none
-pub(crate) fn refresh(app: &App, state: &AppState) {
-    let view = view(app, state).unwrap_or_default();
+/// Show the curve of the selected block, or hide it (`None`)
+pub(crate) fn refresh(app: &App, shown: Option<(&Controls, &Dynamics)>) {
+    let view = shown.map(view).unwrap_or_default();
     if view != app.get_selected_dyn() {
         app.set_selected_dyn(view);
     }
@@ -46,8 +35,7 @@ fn ratio_control(d: &Dynamics) -> Option<&str> {
     d.ratio.as_deref().filter(|_| d.kind == Kind::Compressor)
 }
 
-fn view(app: &App, state: &AppState) -> Option<DynView> {
-    let (controls, d) = selected(app, state)?;
+fn view((controls, d): (&Controls, &Dynamics)) -> DynView {
     let value = |symbol: &str| controls.value(symbol);
     let read = |symbol: &Option<String>| symbol.as_deref().and_then(value);
 
@@ -85,7 +73,7 @@ fn view(app: &App, state: &AppState) -> Option<DynView> {
         x,
         y,
     };
-    Some(DynView {
+    DynView {
         shown: true,
         enabled: read(&d.enable).is_none_or(|v| v >= 0.5),
         kind: format!("{:?}", d.kind).into(),
@@ -101,19 +89,16 @@ fn view(app: &App, state: &AppState) -> Option<DynView> {
         ratio: handle(
             "ratio",
             "R",
-            ratio_control(&d),
+            ratio_control(d),
             1.0,
             up(d.output(&value, 0.0)),
         ),
-    })
+    }
 }
 
 /// The threshold handle dragged across to `x`, or the ratio handle up and
 /// down to `y`
-pub(crate) fn drag(app: &App, state: &AppState, handle: &str, x: f32, y: f32) {
-    let Some((controls, d)) = selected(app, state) else {
-        return;
-    };
+pub(crate) fn drag(app: &App, controls: &Controls, d: &Dynamics, handle: &str, x: f32, y: f32) {
     let value = |symbol: &str| controls.value(symbol);
     if handle == "threshold" {
         // The point is where the input reaches the threshold, after the input gain
@@ -125,7 +110,7 @@ pub(crate) fn drag(app: &App, state: &AppState, handle: &str, x: f32, y: f32) {
         return;
     };
     // Between the ratios the control reaches
-    let symbol = ratio_control(&d);
+    let symbol = ratio_control(d);
     let (low, high) = controls.range(symbol);
     let ratio_at = |v: f32| d.ratio(&|s: &str| (Some(s) == symbol).then_some(v));
     let (min, max) = match (ratio_at(low), ratio_at(high)) {
@@ -159,7 +144,10 @@ impl Live {
         (input, output): (&[f32], &[f32]),
         elapsed: f32,
     ) {
-        let Some((controls, d)) = selected(app, state) else {
+        let Some(controls) = Controls::of_selection(app, state) else {
+            return;
+        };
+        let Some(PluginView::Dynamics(d)) = controls.view.as_deref() else {
             return;
         };
         let read = |symbol: &Option<String>| symbol.as_deref().and_then(|s| controls.value(s));
@@ -170,7 +158,7 @@ impl Live {
         // The plugin's own reading, else what it took off: out against in,
         // less the gains it adds
         let port = d.reduction.as_deref().and_then(|symbol| {
-            let port = controls.info.ports.iter().find(|p| p.symbol == symbol)?;
+            let port = controls.info()?.ports.iter().find(|p| p.symbol == symbol)?;
             tap.control(port.index)
         });
         let reduction = match port {

@@ -1,11 +1,13 @@
 use crate::sync::{MutexExt, RwLockExt};
 use anyhow::Result;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 use tracing::{info, warn};
 
 use super::instance::PluginInstance;
 use super::scanner::{PluginInfo, PluginScanner};
+use super::view_infer::{self, PluginView};
 
 /// LV2 host: owns the lilv world, the plugin catalogue, and instantiates plugins.
 /// `rescan` replaces both after a plugin is installed or removed.
@@ -24,6 +26,9 @@ pub struct Catalogue {
     scanner: PluginScanner,
     #[cfg(feature = "lv2")]
     world: Option<lilv::World>,
+    /// The view of each plugin, read from its ports the first time it is
+    /// asked for: a rescan starts afresh
+    views: Mutex<HashMap<String, Option<Arc<PluginView>>>>,
 }
 
 impl std::ops::Deref for Catalogue {
@@ -56,6 +61,7 @@ impl Catalogue {
                         plugins.into_iter().chain(super::scanner::builtin_plugins()),
                     ),
                     world: Some(world),
+                    views: Mutex::default(),
                 };
             }
             warn!("No usable LV2 plugin found (check LV2_PATH), using demo plugins");
@@ -70,11 +76,26 @@ impl Catalogue {
         Self::demo()
     }
 
+    /// The view drawn above the parameters of plugin `uri`
+    pub fn view(&self, uri: &str) -> Option<Arc<PluginView>> {
+        let mut views = self.views.locked();
+        if let Some(view) = views.get(uri) {
+            return view.clone();
+        }
+        let view = self
+            .find_by_uri(uri)
+            .and_then(view_infer::infer)
+            .map(Arc::new);
+        views.insert(uri.to_string(), view.clone());
+        view
+    }
+
     fn demo() -> Self {
         Self {
             scanner: PluginScanner::demo(),
             #[cfg(feature = "lv2")]
             world: None,
+            views: Mutex::default(),
         }
     }
 }
@@ -106,6 +127,7 @@ impl Lv2Host {
                 scanner,
                 #[cfg(feature = "lv2")]
                 world: None,
+                views: Mutex::default(),
             },
             None,
         )
@@ -213,6 +235,7 @@ pub fn host_from_path(path: &str) -> Lv2Host {
         Catalogue {
             scanner: PluginScanner::from_plugins(plugins),
             world: Some(world),
+            views: Mutex::default(),
         },
         Some(path.to_string()),
     )
