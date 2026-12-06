@@ -19,7 +19,10 @@
 //! overview of itself for the waveform display, updated as it plays.
 
 use std::f32::consts::TAU;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+pub use super::looper_monitor::LooperMonitor;
+use crate::sync::MutexExt;
 
 /// Maximum loop length
 const MAX_LOOP_SECONDS: f32 = 30.0;
@@ -138,6 +141,29 @@ pub struct LooperStatus {
     pub can_double: bool,
     /// Changes whenever the waveform overview does
     pub wave_version: u64,
+    /// Of the JACK server, and the loop buffer's length in samples at it
+    pub sample_rate: f32,
+    pub max_samples: usize,
+    /// Beats per bar of the next recording (of the settings)
+    pub next_beats_per_bar: u8,
+}
+
+impl LooperStatus {
+    /// Longest of [`LENGTH_BARS`] the next recording at `bpm` can last
+    /// (0: not even one bar fits the buffer)
+    pub fn longest_length(&self, bpm: f32) -> u8 {
+        longest_length(
+            self.sample_rate,
+            self.max_samples,
+            bpm,
+            self.next_beats_per_bar,
+        )
+    }
+}
+
+fn longest_length(sample_rate: f32, max_samples: usize, bpm: f32, beats_per_bar: u8) -> u8 {
+    let bar = beat_samples(sample_rate, bpm) * beats_per_bar as usize;
+    fitting_bars(u8::MAX, bar, max_samples)
 }
 
 /// A loop read from a file, to put in the looper (see [`Looper::load`]):
@@ -345,6 +371,10 @@ pub struct Looper {
     /// overdub being played: a recording, a clear, a load, a multiply, a new
     /// overdub, an undo (a save copying the loop checks it)
     loop_id: u64,
+    /// Where the UI reads the status, and frames since the overview of a
+    /// recording was published there
+    monitor: Arc<LooperMonitor>,
+    wave_age: usize,
 }
 
 impl Looper {
@@ -383,6 +413,8 @@ impl Looper {
             record_wave: [0.0; RECORD_POINTS],
             wave_version: 0,
             loop_id: 0,
+            monitor: Arc::default(),
+            wave_age: 0,
         }
     }
 
@@ -395,7 +427,33 @@ impl Looper {
         looper.level = self.level;
         // A new overview, even if the old one was empty too
         looper.wave_version = self.wave_version + 1;
+        // Read by the UI from before
+        looper.monitor = self.monitor.clone();
+        looper.publish();
         looper
+    }
+
+    /// Where the UI reads what the looper shows without taking its lock
+    pub fn monitor(&self) -> Arc<LooperMonitor> {
+        self.monitor.clone()
+    }
+
+    /// Publish the status for the UI, with the overview when it changed.
+    /// The overview of a recording changes at almost every block: it is
+    /// published about 25 times a second at most. No allocation.
+    pub fn publish(&mut self) {
+        let status = self.status();
+        let changed = self.monitor.wave_version() != status.wave_version;
+        let due =
+            self.state != LooperState::Recording || self.wave_age as f32 >= self.sample_rate / 25.0;
+        if changed && due {
+            let mut wave = [0.0; WAVE_POINTS];
+            let len = self.fill_waveform(&mut wave);
+            self.monitor.publish(&status, Some(&wave[..len]));
+            self.wave_age = 0;
+        } else {
+            self.monitor.publish(&status, None);
+        }
     }
 
     /// (left, right) of the layers summed at frame `position`
@@ -614,13 +672,15 @@ impl Looper {
             *l += click;
             *r += click;
         }
+        self.wave_age = self.wave_age.saturating_add(left.len());
+        self.publish();
     }
 
     /// Run control methods from a thread other than the audio one: the next
     /// layer is allocated before taking the lock, removed ones are freed
     /// after, so the audio thread never waits on them.
     pub fn control<R>(looper: &Mutex<Looper>, f: impl FnOnce(&mut Looper) -> R) -> R {
-        let lock = || looper.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = || looper.locked();
         let needed = {
             let looper = lock();
             looper.spare.is_none().then_some(looper.max_samples)
@@ -632,6 +692,7 @@ impl Looper {
                 looper.spare = spare.take();
             }
             let result = f(&mut looper);
+            looper.publish();
             (result, std::mem::take(&mut looper.garbage))
         };
         drop(garbage);
@@ -938,13 +999,18 @@ impl Looper {
     /// Settings for the next recording (and the click, at once)
     pub fn set_settings(&mut self, settings: LooperSettings) {
         self.settings = settings.clamped();
+        self.publish();
     }
 
     /// Longest of [`LENGTH_BARS`] a recording at `bpm` in the bars of the
     /// settings can last (0: not even one bar fits the buffer)
     pub fn longest_length(&self, bpm: f32) -> u8 {
-        let bar = beat_samples(self.sample_rate, bpm) * self.settings.beats_per_bar as usize;
-        fitting_bars(u8::MAX, bar, self.max_samples)
+        longest_length(
+            self.sample_rate,
+            self.max_samples,
+            bpm,
+            self.settings.beats_per_bar,
+        )
     }
 
     pub fn state(&self) -> LooperState {
@@ -1042,23 +1108,33 @@ impl Looper {
                 && 2 * self.loop_length <= self.max_samples
                 && !matches!(self.state, LooperState::CountIn | LooperState::Recording),
             wave_version: self.wave_version,
+            sample_rate: self.sample_rate,
+            max_samples: self.max_samples,
+            next_beats_per_bar: self.settings.beats_per_bar,
         }
     }
 
     /// Overview of the loop: [`WAVE_POINTS`] peaks from its start to its end
     /// (while recording: of the recording so far). Empty without a loop.
     pub fn waveform(&self) -> Vec<f32> {
-        let mut wave = vec![0.0; WAVE_POINTS];
+        let mut wave = [0.0; WAVE_POINTS];
+        let len = self.fill_waveform(&mut wave);
+        wave[..len].to_vec()
+    }
+
+    /// Write the overview into `wave`; returns its length (0 without a
+    /// loop, else [`WAVE_POINTS`])
+    fn fill_waveform(&self, wave: &mut [f32; WAVE_POINTS]) -> usize {
         match self.state {
             LooperState::Recording => {
                 let points = (self.playhead * RECORD_POINTS / self.max_samples.max(1) + 1)
                     .min(RECORD_POINTS);
-                regroup(&self.record_wave[..points], &mut wave);
+                regroup(&self.record_wave[..points], wave);
             }
-            _ if self.loop_length == 0 => wave.clear(),
+            _ if self.loop_length == 0 => return 0,
             _ => wave.copy_from_slice(&self.wave),
         }
-        wave
+        WAVE_POINTS
     }
 
     /// The loop as audio (layers summed, before the level), to save it.
@@ -1084,7 +1160,7 @@ impl Looper {
         mut between: impl FnMut(usize),
     ) -> Result<LoopAudio, SnapshotError> {
         const CHUNK: usize = 4096;
-        let lock = || looper.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = || looper.locked();
         let (length, sample_rate, bpm, beats_per_bar, bars, id) = {
             let l = lock();
             if l.loop_length == 0
@@ -1136,7 +1212,7 @@ impl Looper {
     /// loopers refuse a file larger than their memory: cut, it would no
     /// longer be the loop saved, nor fit its bars.
     pub fn load(looper: &Mutex<Looper>, audio: &LoopAudio) -> Result<(), String> {
-        let lock = || looper.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = || looper.locked();
         let (sample_rate, max_samples) = {
             let l = lock();
             (l.sample_rate, l.max_samples)
@@ -1201,6 +1277,7 @@ impl Looper {
             l.wave_version += 1;
             l.loop_id += 1;
             l.state = LooperState::Stopped;
+            l.publish();
             std::mem::take(&mut l.garbage)
         };
         drop(garbage);
@@ -1248,7 +1325,6 @@ fn new_layer(max_samples: usize) -> Box<[f32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::MutexExt;
 
     /// Left output for `value` on the left and `value / 2` on the right;
     /// checks that the right side follows
@@ -1939,6 +2015,40 @@ mod tests {
         assert!(!looper.half_speed());
         feed(&mut looper, std::iter::repeat_n(0.0, 50));
         assert_eq!(looper.position_seconds(), 0.05);
+    }
+
+    #[test]
+    fn the_monitor_follows_the_looper() {
+        let looper = Mutex::new(Looper::new(1000.0)); // 30000 frames max
+        let monitor = looper.locked().monitor();
+        Looper::control(&looper, |l| l.record());
+        assert_eq!(monitor.status().unwrap().state, LooperState::Recording);
+        // A recording's overview: at most every 40 ms (40 frames here)
+        let mut l = looper.locked();
+        run(&mut l, 0.5, 10);
+        let early = monitor.waveform().unwrap().0;
+        run(&mut l, 0.5, 10);
+        assert_eq!(monitor.waveform().unwrap().0, early);
+        run(&mut l, 0.5, 40);
+        assert_eq!(monitor.waveform().unwrap().0, l.status().wave_version);
+        run(&mut l, 0.25, 940);
+        l.play();
+        run(&mut l, 0.0, 10);
+        // Every block: the same status as the looper's, and its overview
+        assert_eq!(monitor.status(), Some(l.status()));
+        let (version, wave) = monitor.waveform().unwrap();
+        assert_eq!((version, wave), (l.status().wave_version, l.waveform()));
+        // Settings and a new sample rate show at once
+        let settings = LooperSettings {
+            beats_per_bar: 3,
+            ..l.settings()
+        };
+        l.set_settings(settings);
+        assert_eq!(monitor.status().unwrap().next_beats_per_bar, 3);
+        let at_2000 = l.with_sample_rate(2000.0);
+        assert_eq!(monitor.status(), Some(at_2000.status()));
+        assert!(monitor.waveform().unwrap().1.is_empty());
+        assert!(Arc::ptr_eq(&monitor, &at_2000.monitor()));
     }
 
     #[test]

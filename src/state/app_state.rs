@@ -959,6 +959,8 @@ pub struct AppState {
     pub effect_chain: Arc<Mutex<EffectChainState>>,
     pub tuner: Arc<Mutex<Tuner>>,
     pub looper: Arc<Mutex<Looper>>,
+    /// What the looper shows, read without its lock (see [`LooperMonitor`])
+    pub looper_monitor: Arc<crate::audio::LooperMonitor>,
     pub preset_manager: Arc<Mutex<PresetManager>>,
     pub scene_manager: Arc<Mutex<SceneManager>>,
     audio: Mutex<AudioLink>,
@@ -1113,12 +1115,15 @@ impl AppState {
         let param_layouts = Mutex::new(super::param_layout::Layouts::load(&data_dir));
         let block_presets = Mutex::new(BlockPresets::load(&data_dir));
         let favorites = Mutex::new(super::favorites::Favorites::load(&data_dir));
+        let looper = Looper::new(48000.0);
+        let looper_monitor = looper.monitor();
         Ok(Self {
             lv2_host,
             effect_chain: Arc::new(Mutex::new(EffectChainState::new())),
             // Replaced with the JACK sample rate when the audio engine starts
             tuner: Arc::new(Mutex::new(Tuner::new(48000.0))),
-            looper: Arc::new(Mutex::new(Looper::new(48000.0))),
+            looper: Arc::new(Mutex::new(looper)),
+            looper_monitor,
             preset_manager: Arc::new(Mutex::new(PresetManager::new(data_dir.join("presets"))?)),
             scene_manager: Arc::new(Mutex::new(SceneManager::new(data_dir.join("scenes"))?)),
             audio: Mutex::new(AudioLink::default()),

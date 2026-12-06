@@ -6,6 +6,7 @@ pub mod jack_client;
 pub mod latency;
 pub mod loop_files;
 pub mod looper;
+mod looper_monitor;
 pub mod master;
 pub mod routing;
 pub mod spectrum;
@@ -15,7 +16,7 @@ pub mod tuner;
 
 pub use chain_switcher::{ChainControl, ChainSwitcher};
 pub use engine::AudioEngine;
-pub use looper::{Looper, LooperSettings};
+pub use looper::{Looper, LooperMonitor, LooperSettings};
 pub use split_chain::{ChainNode, SplitType};
 pub use tuner::{Tuner, TunerResult};
 
