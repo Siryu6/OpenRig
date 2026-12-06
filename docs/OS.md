@@ -111,17 +111,16 @@ image has no driver for, to check the `simpledrm` fallback. The copy's JACK buff
 
 ## Flash
 
-Release images are on the [releases page](https://github.com/Siryu6/OpenRig/releases)
-(`openrig-os-<version>-rpi5.img.xz`, `…-x86_64.img.xz`; the tools below
-take them compressed). Write the image to a micro SD card (Pi) or a USB stick / SSD (mini PC) with
-[Raspberry Pi Imager](https://www.raspberrypi.com/software/) ("Use custom"),
-[balenaEtcher](https://etcher.balena.io), or `dd`:
+Installing a release image, on a Pi or a mini PC, is in the user guide:
+[Raspberry Pi 5](https://docs.openrig.eu/getting-started/raspberry-pi/),
+[mini PC](https://docs.openrig.eu/getting-started/mini-pc/). A local build
+is written the same way, for instance:
 
 ```bash
 sudo dd if=os/output/rpi5/images/sdcard.img of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-The mini PC boots it in UEFI mode; turn Secure Boot off.
+The mini PC boots it in UEFI mode, with Secure Boot off.
 
 ## Settings
 
@@ -324,16 +323,9 @@ in the SVG); the build does not render it again. Any PNG works. Before Linux dri
 
 ## SSH and logs
 
-Put your public keys in a file named `authorized_keys` on the FAT partition
-(copied at each boot; removing the file revokes them), then connect to the
-address shown in Settings → Wi-Fi (Ethernet included):
-
-```bash
-ssh root@192.168.1.42         # the address your router gave it
-tail -f /var/log/messages     # jackd, pedalboard, storage messages
-cat /etc/pedalboard-release   # version of the image
-pedalboard-report > /tmp/report.txt   # everything a bug report needs
-```
+Logging in with a key (`authorized_keys` on the FAT partition, copied at
+each boot) and the everyday commands are in the user guide:
+[SSH and logs](https://docs.openrig.eu/help/ssh/). Behind them:
 
 syslogd keeps up to 1024 bytes of a message
 (`board/common/busybox.fragment`; BusyBox defaults to 256, which cut the
@@ -357,55 +349,31 @@ boot does it too).
 
 ## Troubleshooting
 
-- **Black screen, nothing on SSH.** See the boot messages:
-  - Pi: edit `cmdline.txt` from a computer (on the `SYSTEM` partition in
-    use, 2 on a new card): remove `quiet loglevel=3` and add
-    `console=tty1`. Keep it on one line.
-  - x86_64: press F4 repeatedly while the PC starts (Escape works too, but
-    some PCs open their firmware setup with it), then choose
-    **Pedalboard (boot messages)**. The kernel has no text
-    console, so they are drawn on the firmware's framebuffer
-    (`earlycon=efifb`), and an error stays on screen (`panic=0`). On images
-    older than this menu, edit `EFI/BOOT/grub.cfg` on the EFI partition:
-    replace `quiet loglevel=3` with `loglevel=7 earlycon=efifb keep_bootcon`.
-  - The data partition is created on the first boot: if the disk still has
-    only 2 partitions afterwards, Linux stopped before the system started.
-- **x86_64: low resolution, sluggish UI or audio dropouts on a PC with
-  a working picture.** The display may be on the firmware's framebuffer
-  (`simpledrm`) with the UI rendered on the CPU: the GPU has no driver in
-  the image, or the Intel driver failed (`dmesg | grep -iE "i915|drm"`
-  over SSH; `ls /sys/class/drm` shows `card0` driven by `simpledrm`).
-- **Wrong resolution, or no picture from an HDMI screen powered by the Pi.**
-  Some small panels send no or wrong display data (EDID), or are not ready
-  when the Pi starts. Add the mode at the end of `cmdline.txt`, e.g.
-  `video=HDMI-A-1:1024x600@60D` for a 10" 1024 x 600 screen (`D` forces
-  the output on).
-- **USB devices dropping out (screen touch, audio interface).** The Pi 5
-  gives USB devices 1.6 A only with the official 27 W (5 V 5 A) supply,
-  600 mA otherwise: a screen and an audio interface both powered by the Pi
-  need it.
+The steps for users (boot messages, screen modes, power, no sound, a silent
+output) are in the user guide:
+[Troubleshooting](https://docs.openrig.eu/help/troubleshooting/). What
+lies behind them:
+
+- **Boot messages on x86_64.** The kernel has no text console, so the
+  **Pedalboard (boot messages)** entry of the boot menu (F4 or Escape)
+  draws them on the firmware's framebuffer (`earlycon=efifb`), and an error
+  stays on screen (`panic=0`). Images older than this menu keep their
+  `grub.cfg`: updates do not change the boot loader.
+- **Data partition.** It is created on the first boot: a disk that still
+  has only 2 partitions afterwards stopped before the system started.
+- **x86_64 display on `simpledrm`.** A low resolution, a sluggish UI or
+  audio dropouts on a PC with a working picture: the GPU has no driver in
+  the image, or the Intel driver failed (`dmesg | grep -iE "i915|drm"`;
+  `ls /sys/class/drm` shows `card0` driven by `simpledrm`), and the UI is
+  rendered on the CPU.
 - **Wi-Fi refuses the password.** The app logs nmcli's own message and the
   security of the network (`grep -E "nmcli|Wi-Fi" /var/log/messages`), and
   `pedalboard-report` adds what NetworkManager and wpa_supplicant said.
-  WPA2, WPA2/WPA3 and WPA3-only networks are supported since 0.12.1; set
-  `wifi_country` in `pedalboard.txt` if your network uses channels 12–13
-  or 5 GHz DFS channels.
-- **No sound.** `cat /proc/asound/cards` lists the interfaces the kernel
-  sees; set `audio_device` in `pedalboard.txt` to one of the names in
-  brackets. `tail -f /var/log/messages` shows why jackd does not start.
-- **An output stays silent while its meter moves** (multi-channel
-  interfaces and HATs). At start the app logs the interface ports it sees
-  and what it connected (`grep -E "Interface|Connected|connect" /var/log/messages`):
-  if `pedalboard:out_3 → system:playback_3` is there, the signal leaves
-  OpenRig and the silence is past JACK. `cat /proc/asound/card<card>/pcm0p/sub0/hw_params`
-  shows how many channels JACK opened the card with. Many multi-channel
-  cards and HATs have mixer controls per channel that start muted or at
-  zero: check them with `amixer -c <card> contents` (card number from
-  `cat /proc/asound/cards`). To test the card without OpenRig, free it
-  from jackd and play a test on every channel, in one line:
-  `killall jackd; speaker-test -D hw:<card> -c 8 -t wav`. Init starts
-  jackd again 2 s later; it waits for the card until the test ends
-  (Ctrl+C).
+  `wifi_country` matters for channels 12–13 and 5 GHz DFS channels.
+- **A silent output.** `cat /proc/asound/card<card>/pcm0p/sub0/hw_params`
+  shows how many channels JACK opened the card with. After
+  `killall jackd; speaker-test …`, init starts jackd again 2 s later and
+  it waits for the card until the test ends.
 
 ## Updates
 
@@ -557,15 +525,16 @@ kernel and give the user real-time limits (`@audio - rtprio 95`,
 
 ## Not done yet
 
-- The x86_64 image is tested in QEMU only. The Pi 5 image runs on a Pi 5
-  (8 GB) with a Scarlett 2i2 at 128 x 2, HDMI display, Wi-Fi and Ethernet,
-  A/B updates and their rollback.
-- Updates from the pedalboard itself (Settings: download over Wi-Fi or
-  from a USB stick, then restart): for now with `pedalboard-update` over
-  SSH. Writing a whole image to the card replaces the partition table, so
-  `/data` is recreated empty: back up `/data/pedalboard` first.
+- The x86_64 image is tested in QEMU, and by some community members on
+  their own PCs. The Pi 5 image runs on a Pi 5 (8 GB) with a Scarlett 2i2
+  at 128 x 2, HDMI display, Wi-Fi and Ethernet, A/B updates and their
+  rollback.
+- Installing an update from a USB stick: updates come over the network
+  (⋮ → Updates) or with `pedalboard-update` over SSH. Writing a whole image
+  to the card replaces the partition table, so `/data` is recreated empty:
+  make a backup first.
 - AMD graphics on x86_64 (needs the amdgpu firmware and driver; until then
   the UI shows through `simpledrm`, rendered on the CPU), `.local` names
-  (mDNS).
+  (mDNS) while Network MIDI is off.
 - The remote control's hotspot is not tested on hardware yet (QEMU has no
   Wi-Fi).

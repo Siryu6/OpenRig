@@ -11,58 +11,16 @@ The file format is described, versioned and validated by the
 community site both use that crate, and its README is the reference for
 the format.
 
-## On the pedalboard
-
-Presets page → share button (next to Save) opens the Rigs panel.
-
-- **Export** writes the current chain to `<data>/rigs/<name>.openrig`, and
-  to a USB drive when one is mounted (**To USB**, to the first drive by
-  name, at its top, or in its `OpenRig` folder on an ext4 drive; **Eject**
-  next to it ejects that drive, on the OpenRig OS, before pulling it out). MIDI CCs learned by the
-  blocks fit one controller setup, so they are left out unless the
-  **MIDI CCs** toggle is on. The note under the title lists what only this
-  pedalboard has (see below). **Author** sets, once, the name written in
-  every rig you export; it is kept with the session (empty: anonymous).
-  The rig also records how the rack draws each block (shape, family,
-  colour name and hex), and the community site draws it with exactly
-  those values.
-- **Import** lists the `.openrig` files of `<data>/rigs` and of the top
-  folder of mounted USB drives, each with its file name and export date
-  under the rig name (two rigs may share a name). Tap one to see what it
-  needs:
-  - **On board**: already here.
-  - **Store**: a plugin the store installs.
-  - **TONE3000**: a model downloaded with your TONE3000 account.
-  - **Missing**: cannot be had here, so the preset is imported without it.
-
-  **Install rig** installs and downloads what it can and keeps going when
-  one item fails. It then saves the chain as a new preset, with the paths
-  of this pedalboard, and loads it. Each item then shows whether it was
-  installed or failed, and why. Blocks left without their model say so in
-  the same message as the import summary.
-
-  A TONE3000 model the import could not get (no account, download failed)
-  stays referenced by the preset: exporting it again writes its TONE3000
-  source, not `local`, until the model is downloaded or replaced.
-
-`<data>` is `$PEDALBOARD_DATA_DIR`, else the platform data directory
-(`~/.local/share/pedalboard` on Linux, `/data/pedalboard` on the OS
-image).
-
-USB drives are found where the system mounts them: `/media/*` on the
-OpenRig OS (see [OS.md](OS.md#usb-drives)), `/media/<user>/*` and
-`/run/media/<user>/*` on Linux desktops, `/Volumes/*` on macOS. On Windows,
-copy files to `<data>/rigs` instead. `PEDALBOARD_MEDIA_DIR` replaces these
-places: each of its subfolders is taken as a drive. The list follows the
-drives plugged in and pulled out, without Refresh (the app looks every two
-seconds). The Rigs panel and Settings → Backup always show the same drive
-(the first one, by name), and a message about a drive (", and on
-<drive>") loses that part once the drive is ejected or pulled out.
+How to use rigs on the pedalboard is in the user guide:
+[Rigs on openrig.eu](https://docs.openrig.eu/using/rigs/) and
+[Rig files](https://docs.openrig.eu/using/rig-files/). This page covers how
+they work.
 
 ## On openrig.eu
 
-The Rigs panel has two tabs: **This pedalboard** (export and import, as
-above) and **openrig.eu**, the community site. Builds without the
+The Rigs panel has two tabs: **openrig.eu**, the community site, and
+**This pedalboard** (export and import of files, see
+[below](#rig-files-on-the-pedalboard)). Builds without the
 `rigs-online` feature have no second tab.
 
 - **Browse**: search (on-screen keyboard), sort (trending, new, top of
@@ -173,6 +131,54 @@ overall timeout: without network the tab says so and the pedalboard keeps
 playing. Browsing needs no account; favourites and publishing do. The
 site's API is described in the community site repository
 (`docs/API.md`).
+
+## Rig files on the pedalboard
+
+Presets page → share button (next to Save) opens the Rigs panel.
+
+- **Export** writes the current chain to `<data>/rigs/<name>.openrig`, and
+  to a USB drive when one is mounted (**To USB**, to the first drive by
+  name, at its top, or in its `OpenRig` folder on an ext4 drive; **Eject**
+  next to it ejects that drive, on the OpenRig OS, before pulling it out). MIDI CCs learned by the
+  blocks fit one controller setup, so they are left out unless the
+  **MIDI CCs** toggle is on. The note under the title lists what only this
+  pedalboard has (see below). **Author** sets, once, the name written in
+  every rig you export; it is kept with the session (empty: anonymous).
+  The rig also records how the rack draws each block (shape, family,
+  colour name and hex), and the community site draws it with exactly
+  those values.
+- **Import** lists the `.openrig` files of `<data>/rigs` and of mounted
+  USB drives (their top and their `OpenRig` folder), each with its file name and export date
+  under the rig name (two rigs may share a name). Tap one to see what it
+  needs:
+  - **On board**: already here.
+  - **Store**: a plugin the store installs.
+  - **TONE3000**: a model downloaded with your TONE3000 account.
+  - **Missing**: cannot be had here, so the preset is imported without it.
+
+  **Install rig** installs and downloads what it can and keeps going when
+  one item fails. It then saves the chain as a new preset, with the paths
+  of this pedalboard, and loads it. Each item then shows whether it was
+  installed or failed, and why. Blocks left without their model say so in
+  the same message as the import summary.
+
+  A TONE3000 model the import could not get (no account, download failed)
+  stays referenced by the preset: exporting it again writes its TONE3000
+  source, not `local`, until the model is downloaded or replaced.
+
+`<data>` is `$PEDALBOARD_DATA_DIR`, else the platform data directory
+(`~/.local/share/pedalboard` on Linux, `/data/pedalboard` on the OS
+image).
+
+USB drives are found where the system mounts them: `/media/*` on the
+OpenRig OS (see [OS.md](OS.md#usb-drives)), `/media/<user>/*` and
+`/run/media/<user>/*` on Linux desktops, `/Volumes/*` on macOS. On Windows,
+copy files to `<data>/rigs` instead. `PEDALBOARD_MEDIA_DIR` replaces these
+places: each of its subfolders is taken as a drive. The list follows the
+drives plugged in and pulled out, without Refresh (the app looks every two
+seconds). The Rigs panel and Settings → Backup always show the same drive
+(the first one, by name), and a message about a drive (", and on
+<drive>") loses that part once the drive is ejected or pulled out.
 
 ## Where blocks come from
 
