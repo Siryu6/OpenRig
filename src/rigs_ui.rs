@@ -16,6 +16,7 @@ use pedalboard::rigs::format::{Rig, Tone3000Model};
 use pedalboard::rigs::import::{self, Plan, Step, Subject};
 use pedalboard::rigs::{self, export, CatalogPlugin, RigFile};
 use pedalboard::state::{data_dir, AppState};
+use pedalboard::ui::text::{self, plural};
 
 use crate::{drives_ui, model, show_status, spawn, ui, App, Drives, RigFileInfo, RigItem, Rigs};
 
@@ -175,20 +176,7 @@ fn file_info(file: &RigFile) -> RigFileInfo {
 
 /// When a rig was exported, in local time ("06/11/2026 18:30")
 fn export_date(created: &str) -> Option<String> {
-    let time = chrono::DateTime::parse_from_rfc3339(created).ok()?;
-    Some(
-        time.with_timezone(&chrono::Local)
-            .format("%d/%m/%Y %H:%M")
-            .to_string(),
-    )
-}
-
-fn plural(n: usize, word: &str) -> String {
-    if n == 1 {
-        format!("1 {word}")
-    } else {
-        format!("{n} {word}s")
-    }
+    text::from_rfc3339(created).map(text::date_time)
 }
 
 /// The plugins of the store catalog: the kept index, else a fresh one.

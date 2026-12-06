@@ -2,7 +2,6 @@
 //! the binary (the generated Slint types only exist there).
 
 use crate::sync::MutexExt;
-use chrono::{Local, TimeZone};
 
 use crate::audio::split_chain::walk;
 use crate::audio::ChainNode;
@@ -199,10 +198,10 @@ pub struct SceneSlotView {
 }
 
 fn format_date(timestamp: u64) -> String {
-    Local
-        .timestamp_opt(timestamp as i64, 0)
-        .single()
-        .map(|d| d.format("%d/%m/%Y %H:%M").to_string())
+    i64::try_from(timestamp)
+        .ok()
+        .and_then(super::text::from_timestamp)
+        .map(super::text::date_time)
         .unwrap_or_default()
 }
 

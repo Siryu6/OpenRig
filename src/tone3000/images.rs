@@ -60,17 +60,7 @@ fn get(url: &str) -> Result<Vec<u8>> {
     if !(200..300).contains(&status) {
         bail!("HTTP {status}");
     }
-    let mut data = Vec::new();
-    response
-        .into_body()
-        .into_reader()
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut data)
-        .context("Picture download interrupted")?;
-    if data.len() as u64 > MAX_BYTES {
-        bail!("picture too large");
-    }
-    Ok(data)
+    crate::https::read_bounded(&mut response.into_body(), MAX_BYTES)
 }
 
 /// Fetch `url` as a `side` × `side` square

@@ -5,4 +5,5 @@ pub mod param_format;
 pub mod pots;
 pub mod search;
 pub mod slint_bridge;
+pub mod text;
 pub mod text_edit;

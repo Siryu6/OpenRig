@@ -882,25 +882,6 @@ fn finish_undo(work: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Short size for people: "820 KB", "1.4 GB"
-pub fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    if value < 10.0 {
-        format!("{value:.1} {}", UNITS[unit])
-    } else {
-        format!("{value:.0} {}", UNITS[unit])
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1353,13 +1334,5 @@ mod tests {
         assert!(left[0].to_string_lossy().contains("11-03"));
         assert!(dir.join("backups/other.tar.gz").exists());
         fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn sizes_read_well() {
-        assert_eq!(human_size(512), "512 B");
-        assert_eq!(human_size(1_400_000), "1.4 MB");
-        assert_eq!(human_size(820_000), "820 KB");
-        assert_eq!(human_size(2_300_000_000), "2.3 GB");
     }
 }

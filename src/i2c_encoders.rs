@@ -516,8 +516,11 @@ impl Encoders {
         } else {
             "encoder"
         };
-        let plural = if count == 1 { "" } else { "s" };
-        format!("{count} {noun}{plural} found ({})", self.addresses())
+        format!(
+            "{} found ({})",
+            crate::ui::text::plural(count, noun),
+            self.addresses()
+        )
     }
 
     /// Whether the boards have LEDs for [`Self::set_leds`]

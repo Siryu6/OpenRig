@@ -111,7 +111,7 @@ fn worker(
                         ui(&app, move |app| {
                             app.set_update_version(version.into());
                             app.set_update_kind(kind.into());
-                            app.set_update_size(megabytes(size).into());
+                            app.set_update_size(pedalboard::ui::text::size(size).into());
                             app.set_update_status(status.into());
                         });
                     }
@@ -177,10 +177,6 @@ fn kind_name(kind: Kind) -> &'static str {
         Kind::App => "app",
         Kind::System => "system",
     }
-}
-
-fn megabytes(bytes: u64) -> String {
-    format!("{} MB", bytes.saturating_add(500_000) / 1_000_000)
 }
 
 fn set_status(app: &Weak<App>, status: &'static str, message: &str) {

@@ -419,7 +419,7 @@ struct Grant {
 /// The site's HTTP API
 pub struct Client {
     base: String,
-    agent: ureq::Agent,
+    agent: &'static ureq::Agent,
     token: Option<String>,
 }
 
@@ -430,16 +430,6 @@ impl std::fmt::Debug for Client {
             .field("linked", &self.token.is_some())
             .finish()
     }
-}
-
-/// `User-Agent` the site asks for: `OpenRig/<version> (<arch>-<os>)`
-fn user_agent() -> String {
-    format!(
-        "OpenRig/{} ({}-{})",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::ARCH,
-        std::env::consts::OS
-    )
 }
 
 /// A slug as the site makes them; anything else is not put in a URL
@@ -462,15 +452,8 @@ impl Client {
     /// Anonymous client of the site at `base` ("https://openrig.eu")
     pub fn new(base: &str) -> Self {
         let base = base.trim().trim_end_matches('/').to_string();
-        let agent = crate::https::agent_config()
-            // Plain HTTP only for a site set by the owner (a local test)
-            .https_only(!base.starts_with("http://"))
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(30)))
-            .http_status_as_error(false)
-            .user_agent(user_agent())
-            .build()
-            .into();
+        // Plain HTTP only for a site set by the owner (a local test)
+        let agent = crate::https::agent(!base.starts_with("http://"));
         Self {
             base,
             agent,

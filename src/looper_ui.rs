@@ -116,11 +116,7 @@ fn show_loops(app: &App, loops: Vec<SavedLoop>) {
                 0 => time(l.seconds),
                 bars => format!(
                     "{} · {} BPM {} · {}",
-                    if bars == 1 {
-                        "1 bar".into()
-                    } else {
-                        format!("{bars} bars")
-                    },
+                    pedalboard::ui::text::plural(bars, "bar"),
                     l.bpm.round(),
                     signature(l.beats_per_bar),
                     time(l.seconds)
