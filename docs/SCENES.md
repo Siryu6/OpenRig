@@ -127,8 +127,10 @@ directory:
 
 ## Footswitches
 
-The Live page shows the 8 switches as tiles; tapping a tile does what the
-switch does. The mode is chosen on that page and kept across restarts:
+How to play the Live page, assign switches and use momentary switches is
+in the user guide:
+[Live page and footswitches](https://docs.openrig.eu/using/live/). The
+rules behind it:
 
 | Mode | Switch n | LED |
 |------|----------|-----|
@@ -136,46 +138,28 @@ switch does. The mode is chosen on that page and kept across restarts:
 | **Scenes** | Recalls scene n of the preset | Amber on the current scene |
 | **Setlist** | Loads preset n of the setlist | Amber on the loaded slot |
 
-In Stomp mode each switch follows the chain order (switch 1 = first block,
-and so on), unless a block was assigned to it: **Assign**, then tap a tile
-and pick the block, or "Automatic" to go back to the chain order.
-Assignments are saved in the preset. A block added or moved in the middle
-of the chain shifts the automatic switches after it; an assigned switch
-keeps its block wherever it goes. Scenes saved before a block was added
-do not know it: recalling one leaves the block as it is, and the scene
-takes it in as it is when you leave that scene.
-
-The picker also lists the switches of each plugin (its on/off parameters),
-as "Splinter · Hold" or "Plate · Freeze". A switch assigned to one plays
-that parameter instead of the block's on/off. On top of the picker,
-**Latching** or **Momentary** sets how the switch plays it:
-
-- **Latching** (default): each press flips it.
-- **Momentary**: it flips while the switch is held and flips back on
-  release. Hold a glitch or a freeze for as long as the foot stays down.
-
-The tile shows what the switch plays and how ("Hold · Momentary"). A
-momentary switch works from the footswitches, the tiles (on while touched),
-keys `1`–`8` and MIDI CC 49–56. The encoder has no release: a first press
-holds it, the next one lets it go.
-
-A held switch never leaves a parameter stuck: changing the Live mode or the
-hardware lets it go. A scene recall, a preset load or a touch on the
-parameter while it is held wins: the release then leaves the new value as
-it is.
-
-Switches act when pressed, not on release, so a scene change lands on the
-beat. Only a momentary switch also acts on release.
-
-**Tap switch**: with two switches or more (Settings → Hardware), the last
-physical switch (FS 4 with the four default GPIOs) taps the tempo instead
-by default. Held for
-0.8 s it opens the tuner; pressing any switch then closes it and goes back
-to the previous page. It can be
-turned off in Settings, which gives the switch back to the mode.
-
-Keyboard (USB keyboard, or the desktop build): keys `1`–`8` are switches 1
-to 8 (with the same hold on the tap switch), `t` taps the tempo.
+- The mode is kept across restarts; Stomp assignments are saved in the
+  preset. Unassigned switches follow the chain order, so a block added or
+  moved in the middle of the chain shifts the automatic switches after it;
+  an assigned switch keeps its block wherever it goes.
+- Scenes saved before a block was added do not know it: recalling one
+  leaves the block as it is, and the scene takes it in as it is when you
+  leave that scene.
+- A plugin switch is one of the plugin's on/off parameters. **Latching**
+  (default) flips it on each press; **Momentary** flips it while held and
+  back on release, from the footswitches, the tiles, keys `1`–`8` and MIDI
+  CC 49–56. The encoder has no release: a first press holds it, the next
+  one lets it go.
+- A held switch never leaves a parameter stuck: changing the Live mode or
+  the hardware lets it go. A scene recall, a preset load or a touch on the
+  parameter while it is held wins: the release then leaves the new value.
+- Switches act when pressed, not on release, so a scene change lands on
+  the beat. Only a momentary switch also acts on release.
+- **Tap switch**: with two switches or more (Settings → Hardware), the last
+  physical switch taps the tempo by default. Held for 0.8 s it opens the
+  tuner; pressing any switch then goes back to the previous page. Turning
+  it off gives the switch back to the mode. Keys `1`–`8` follow the same
+  rules (with the same hold on the tap switch), `t` taps the tempo.
 
 ## Tempo
 

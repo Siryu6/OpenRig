@@ -28,38 +28,20 @@ it is off: no web server, no timers, no work in the UI's refresh.
 
 ## Set-up
 
-### Without a screen
+Turning it on, from Settings → Remote control or from `pedalboard.txt`
+before the first start, is in the user guide:
+[Remote control](https://docs.openrig.eu/setup/remote/). Behind it:
 
-Edit `pedalboard.txt` on the card's FAT partition (from any computer) before
-the first start:
-
-```ini
-remote_password=choose-8-to-63-characters
-# optional: a Wi-Fi network to join
-wifi_ssid=Home
-wifi_password=its-key
-```
-
-At the next start the pedal keeps the password as a hash and the Wi-Fi
-network as a NetworkManager profile on its data partition, then rewrites
-those lines as `remote_password=(saved)`, `wifi_ssid=(saved) Home` and
-`wifi_password=(saved)`: the card holds no secret afterwards. Write a new
-value to change it, or `remote_password=off` to turn the remote control off
-(the password, the hotspot and every session go).
-
-Then, from the phone or tablet:
-
-- on the pedal's hotspot `OpenRig-XXXX` (key: the remote control password),
-  open <http://10.42.0.1>;
-- on your own network, open `http://<the pedal's address>` (your router
-  lists it as `pedalboard`). With Network MIDI on, avahi also announces the
-  pedal's name: `http://pedalboard.local` works too.
-
-### With a touchscreen
-
-Settings → Remote control: turn it on, choose the password, and read the
-addresses to open. The same card changes the password, signs every device
-out, and sets the hotspot.
+- `remote_password`, `wifi_ssid` and `wifi_password` in `pedalboard.txt`
+  are read at start. The pedal keeps the password as a hash and the Wi-Fi
+  network as a NetworkManager profile on its data partition, then rewrites
+  those lines as `remote_password=(saved)`, `wifi_ssid=(saved) Home` and
+  `wifi_password=(saved)`: the card holds no secret afterwards.
+  `remote_password=off` turns the remote control off (the password, the
+  hotspot and every session go).
+- With Network MIDI on, avahi also announces the pedal's name:
+  `http://pedalboard.local` works next to its address and the hotspot's
+  `http://10.42.0.1`.
 
 ## Where the screen is
 
@@ -162,7 +144,10 @@ Limits:
   resize wins). Nothing is drawn while no client shows the Editor; then at
   most about 30 frames per second, and only the areas that changed. After
   a tap, drag or key, the frame showing its effect is sent as soon as the
-  UI has handled it instead of waiting for the next slot. Small areas go as
+  UI has handled it instead of waiting for the next slot. Drawn in memory,
+  the UI turns on `Features.flat`: knobs, footswitches and rack blocks are
+  drawn flat, without their rounded gradients, which the software renderer
+  would draw without the rounded corners. Small areas go as
   PNG, larger ones as JPEG (quality 80). `PEDALBOARD_REMOTE_FRAMES=png` or
   `jpeg` forces one. A frame is a 14-byte header (format, position, window
   size) and the picture; pointer and key events come back as JSON.

@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>The open source guitar pedalboard you build yourself.</b><br>
-  Raspberry Pi 5 or x86_64 mini PC, a USB audio interface and a touchscreen.
+  Raspberry Pi 5 or x86_64 mini PC, a USB audio interface, and a touchscreen or your phone.
 </p>
 
 <p align="center">
@@ -62,13 +62,16 @@ It is a young project: expect rough edges, and
 ## Get started
 
 1. **[Gather the hardware](https://docs.openrig.eu/getting-started/hardware/)**: a Raspberry Pi 5
-   (or an x86_64 mini PC with AVX2, e.g. an Intel N100), a class-compliant USB audio interface, a
-   touchscreen and a micro SD card. Footswitches and a MIDI pedal are optional.
-2. **Write the image** from the [latest release](https://github.com/Siryu6/OpenRig/releases/latest):
+   (or an x86_64 mini PC with AVX2, e.g. an Intel N100), a class-compliant USB audio interface
+   and a micro SD card. A touchscreen is recommended; without one, your phone or tablet is the
+   screen ([remote control](https://docs.openrig.eu/setup/remote/)). Footswitches and a MIDI
+   pedal are optional.
+2. **Write the image** from [openrig.eu/download](https://openrig.eu/download) or the
+   [latest release](https://github.com/Siryu6/OpenRig/releases/latest):
    [Raspberry Pi 5](https://docs.openrig.eu/getting-started/raspberry-pi/) or
    [x86_64 mini PC](https://docs.openrig.eu/getting-started/mini-pc/).
 3. **[First start](https://docs.openrig.eu/getting-started/first-start/)**: levels, Wi-Fi,
-   TONE3000 and your first sound.
+   input level, openrig.eu and TONE3000, and your first sound.
 
 Then the [tour of the screen](https://docs.openrig.eu/using/tour/) shows where everything is.
 When something goes wrong, see [Troubleshooting](https://docs.openrig.eu/help/troubleshooting/)
@@ -83,9 +86,11 @@ lilv (`apt install jackd2 liblilv-0-0`); start JACK, then `./pedalboard`.
 | | |
 |---|---|
 | **Getting started** | [Hardware](https://docs.openrig.eu/getting-started/hardware/) · [Raspberry Pi 5](https://docs.openrig.eu/getting-started/raspberry-pi/) · [Mini PC](https://docs.openrig.eu/getting-started/mini-pc/) · [First start](https://docs.openrig.eu/getting-started/first-start/) |
-| **Playing** | [Tour](https://docs.openrig.eu/using/tour/) · [Rack](https://docs.openrig.eu/using/rack/) · [Block editor](https://docs.openrig.eu/using/editor/) · [Neural blocks](https://docs.openrig.eu/using/neural-blocks/) · [TONE3000](https://docs.openrig.eu/using/tone3000/) · [Presets, scenes and setlists](https://docs.openrig.eu/using/presets/) · [Live](https://docs.openrig.eu/using/live/) · [Tuner and looper](https://docs.openrig.eu/using/tuner-looper/) · [MIDI](https://docs.openrig.eu/using/midi/) |
-| **Setting up** | [Settings](https://docs.openrig.eu/setup/settings/) · [Inputs and outputs](https://docs.openrig.eu/setup/routing/) · [Updates](https://docs.openrig.eu/setup/updates/) · [Footswitches](https://docs.openrig.eu/setup/footswitches/) · [LV2 plugins](https://docs.openrig.eu/setup/lv2/) · [pedalboard.txt](https://docs.openrig.eu/setup/pedalboard-txt/) · [Performance](https://docs.openrig.eu/setup/performance/) |
+| **Playing** | [Tour](https://docs.openrig.eu/using/tour/) · [Rack](https://docs.openrig.eu/using/rack/) · [Block editor](https://docs.openrig.eu/using/editor/) · [Plugin views](https://docs.openrig.eu/using/plugin-views/) · [Neural blocks](https://docs.openrig.eu/using/neural-blocks/) · [TONE3000](https://docs.openrig.eu/using/tone3000/) · [Presets, scenes and setlists](https://docs.openrig.eu/using/presets/) · [Rig files](https://docs.openrig.eu/using/rig-files/) · [Live](https://docs.openrig.eu/using/live/) · [Encoder](https://docs.openrig.eu/using/encoder/) · [Tuner and looper](https://docs.openrig.eu/using/tuner-looper/) · [MIDI](https://docs.openrig.eu/using/midi/) |
+| **openrig.eu** | [Rigs on openrig.eu](https://docs.openrig.eu/using/rigs/) · [Link your pedalboard](https://docs.openrig.eu/using/link/) · [Your board](https://docs.openrig.eu/using/hardware/) |
+| **Setting up** | [Settings](https://docs.openrig.eu/setup/settings/) · [Inputs and outputs](https://docs.openrig.eu/setup/routing/) · [Updates](https://docs.openrig.eu/setup/updates/) · [Backup and restore](https://docs.openrig.eu/setup/backup/) · [USB drives](https://docs.openrig.eu/setup/usb-drives/) · [Footswitches and knob boards](https://docs.openrig.eu/setup/footswitches/) · [Plugin store](https://docs.openrig.eu/setup/store/) · [LV2 plugins](https://docs.openrig.eu/setup/lv2/) · [Remote control](https://docs.openrig.eu/setup/remote/) · [pedalboard.txt](https://docs.openrig.eu/setup/pedalboard-txt/) · [Performance](https://docs.openrig.eu/setup/performance/) |
 | **Help** | [Troubleshooting](https://docs.openrig.eu/help/troubleshooting/) · [SSH access](https://docs.openrig.eu/help/ssh/) · [FAQ](https://docs.openrig.eu/help/faq/) |
+| **Developers** | [Build from source](https://docs.openrig.eu/dev/build/) · [How it works](https://docs.openrig.eu/dev/architecture/) · [Contributing](https://docs.openrig.eu/dev/contributing/) |
 
 The guide is built from [Siryu6/openrig-doc](https://github.com/Siryu6/openrig-doc):
 fixes are welcome there.
@@ -307,9 +312,10 @@ Three threads share the chain:
 - [docs/ROUTING.md](docs/ROUTING.md): inputs, outputs, sends and returns, `routing.json`
 - [docs/STORE.md](docs/STORE.md): the plugin store: charter, signed index, install and removal
 - [docs/BACKUP.md](docs/BACKUP.md): backup and restore: what is saved, the archive format, safety
+- [docs/RIGS.md](docs/RIGS.md): rigs: the `.openrig` format, export and import, the openrig.eu
+  client (browse, link, favourites, publish)
 - [docs/NEURAL_MODELS.md](docs/NEURAL_MODELS.md): the Amp / Amp + Cab / Pedal / Cabinet /
   Space blocks, TONE3000, roadmap
-- [PROJECT_STATUS.md](PROJECT_STATUS.md): what works, what is left
 
 ## License
 
