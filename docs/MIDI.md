@@ -33,6 +33,8 @@ HeadRush, a Quad Cortex, a Boss…) works as is.
 | CC32 0 | Leave the setlist (PC selects presets again) |
 | CC32 n | Load setlist n, counting from 1 (setlists sorted by name) |
 | CC49–56 | Footswitch 1–8, as pressed in the current Live mode. A momentary stomp switch is down at 64–127 and up at 0–63 |
+| CC57 | Navigation, as the encoder turning: relative, 65–127 = 1–63 steps right, 0–63 = 64–1 steps left, 64 = no move (at most 8 steps per message) |
+| CC58 | Navigation, as the encoder's button: down at 64–127, up at 0–63. Released before 600 ms = select (Return), held = back (Escape) |
 | CC60 | Looper: 0–63 overdub, 64–127 record |
 | CC61 | Looper: 0–63 stop, 64–127 play |
 | CC63 | Looper: undo (64–127) |
@@ -48,6 +50,19 @@ that resends its PC does not interrupt tails.
 
 CC0, CC32, CC49–72 and CC120–127 (channel mode) are reserved: they cannot be
 learned.
+
+### Navigation
+
+CC57 and CC58 drive the screen like the rotary encoder of
+[Settings → Hardware](FEATURES.md), for a board with no touch screen and no
+GPIO (a mini PC on HDMI): they send the same key presses (Left / Right,
+Return, Escape), so the focus, the page switcher on hold, dialogs and the
+on-screen keyboard behave exactly as with the encoder or a keyboard. Nothing
+to set in OpenRig: set a knob of the controller to send CC57 in a relative
+mode (often called "Relative 1", "binary offset" or "64 ± n"), and a button
+to send CC58 as a momentary switch (127 down, 0 up). An absolute knob (0–127)
+is not suited: each value would read as a big jump. They keep working while
+a block is learning MIDI, so **Done** can still be reached.
 
 ## Learning a controller
 

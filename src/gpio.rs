@@ -22,8 +22,7 @@ use anyhow::{Context, Result};
 use gpiocdev::line::{Bias, EdgeDetection, EdgeKind, Value};
 use gpiocdev::{Chip, Request};
 use pedalboard::hardware::{Hardware, Line, LONG_PRESS};
-use slint::platform::{Key, WindowEvent};
-use slint::ComponentHandle;
+use slint::platform::Key;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -39,13 +38,7 @@ const DEBOUNCE: Duration = Duration::from_millis(30);
 const QUADRATURE: [i8; 16] = [0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0];
 
 fn press_key(app: &slint::Weak<App>, key: Key) {
-    crate::ui(app, move |app| {
-        let text: slint::SharedString = key.into();
-        app.window()
-            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        app.window()
-            .dispatch_event(WindowEvent::KeyReleased { text });
-    });
+    crate::ui(app, move |app| crate::press_key(app, key));
 }
 
 /// Keeps the inputs (a thread per GPIO line) and the I2C polling alive:

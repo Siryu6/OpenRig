@@ -348,7 +348,8 @@ What OpenRig does, in more technical detail than the
 - **MIDI** (feature `midi`, default): every USB / DIN MIDI input is heard,
   hot-plugged. Helix-compatible map: Program Change and CC0 banks for
   presets (or setlist slots), CC69 scenes, CC64 tap, CC68 tuner, CC49–56
-  footswitches, CC60–63 and CC66 looper; MIDI clock sets the tempo; MIDI learn on any
+  footswitches, CC60–63 and CC66 looper, CC57–58 navigate the screen like
+  the encoder; MIDI clock sets the tempo; MIDI learn on any
   block parameter or on / off (expression pedals) with a heel / toe range,
   saved with the preset; notes and free CCs go to LV2 plugins taking MIDI.
   See [MIDI.md](MIDI.md).

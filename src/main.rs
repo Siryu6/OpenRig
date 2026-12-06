@@ -173,6 +173,19 @@ pub(crate) fn ui(app: &slint::Weak<App>, f: impl FnOnce(&App) + Send + 'static) 
     });
 }
 
+/// A key pressed and released, as a keyboard sends it: the encoder and MIDI
+/// navigation drive the UI this way, so they behave as its arrow, Return
+/// and Escape keys
+#[cfg(any(feature = "gpio", feature = "midi"))]
+pub(crate) fn press_key(app: &App, key: slint::platform::Key) {
+    use slint::platform::WindowEvent;
+    let text: SharedString = key.into();
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
 /// Borrow the state of a page for a callback; `None` (logged) when a callback
 /// run from inside another (a Slint re-entry) already holds it, so the inner
 /// one is skipped rather than panicking

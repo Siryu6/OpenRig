@@ -1,5 +1,6 @@
 //! MIDI on the UI thread: the commands of `pedalboard::midi` (presets,
-//! setlists, scenes, footswitches, looper, tap tempo, tuner), the controls
+//! setlists, scenes, footswitches, looper, tap tempo, tuner, navigation
+//! with the encoder's key presses), the controls
 //! learned by the blocks, the clock, and Settings → MIDI.
 //!
 //! Learning, in the block editor: tap MIDI, then touch a control and move a
@@ -35,6 +36,10 @@ const CLOCK_LOST: Duration = Duration::from_secs(1);
 const NO_TARGET: i32 = -2;
 /// `midi-learn-target` of the block's on/off switch
 const BYPASS_TARGET: i32 = -1;
+/// Most steps one navigation message moves, so a stray value (an absolute
+/// knob at 0) cannot run through a whole list
+#[cfg(feature = "midi")]
+const NAVIGATE_MAX_STEPS: u8 = 8;
 
 #[derive(Default)]
 #[cfg_attr(not(feature = "midi"), allow(dead_code))]
@@ -48,6 +53,10 @@ struct Midi {
     /// Learning: the controller moved, or the control touched, first
     learn_controller: Option<u8>,
     learn_target: Option<MidiTarget>,
+    /// Navigation button presses so far; the one held down (0: none),
+    /// until it is released or a long press consumes it
+    nav_presses: u32,
+    nav_held: u32,
     timer: Option<slint::Timer>,
     #[cfg(feature = "midi")]
     io: Option<crate::midi_io::MidiIo>,
@@ -270,8 +279,57 @@ fn on_message(app: &App, state: &AppState, message: MidiMessage) {
             Some(PresetStep::Preset(id)) => crate::load_preset(app, state, &id),
             None => {}
         },
+        MidiAction::Navigate(steps) => navigate(app, steps),
+        MidiAction::NavigateButton(down) => navigate_button(app, down),
         MidiAction::Controller { controller, value } => controlled(app, state, controller, value),
     }
+}
+
+/// CC 57: the arrow keys the encoder sends when turned
+#[cfg(feature = "midi")]
+fn navigate(app: &App, steps: i8) {
+    use slint::platform::Key;
+    let key = if steps > 0 {
+        Key::RightArrow
+    } else {
+        Key::LeftArrow
+    };
+    for _ in 0..steps.unsigned_abs().min(NAVIGATE_MAX_STEPS) {
+        crate::press_key(app, key);
+    }
+}
+
+/// CC 58: as the encoder's button, Return when released, or Escape once
+/// held for a long press
+#[cfg(feature = "midi")]
+fn navigate_button(app: &App, down: bool) {
+    use slint::platform::Key;
+    if !down {
+        if MIDI.with(|m| std::mem::take(&mut m.borrow_mut().nav_held)) != 0 {
+            crate::press_key(app, Key::Return);
+        }
+        return;
+    }
+    let press = MIDI.with(|m| {
+        let mut m = m.borrow_mut();
+        m.nav_presses = m.nav_presses.wrapping_add(1).max(1);
+        m.nav_held = m.nav_presses;
+        m.nav_presses
+    });
+    let weak = app.as_weak();
+    slint::Timer::single_shot(pedalboard::hardware::LONG_PRESS, move || {
+        let held = MIDI.with(|m| {
+            let mut m = m.borrow_mut();
+            let held = m.nav_held == press;
+            if held {
+                m.nav_held = 0;
+            }
+            held
+        });
+        if let (true, Some(app)) = (held, weak.upgrade()) {
+            crate::press_key(&app, Key::Escape);
+        }
+    });
 }
 
 /// Program Change: a slot of the setlist, or a preset of the list. The
@@ -366,6 +424,11 @@ fn learn_touch(app: &App, state: &AppState, target: i32) {
 fn learn_controller(app: &App, state: &AppState, controller: u8) -> bool {
     let waiting = MIDI.with(|m| m.borrow().learn_target);
     if waiting.is_none() && shown_assign(app, state).is_some_and(|a| a.controller == controller) {
+        return false;
+    }
+    // Navigation keeps working while learning, so a board with no touch
+    // screen can still move to Done
+    if matches!(controller, midi::CC_NAVIGATE | midi::CC_NAVIGATE_BUTTON) {
         return false;
     }
     if midi::is_global(controller) {

@@ -13,6 +13,8 @@
 //! | CC 0 (Bank Select MSB) | Group of 128 presets in the preset list: PC n then loads preset 128 × group + n |
 //! | CC 32 (Bank Select LSB) | 0: leave the setlist (PC addresses the preset list); n: load setlist n |
 //! | CC 49–53, 54–56 | Footswitches 1–5, 6–8 (what they do depends on the Live mode; a momentary stomp switch is down at 64–127, up at 0–63) |
+//! | CC 57 | Navigate, like the encoder: relative, 65–127 = 1–63 steps right, 0–63 = 64–1 steps left |
+//! | CC 58 | Navigate, like the encoder's button: down at 64–127, up at 0–63; released quickly = select, held = back |
 //! | CC 60 | Looper: 0–63 overdub, 64–127 record |
 //! | CC 61 | Looper: 0–63 stop, 64–127 play |
 //! | CC 63 | Looper: undo (64–127) |
@@ -193,6 +195,10 @@ pub enum MidiAction {
     Mode(FootswitchMode),
     ModeStep(Step),
     PresetStep(Step),
+    /// CC 57: turn the navigation by n steps (negative: left)
+    Navigate(i8),
+    /// CC 58: the navigation button, and whether it is down (64–127)
+    NavigateButton(bool),
     /// A CC with no global meaning, for the learned assignments
     Controller {
         controller: u8,
@@ -205,6 +211,10 @@ pub const CC_BANK_MSB: u8 = 0;
 /// Bank Select LSB, used by Helix and Quad Cortex to pick a setlist
 pub const CC_BANK: u8 = 32;
 pub const CC_FOOTSWITCH: std::ops::RangeInclusive<u8> = 49..=56;
+/// UI navigation, for boards with no touch screen or encoder: a relative
+/// knob (64 = no move) and a button, sent as the encoder's key presses
+pub const CC_NAVIGATE: u8 = 57;
+pub const CC_NAVIGATE_BUTTON: u8 = 58;
 pub const CC_LOOPER_RECORD: u8 = 60;
 pub const CC_LOOPER_PLAY: u8 = 61;
 pub const CC_LOOPER_PLAY_ONCE: u8 = 62;
@@ -229,6 +239,7 @@ pub fn global_name(controller: u8) -> &'static str {
     match controller {
         CC_BANK_MSB | CC_BANK => "bank select",
         49..=56 => "footswitches",
+        CC_NAVIGATE | CC_NAVIGATE_BUTTON => "navigation",
         CC_LOOPER_RECORD..=CC_LOOPER_UNDO | CC_LOOPER_REVERSE..=CC_LOOPER_BLOCK => "the looper",
         CC_TAP => "tap tempo",
         CC_TUNER => "the tuner",
@@ -293,11 +304,23 @@ pub fn action(message: MidiMessage, settings: &MidiSettings) -> Option<MidiActio
             } else {
                 Step::Previous
             })),
+            CC_NAVIGATE => match navigation_steps(value) {
+                0 => None,
+                steps => Some(MidiAction::Navigate(steps)),
+            },
+            CC_NAVIGATE_BUTTON => Some(MidiAction::NavigateButton(high(value))),
             c if is_global(c) => None,
             controller => Some(MidiAction::Controller { controller, value }),
         },
         _ => None,
     }
+}
+
+/// Steps of a relative knob (binary offset, as most controllers send in
+/// their relative mode): 64 is no move, 65–127 turn right by 1–63, 0–63
+/// turn left by 64–1
+pub fn navigation_steps(value: u8) -> i8 {
+    (i16::from(value.min(127)) - 64) as i8
 }
 
 /// What a learned CC drives on a block
@@ -500,6 +523,15 @@ mod tests {
             act(cc(66, 0)),
             Some(MidiAction::Looper(LooperAction::HalfSpeed(false)))
         );
+        // Navigation: a relative knob and a button
+        assert_eq!(act(cc(57, 65)), Some(MidiAction::Navigate(1)));
+        assert_eq!(act(cc(57, 61)), Some(MidiAction::Navigate(-3)));
+        assert_eq!(act(cc(57, 0)), Some(MidiAction::Navigate(-64)));
+        assert_eq!(act(cc(57, 127)), Some(MidiAction::Navigate(63)));
+        assert_eq!(act(cc(57, 64)), None);
+        assert_eq!(act(cc(58, 127)), Some(MidiAction::NavigateButton(true)));
+        assert_eq!(act(cc(58, 0)), Some(MidiAction::NavigateButton(false)));
+        assert_eq!(global_name(57), "navigation");
         // Reserved global CCs do nothing; the others are for the blocks
         assert_eq!(act(cc(70, 127)), None);
         assert_eq!(
@@ -590,6 +622,7 @@ mod tests {
         // Presets, the global map and system messages stay with the host
         assert_eq!(for_plugins(&[0xc0, 3], &omni), None);
         assert_eq!(for_plugins(&[0xb0, 69, 1], &omni), None);
+        assert_eq!(for_plugins(&[0xb0, 57, 65], &omni), None);
         assert_eq!(for_plugins(&[0xf8], &omni), None);
         assert_eq!(for_plugins(&[0x90, 60], &omni), None);
         let ch2 = MidiSettings { channel: 2, ..omni };
