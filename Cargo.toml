@@ -64,7 +64,7 @@ splash = ["dep:png"]
 update = ["https", "dep:ring"]
 # Plugin store: downloads the signed catalog index and installs LV2 bundles
 # into the data directory (minisign check, tar.xz / tar.gz in pure Rust)
-store = ["https", "dep:ring", "dep:minisign-verify", "dep:lzma-rs"]
+store = ["https", "dep:ring", "dep:minisign-verify", "dep:lzma-rs", "dep:zip", "dep:bzip2"]
 # openrig.eu in the Rigs panel: browse, download, favourite and publish rigs
 # (HTTPS client, QR code of the link page)
 rigs-online = ["https", "dep:qrcodegen"]
@@ -144,6 +144,8 @@ argon2 = { version = "0.6", optional = true }
 getrandom = { version = "0.4", optional = true }
 # Frames of the full editor streamed to the browser
 jpeg-encoder = { version = "0.7", optional = true }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"], optional = true }
+bzip2 = { version = "0.6.1", optional = true }
 
 [dev-dependencies]
 blake2 = "0.11"  # minisign signatures of the store test
