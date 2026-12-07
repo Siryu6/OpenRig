@@ -539,12 +539,12 @@ fn builder_thread(
                 while let Ok(newer) = inbox.probes.try_recv() {
                     probe = newer;
                 }
-                let Probe { uri, values, freqs, done } = probe;
+                let Probe { uri, values, freqs, levels, done } = probe;
                 let measured = catch_unwind(AssertUnwindSafe(|| {
-                    response::measure(&host, &uri, &values, &freqs, sample_rate)
+                    response::measure(&host, &uri, &values, &freqs, &levels, sample_rate)
                 }));
                 match measured {
-                    Ok(Ok(gains)) => done(Some(gains)),
+                    Ok(Ok(measured)) => done(Some(measured)),
                     Ok(Err(e)) => {
                         debug!(error = %e, "Response not measured");
                         done(None);
