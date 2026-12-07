@@ -113,7 +113,7 @@ pub(crate) fn start(app: &App, state: &Arc<AppState>) -> slint::Timer {
             if step_shown {
                 watch.step.frame(&app, tap);
             }
-            if !eq_shown && scope.right != "spectrum" {
+            if !eq_shown && scope.right != "spectrum" && scope.right != "sweep" {
                 return;
             }
             let fall = RELEASE * elapsed;

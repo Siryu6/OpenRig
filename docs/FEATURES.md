@@ -56,8 +56,9 @@ What OpenRig does, in more technical detail than the
   phase differs, a cursor on the live phase when the plugin reports it) or
   a reverb's decay (a line from the pre-delay down to -60 dB at the RT60,
   and one per band when the low and high decays are set apart, the decay
-  and pre-delay to drag), a filter's or wah's cutoff (a handle on the
-  response: across to move the frequency, up and down for the resonance)
+  and pre-delay to drag), a filter's cutoff (a handle on the
+  response: across to move the frequency, up and down for the resonance),
+  a wah's or envelope filter's sweep (`SweepView`, below)
   or a pitch shifter's interval (the six strings of a guitar in standard
   tuning, the low one naming its open note and the note it plays now, the
   shift to drag across a neck of frets: "-2 st · D standard", "octave
@@ -90,8 +91,8 @@ What OpenRig does, in more technical detail than the
   `Glitch`), `tagline` (48 at most), `view` (`EqView`,
   `DynamicsView` with `dynamics` `Compressor`, `Limiter` or `Gate`,
   `EchoTimelineView`, `LfoView`, `DecayCurveView`, `StepGridView`,
-  `PitchView`, `SweepView` for a filter; a view the app does not draw leaves
-  it to inference)
+  `PitchView`, `SweepView` for a wah or envelope filter; a view the app
+  does not draw leaves it to inference)
   and, per control, `order` (the face order: controls the user has not
   arranged follow it, then the port order), `role` (what the control means
   to the view: `threshold`, `ratio`, `knee`, `makeup`, `inputGain`, `range`,
@@ -99,13 +100,25 @@ What OpenRig does, in more technical detail than the
   `delayTempoDivision`, `pingPong`, `lfoRate`, `lfoDepth`, `lfoShape`,
   `lfoWaveform`, `lfoTempoDivision`, `lfoPhase`, `stereoPhase`, `decay`,
   `decayLow`, `decayHigh`, `crossoverLow`, `crossoverHigh`, `preDelay`,
-  `resonance`, `pitchShift` in semitones, or cents with a cent unit),
+  `resonance`, `pitchShift` in semitones, or cents with a cent unit,
+  `sweepLow`, `sweepHigh`, `pedalPosition`, `sweepPosition`),
   `waveform` (the plugin's fixed LFO shape: `Sine`, `Triangle`, `Square`,
   `SawUp`, `SawDown`, or `SineToSquare` morphed by its `lfoShape`) and
   `primary` (its rank in the rack's knob strip, before the other controls,
   unless the user arranged them).
   A stated view or role wins over what the view infers from names; the
-  rest is inferred as for any plugin. With ping-pong on, a delay's echoes
+  rest is inferred as for any plugin. A `SweepView` (a wah, an envelope
+  filter) needs its `sweepLow` and `sweepHigh` frequencies and a
+  `pedalPosition` control or a `sweepPosition` meter: on the spectrum in
+  and out, the band between the two ends is shaded, with a bar along its
+  top filled up to where the filter is now, and the filter drawn as a
+  cookbook band pass of the `resonance` Q (0.707 without one) at
+  `low·(high/low)^p`, `p` read live from the meter (else the pedal), its
+  frequency named beside it. The ends of the travel (L, H) drag across;
+  the pedal (P) stands on the peak, dragged across for the pedal and up
+  and down for the resonance; with a meter, the peak where the pedal sets
+  it stays in grey under the live one. A high frequency below the low one
+  sweeps downward. Such a block is not measured: its peak moves. With ping-pong on, a delay's echoes
   alternate between a left lane (top) and a right lane (bottom); a toggle
   named "Ping Pong" is read the same way on any delay. A `StepGridView`
   (a stutter, slicer or rhythmic gate) is drawn only from the plugin's

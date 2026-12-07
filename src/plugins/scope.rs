@@ -3,7 +3,8 @@
 //! measured (its level over the last seconds, its spectrum, its waves in and
 //! out, a filter's response), and from its controls when they are understood:
 //! the echoes of a delay, the cycle of a modulation's LFO, the decay of a
-//! reverb, the cutoff of a filter, the strings a pitch shifter retunes.
+//! reverb, the cutoff of a filter, the sweep of a wah or envelope filter,
+//! the strings a pitch shifter retunes.
 
 /// Kind of block, and so what is shown of it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,7 @@ pub enum Drawn {
     Cycle(Box<Cycle>),
     Decay(Box<Decay>),
     Cutoff(Cutoff),
+    Sweep(Sweep),
     Shift(Shift),
     Tone(ToneStack),
 }
@@ -71,6 +73,13 @@ impl Scope {
     pub fn cutoff(&self) -> Option<&Cutoff> {
         match &self.drawn {
             Some(Drawn::Cutoff(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub fn sweep(&self) -> Option<&Sweep> {
+        match &self.drawn {
+            Some(Drawn::Sweep(s)) => Some(s),
             _ => None,
         }
     }
@@ -451,6 +460,63 @@ pub struct Cutoff {
     pub resonance: Option<Level>,
 }
 
+/// The sweep of a wah or envelope filter (`openrig:SweepView`): a resonant
+/// peak moving between two frequencies, by the pedal or the envelope
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sweep {
+    /// Frequency at the start of the sweep (heel down, no envelope), Hz
+    pub low: String,
+    /// Frequency at its end (toe down, full envelope), Hz; lower than `low`
+    /// for a sweep downward
+    pub high: String,
+    /// The pedal's position, minimum heel down to maximum toe down
+    pub pedal: Option<Level>,
+    /// Meter of where the sweep is now, 0 at `low` to 1 at `high`
+    pub position: Option<String>,
+    /// Cookbook Q of the peak
+    pub resonance: Option<String>,
+}
+
+/// Q of the peak of a sweep without a resonance control
+pub const SWEEP_Q: f32 = 0.707;
+
+impl Sweep {
+    /// Frequencies at the start and the end of the sweep, Hz
+    pub fn ends(&self, value: &impl Fn(&str) -> Option<f32>) -> Option<(f32, f32)> {
+        let hz = |symbol: &str| value(symbol).filter(|f| f.is_finite() && *f > 0.0);
+        Some((hz(&self.low)?, hz(&self.high)?))
+    }
+
+    /// The frequency at `position` along the sweep (0 to 1): equal octaves
+    /// along the travel
+    pub fn frequency(&self, value: &impl Fn(&str) -> Option<f32>, position: f32) -> Option<f32> {
+        let (low, high) = self.ends(value)?;
+        Some(low * (high / low).powf(position.clamp(0.0, 1.0)))
+    }
+
+    /// Where the pedal sets the sweep, 0 to 1 (none without a pedal)
+    pub fn pedal(&self, value: &impl Fn(&str) -> Option<f32>) -> Option<f32> {
+        self.pedal.as_ref()?.read(value)
+    }
+
+    pub fn q(&self, value: &impl Fn(&str) -> Option<f32>) -> f32 {
+        self.resonance
+            .as_deref()
+            .and_then(value)
+            .filter(|q| q.is_finite() && *q > 0.0)
+            .unwrap_or(SWEEP_Q)
+    }
+}
+
+/// Gain in dB at `freq` of the cookbook band pass centred on `centre`, of
+/// constant skirt gain (its peak is `q` high): where a sweep's filter is,
+/// standing higher above the same skirts as its resonance rises
+pub fn band_pass_db(freq: f32, centre: f32, q: f32) -> f32 {
+    let w = freq / centre;
+    let gain = w / ((1.0 - w * w).powi(2) + (w / q).powi(2)).sqrt();
+    20.0 * gain.max(1e-6).log10()
+}
+
 /// How a pitch shifter's control gives the shift
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShiftUnit {
@@ -654,6 +720,40 @@ mod tests {
         });
         assert_eq!(choice.wave(&values(&[("wave", 0.0)]), 0.6), Some(-1.0));
         assert_eq!(choice.wave(&values(&[("wave", 1.0)]), 0.6), None);
+    }
+
+    #[test]
+    fn a_sweep_moves_in_equal_octaves_up_or_down() {
+        let sweep = Sweep {
+            low: "low".into(),
+            high: "high".into(),
+            pedal: Some(Level {
+                symbol: "pedal".into(),
+                min: 0.0,
+                max: 100.0,
+                db: false,
+            }),
+            position: None,
+            resonance: Some("q".into()),
+        };
+        let v = values(&[
+            ("low", 400.0),
+            ("high", 1600.0),
+            ("pedal", 50.0),
+            ("q", 4.0),
+        ]);
+        assert!((sweep.frequency(&v, 0.5).unwrap() - 800.0).abs() < 1e-2);
+        assert_eq!(sweep.pedal(&v), Some(0.5));
+        assert_eq!(sweep.q(&v), 4.0);
+        // Downward
+        let v = values(&[("low", 1600.0), ("high", 400.0)]);
+        assert!((sweep.frequency(&v, 1.0).unwrap() - 400.0).abs() < 1e-2);
+        // The peak is Q high at its centre, and falls away from it
+        assert!((band_pass_db(800.0, 800.0, 4.0) - 20.0 * 4f32.log10()).abs() < 1e-3);
+        assert!(band_pass_db(200.0, 800.0, 4.0) < -6.0);
+        // Higher, the same skirts: narrower against its height
+        let fall = |q: f32| band_pass_db(800.0, 800.0, q) - band_pass_db(3200.0, 800.0, q);
+        assert!(fall(8.0) > fall(1.0) + 12.0);
     }
 
     #[test]
