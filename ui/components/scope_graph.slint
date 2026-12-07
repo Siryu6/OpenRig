@@ -8,7 +8,9 @@ import { BlockHandle, BlockPlot, Caption, DbLabels, FreqGrid, InOut, Plot, PlotP
 // modulation's LFO cycles on the tempo (rate, depth), a reverb's decay (time,
 // pre-delay), a filter's cutoff (frequency, resonance) on its response, the
 // strings a pitch shifter retunes (shift), a drive's response at its
-// settings, and measured on what goes through, in
+// settings with its tone knobs (bass, mid, treble) and its transfer (how loud
+// it gets played harder, beside a clean gain), and measured on what goes
+// through, in
 // (grey) and out (block colour): its level over the last seconds or its
 // spectrum.
 export component ScopeGraph inherits Rectangle {
@@ -48,6 +50,30 @@ export component ScopeGraph inherits Rectangle {
             output: root.live.history-out;
             accent: root.line;
             colors: root.colors;
+        }
+        if root.scope.left == "transfer": Rectangle {
+            PlotPath {
+                commands: root.scope.transfer-clean;
+                stroke: root.colors.muted;
+                stroke-width: 1px;
+            }
+            PlotPath {
+                commands: root.scope.transfer;
+                stroke: root.line;
+                stroke-width: 2px;
+            }
+            Tag {
+                x: 4px;
+                y: 4px;
+                text: "out";
+                colors: root.colors;
+            }
+            Tag {
+                x: parent.width - self.width - 4px;
+                y: parent.height - self.height - 4px;
+                text: "in";
+                colors: root.colors;
+            }
         }
     }
 
@@ -170,18 +196,10 @@ export component ScopeGraph inherits Rectangle {
 
     // What the controls set: a delay's first echo (time, across) and second
     // (feedback, up and down), an LFO's first cycle (rate) and depth, a
-    // reverb's decay and pre-delay
-    BlockHandle {
-        handle: root.scope.handle-b;
-        accent: root.line;
-        colors: root.colors;
-        plot-x: wide.x;
-        plot-y: wide.y;
-        plot-width: wide.width;
-        plot-height: wide.height;
-    }
-    BlockHandle {
-        handle: root.scope.handle-a;
+    // reverb's decay and pre-delay, a filter's cutoff, a shift, a drive's
+    // tone knobs (up and down)
+    for plotted in root.scope.handles: BlockHandle {
+        handle: plotted;
         accent: root.line;
         colors: root.colors;
         plot-x: wide.x;

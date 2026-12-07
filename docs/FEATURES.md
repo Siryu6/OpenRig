@@ -70,7 +70,14 @@ What OpenRig does, in more technical detail than the
   A drive or a filter shows its tone: its small-signal frequency response, measured
   on an instance of its own at the current settings (a quiet click after a
   short silence, on the chain builder thread) and drawn again when a
-  control moves. They are inferred from the plugin's LV2 class and the names and
+  control moves. A drive's tone knobs sit on that response as handles
+  dragged up and down (bass around 100 Hz, mid around 700 Hz, treble around
+  3 kHz, a single tone around 1.5 kHz; low and high count as bass and
+  treble beside a mid), and its transfer is drawn beside it: a sine
+  played from -48 dBFS to full scale through the same instance, the level
+  out against the level in, next to the line a clean gain would follow;
+  where it falls 3 dB below that line, the view says it clips ("clips at
+  -27 dBFS"). They are inferred from the plugin's LV2 class and the names and
   units of its ports, never configured per plugin; a plugin read without
   confidence keeps its knobs alone.
 - **OpenRig FX faceplates**: plugins whose URI starts with

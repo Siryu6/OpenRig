@@ -12,8 +12,8 @@ pub enum ScopeKind {
     Delay,
     /// The level in and out over the last seconds: the tail after a note
     Reverb,
-    /// The waves in and out (how it clips), and the spectrum in and out (the
-    /// harmonics)
+    /// How loud it gets as it is played harder (how it clips), its response
+    /// at its settings and the spectrum in and out (the harmonics)
     Drive,
     /// The spectrum in and out
     Modulation,
@@ -43,6 +43,7 @@ pub enum Drawn {
     Decay(Box<Decay>),
     Cutoff(Cutoff),
     Shift(Shift),
+    Tone(ToneStack),
 }
 
 impl Scope {
@@ -77,6 +78,13 @@ impl Scope {
     pub fn shift(&self) -> Option<&Shift> {
         match &self.drawn {
             Some(Drawn::Shift(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn tone(&self) -> Option<&ToneStack> {
+        match &self.drawn {
+            Some(Drawn::Tone(t)) => Some(t),
             _ => None,
         }
     }
@@ -707,5 +715,60 @@ mod tests {
         assert_eq!(shift_name(-19), "octave and fifth down");
         assert_eq!(note_name(STANDARD_TUNING[0] - 2), "D");
         assert_eq!(note_name(-1), "B");
+    }
+}
+
+/// A drive's or amp's tone controls, low to high
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToneStack {
+    pub bands: Vec<ToneBand>,
+}
+
+/// One tone control: the part of the spectrum it works on, and its knob
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToneBand {
+    pub band: Tone,
+    pub level: Level,
+}
+
+/// What a tone control is named after
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Bass,
+    Mid,
+    Treble,
+    /// A single tone knob, darker to brighter
+    Tone,
+}
+
+impl Tone {
+    /// Where it is drawn across the spectrum, Hz: around where amps' tone
+    /// stacks work (a Fender's bass and a Marshall's mid hump, the treble's
+    /// bite), not a measure of this plugin
+    pub fn frequency(self) -> f32 {
+        match self {
+            Tone::Bass => 100.0,
+            Tone::Mid => 700.0,
+            Tone::Treble => 3000.0,
+            Tone::Tone => 1500.0,
+        }
+    }
+
+    /// Name of its handle, and its label on it
+    pub fn name(self) -> &'static str {
+        match self {
+            Tone::Bass => "bass",
+            Tone::Mid => "mid",
+            Tone::Treble => "treble",
+            Tone::Tone => "tone",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tone::Bass => "B",
+            Tone::Mid => "M",
+            Tone::Treble | Tone::Tone => "T",
+        }
     }
 }

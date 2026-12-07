@@ -15,7 +15,7 @@ use super::faceplate::View;
 use super::scanner::{PluginCategory, PluginInfo, PortInfo, PortType, Stream};
 use super::scope::{
     note_beats, BandDecay, Cutoff, Cycle, Decay, Division, Drawn, Echoes, Level, Scope, ScopeKind,
-    Shift, ShiftUnit, Wave, Waveform,
+    Shift, ShiftUnit, Tone, ToneBand, ToneStack, Wave, Waveform,
 };
 
 /// LV2 classes drawn as an EQ
@@ -492,6 +492,7 @@ pub fn scope(info: &PluginInfo) -> Option<Scope> {
         ScopeKind::Reverb => decay(info).map(|d| Drawn::Decay(Box::new(d))),
         ScopeKind::Filter => cutoff(info).map(Drawn::Cutoff),
         ScopeKind::Pitch => Some(Drawn::Shift(shift(info)?)),
+        ScopeKind::Drive => tone_stack(info).map(Drawn::Tone),
         _ => None,
     };
     Some(Scope { kind, drawn })
@@ -887,6 +888,71 @@ fn cutoff(info: &PluginInfo) -> Option<Cutoff> {
         frequency: frequency?,
         resonance,
     })
+}
+
+/// A drive's or amp's tone stack: its controls named bass, mid, treble, or
+/// tone, each found once (two basses, as on a two-channel amp, are not
+/// drawn). Low and high are the bass and treble of a stack with a mid
+/// ("Low", "Middle", "High"); alone they say too little. A tone knob beside a
+/// treble is not drawn (it is something else: a cabinet's, a switch's
+/// amount). Frequencies ("Mid Freq"), cuts and switches are not tone knobs.
+fn tone_stack(info: &PluginInfo) -> Option<ToneStack> {
+    // Each band once, with its port (none if named twice), low and high
+    // apart until a mid is known
+    let mut found: Vec<(Tone, bool, Option<&PortInfo>)> = Vec::new();
+    for port in info
+        .control_inputs()
+        .filter(|p| !p.toggled && !p.enumeration && p.max > p.min && unit(p) != "hz")
+    {
+        let w = words(&port.name);
+        let has = |names: &[&str]| has_any(&w, names);
+        if has(&FREQ_WORDS) || has(&["cut", "pass", "shelf"]) {
+            continue;
+        }
+        let (band, plain) = if has(&["bass"]) {
+            (Tone::Bass, true)
+        } else if has(&["mid", "mids", "middle"]) {
+            (Tone::Mid, true)
+        } else if has(&["treble", "treb"]) {
+            (Tone::Treble, true)
+        } else if has(&["tone"]) {
+            (Tone::Tone, true)
+        } else if has(&["low"]) {
+            (Tone::Bass, false)
+        } else if has(&["high"]) {
+            (Tone::Treble, false)
+        } else {
+            continue;
+        };
+        match found.iter_mut().find(|(b, p, _)| *b == band && *p == plain) {
+            // Twice: which one is unknown
+            Some(seen) => seen.2 = None,
+            None => found.push((band, plain, Some(port))),
+        }
+    }
+    let named = |band: Tone| found.iter().any(|&(b, plain, _)| b == band && plain);
+    let (mid, treble) = (named(Tone::Mid), named(Tone::Treble) || named(Tone::Bass));
+    let mut bands: Vec<ToneBand> = found
+        .iter()
+        .filter(|&&(band, plain, _)| match (band, plain) {
+            (Tone::Tone, _) => !named(Tone::Treble),
+            (_, true) => true,
+            // Low and high: with a mid, and no bass or treble named so
+            (_, false) => mid && !treble,
+        })
+        .filter_map(|&(band, _, port)| {
+            Some(ToneBand {
+                band,
+                // Where the knob is on its range, even in dB
+                level: Level {
+                    db: false,
+                    ..level(port?)
+                },
+            })
+        })
+        .collect();
+    bands.sort_by(|a, b| a.band.frequency().total_cmp(&b.band.frequency()));
+    (!bands.is_empty()).then_some(ToneStack { bands })
 }
 
 /// Widest shift read as semitones: a wider range is something else
@@ -1630,11 +1696,6 @@ mod tests {
 
     #[test]
     fn filters_are_drawn_from_their_cutoff_in_hz() {
-        let ranged = |name: &str, symbol: &str, unit: Option<&str>, min: f32, max: f32| PortInfo {
-            min,
-            max,
-            ..control(name, symbol, unit)
-        };
         // CAPS AutoFilter
         let autofilter = plugin(
             "FilterPlugin",
@@ -1666,12 +1727,99 @@ mod tests {
     }
 
     #[test]
-    fn pitch_shifters_are_read_from_their_shift() {
-        let ranged = |name: &str, symbol: &str, unit: Option<&str>, min: f32, max: f32| PortInfo {
-            min,
-            max,
-            ..control(name, symbol, unit)
+    fn tone_stacks_are_read_from_bass_mid_treble_or_tone() {
+        let bands = |info: &PluginInfo| -> Vec<(Tone, String)> {
+            scope(info)
+                .and_then(|s| s.tone().cloned())
+                .map(|t| {
+                    t.bands
+                        .into_iter()
+                        .map(|b| (b.band, b.level.symbol))
+                        .collect()
+                })
+                .unwrap_or_default()
         };
+        let tone = |band: Tone, symbol: &str| (band, symbol.to_string());
+        // ZamTube: the tone stack's model is no knob of it
+        let zamtube = plugin(
+            "DistortionPlugin",
+            vec![
+                ranged("Tube Drive", "tubedrive", None, 0.1, 11.0),
+                ranged("Bass", "bass", None, 0.0, 10.0),
+                ranged("Mids", "middle", None, 0.0, 10.0),
+                ranged("Treble", "treble", None, 0.0, 10.0),
+                ranged("Tone Stack Model", "tonestack", None, 0.0, 24.0),
+            ],
+        );
+        assert_eq!(
+            bands(&zamtube),
+            [
+                tone(Tone::Bass, "bass"),
+                tone(Tone::Mid, "middle"),
+                tone(Tone::Treble, "treble")
+            ]
+        );
+        // MetalTone: low, middle and high, beside the mid's frequency
+        let metaltone = plugin(
+            "DistortionPlugin",
+            vec![
+                control("dist", "dist", None),
+                control("high", "high", None),
+                control("low", "low", None),
+                control("midfreq", "midfreq", None),
+                control("middle", "middle", None),
+            ],
+        );
+        assert_eq!(
+            bands(&metaltone),
+            [
+                tone(Tone::Bass, "low"),
+                tone(Tone::Mid, "middle"),
+                tone(Tone::Treble, "high")
+            ]
+        );
+        // OR Drive: a tone and a bass in dB, read where they are turned
+        let drive = plugin(
+            "DistortionPlugin",
+            vec![
+                ranged("Drive", "drive", Some("pc"), 0.0, 100.0),
+                ranged("Tone", "tone", Some("pc"), 0.0, 100.0),
+                ranged("Bass", "bass", Some("db"), -12.0, 12.0),
+            ],
+        );
+        assert_eq!(
+            bands(&drive),
+            [tone(Tone::Bass, "bass"), tone(Tone::Tone, "tone")]
+        );
+        let bass = scope(&drive)
+            .and_then(|s| s.tone().cloned())
+            .and_then(|t| t.bands.into_iter().next())
+            .expect("its bass");
+        assert_eq!(bass.level.read(&|_| Some(0.0)), Some(0.5));
+        // Two channels, a high gain and a low cut: nothing sure
+        let two = plugin(
+            "AmplifierPlugin",
+            vec![
+                control("Bass 1", "bass1", None),
+                control("Bass 2", "bass2", None),
+                control("High", "high", None),
+                control("Low Cut", "lowcut", None),
+            ],
+        );
+        assert_eq!(bands(&two), []);
+        // A delay's high damping is no tone
+        let delay = plugin(
+            "DelayPlugin",
+            vec![
+                ranged("Time", "time", Some("ms"), 1.0, 2000.0),
+                control("Treble", "treble", None),
+            ],
+        );
+        assert_eq!(bands(&delay), []);
+    }
+
+    #[test]
+    fn pitch_shifters_are_read_from_their_shift() {
         let pitch = |ports| plugin("PitchPlugin", ports);
         let shift_of = |info: &PluginInfo| {
             let scope = scope(info)?;
@@ -1749,6 +1897,15 @@ mod tests {
                     format!("{:?}, cutoff", s.kind)
                 }
                 Some(PluginView::Scope(s)) if s.shift().is_some() => format!("{:?}, shift", s.kind),
+                Some(PluginView::Scope(s)) if s.tone().is_some() => {
+                    let bands: Vec<_> = s
+                        .tone()
+                        .iter()
+                        .flat_map(|t| &t.bands)
+                        .map(|b| b.band.name())
+                        .collect();
+                    format!("{:?}, tone {}", s.kind, bands.join("/"))
+                }
                 Some(PluginView::Scope(s)) => format!("{:?}", s.kind),
                 Some(PluginView::StepGrid(_)) => "step grid".into(),
                 None => "knobs".into(),

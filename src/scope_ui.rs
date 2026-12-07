@@ -2,18 +2,19 @@
 //! does to the sound (see plugins::scope), above its parameters: from its
 //! controls (dragged to set them) a delay's echoes, a modulation's LFO cycles
 //! on the tempo, a reverb's decay, a filter's cutoff, the strings a pitch
-//! shifter retunes; a drive's or a filter's response at its settings
-//! (plugins::response, measured on an instance of its own); and measured on
+//! shifter retunes, a drive's tone knobs; a drive's or a filter's response
+//! at its settings and a drive's transfer (plugins::response, measured on an
+//! instance of its own); and measured on
 //! what goes through (block_sound), the level in and out over the last
 //! seconds or the spectrum.
 
 use std::cell::{Cell, RefCell};
 
 use pedalboard::audio::spectrum::BlockTap;
-use pedalboard::plugins::response::{self, Probe};
+use pedalboard::plugins::response::{self, Measured, Probe};
 use pedalboard::plugins::scope::{
     note_name, shift_name, Cutoff, Cycle, Decay, Drawn as Lines, Echoes, Scope, ScopeKind, Shift,
-    STANDARD_TUNING,
+    ToneStack, STANDARD_TUNING,
 };
 use pedalboard::plugins::view_infer::PluginView;
 use pedalboard::state::AppState;
@@ -33,6 +34,12 @@ const MARGIN: f32 = 40.0;
 /// Steps of a response across the plot, and the gains it spans, dB
 const RESPONSE_STEPS: usize = 120;
 const RESPONSE_RANGE: f32 = 48.0;
+/// A drive's transfer: the sine played from this level (peak dBFS) to full
+/// scale, in steps of this many dB; the levels out span as many dB
+const TRANSFER_FROM: f32 = -48.0;
+const TRANSFER_STEP: f32 = 3.0;
+/// The level out this far below a clean one: it clips
+const CLIPPED: f32 = 3.0;
 
 /// A plugin at the values of its parameters (by index), as measured
 #[derive(Clone, PartialEq)]
@@ -46,9 +53,12 @@ thread_local! {
     /// dragged against that, as the plot follows the time
     static HELD_SPAN: Cell<Option<f32>> = const { Cell::new(None) };
     /// The last response asked for, and the last measured (gains in dB at
-    /// `freq::steps(RESPONSE_STEPS)`)
+    /// `freq::steps(RESPONSE_STEPS)`, levels out at `transfer_levels`)
     static ASKED: RefCell<Option<Setting>> = const { RefCell::new(None) };
-    static MEASURED: RefCell<Option<(Setting, Vec<f32>)>> = const { RefCell::new(None) };
+    static MEASURED: RefCell<Option<(Setting, Measured)>> = const { RefCell::new(None) };
+    /// The controls of the block shown say what it is set to (its summary):
+    /// what is measured draws under it and does not replace it
+    static SAID: Cell<bool> = const { Cell::new(false) };
     /// The LFO's cycle as drawn, against the time across the plot: where
     /// its phase cursor goes
     static CYCLE_SHARE: Cell<Option<f32>> = const { Cell::new(None) };
@@ -64,6 +74,8 @@ pub(crate) fn refresh(app: &App, state: &AppState, shown: Option<(&Controls, &Sc
     view.echo_taps = plugin_view::in_place(&current.echo_taps, drawn.taps);
     view.beats = plugin_view::in_place(&current.beats, drawn.beats);
     view.curves = plugin_view::in_place(&current.curves, drawn.curves);
+    // In place: a handle held stays the same element as it is dragged
+    view.handles = plugin_view::in_place(&current.handles, drawn.handles);
     if view != current {
         app.set_selected_scope(view);
     }
@@ -76,6 +88,7 @@ struct Drawn {
     taps: Vec<EchoTap>,
     beats: Vec<PlotBeat>,
     curves: Vec<ScopeCurve>,
+    handles: Vec<PlotHandle>,
 }
 
 /// A delay's echoes as drawn: the dry sound and each echo (seconds,
@@ -176,30 +189,40 @@ fn view(app: &App, state: &AppState, controls: &Controls, scope: &Scope) -> Draw
         kind: format!("{:?}", scope.kind).into(),
         ..Default::default()
     };
+    let measured = matches!(scope.kind, ScopeKind::Drive | ScopeKind::Filter)
+        && response::measurable(&controls.uri);
     match scope.kind {
         ScopeKind::Delay | ScopeKind::Reverb => view.right = "history".into(),
-        ScopeKind::Drive | ScopeKind::Filter => {
+        ScopeKind::Drive | ScopeKind::Filter | ScopeKind::Modulation | ScopeKind::Cabinet => {
             view.right = "spectrum".into();
-            if let Some((path, summary)) = drawn_response(app, state, controls) {
-                view.response = path.into();
-                view.summary = summary.into();
-            }
         }
-        ScopeKind::Modulation | ScopeKind::Cabinet => view.right = "spectrum".into(),
         ScopeKind::Pitch => view.right = "pitch".into(),
     }
+    // Before it is measured too, for the plots not to move when it comes
+    if measured && scope.kind == ScopeKind::Drive {
+        view.left = "transfer".into();
+    }
     CYCLE_SHARE.set(None);
-    match &scope.drawn {
+    let mut drawn = match &scope.drawn {
         Some(Lines::Echoes(echoes)) => echoes_view(view, state, echoes, &value),
         Some(Lines::Cycle(cycle)) => cycle_view(view, controls, state, cycle, &value),
         Some(Lines::Decay(decay)) => decay_view(view, controls, decay, &value),
         Some(Lines::Cutoff(cutoff)) => cutoff_view(view, controls, cutoff, &value),
         Some(Lines::Shift(shift)) => shift_view(view, controls, shift, &value),
+        Some(Lines::Tone(tone)) => tone_view(view, tone, &value),
         None => Drawn {
             view,
             ..Default::default()
         },
+    };
+    SAID.set(!drawn.view.summary.is_empty());
+    if measured {
+        let transfer = scope.kind == ScopeKind::Drive;
+        if let Some(shown) = drawn_measure(app, state, controls, transfer) {
+            shown.apply(&mut drawn.view);
+        }
     }
+    drawn
 }
 
 /// A delay's dry sound and echoes, and the beats behind them
@@ -209,6 +232,7 @@ fn echoes_view(
     echoes: &Echoes,
     value: &impl Fn(&str) -> Option<f32>,
 ) -> Drawn {
+    let mut handles = Vec::new();
     let Some(layout) = Layout::of(echoes, value) else {
         view.summary = if echoes.synced(value) {
             "tempo sync"
@@ -236,22 +260,22 @@ fn echoes_view(
         .collect();
     view.echo_lanes = layout.lanes;
     view.span = seconds(layout.span).into();
-    view.handle_a = PlotHandle {
+    handles.push(PlotHandle {
         shown: true,
         name: "time".into(),
         label: "T".into(),
         on: true,
         x: x(time, layout.span),
         y: layout.height(1, first),
-    };
-    view.handle_b = PlotHandle {
+    });
+    handles.push(PlotHandle {
         shown: echoes.feedback.is_some() && first > 1e-3,
         name: "feedback".into(),
         label: "F".into(),
         on: true,
         x: x(2.0 * time, layout.span),
         y: layout.height(2, first * echoes.feedback(value)),
-    };
+    });
     let count = layout.taps.len().saturating_sub(1);
     view.summary = format!(
         "{} · {count} echo{}",
@@ -260,6 +284,7 @@ fn echoes_view(
     )
     .into();
     Drawn {
+        handles,
         view,
         taps,
         beats: beats(state.tempo(), layout.span),
@@ -319,6 +344,7 @@ fn cycle_view(
     cycle: &Cycle,
     value: &impl Fn(&str) -> Option<f32>,
 ) -> Drawn {
+    let mut handles = Vec::new();
     let bpm = state.tempo();
     let Some(period) = cycle.period(value, bpm) else {
         view.summary = "stopped".into();
@@ -364,23 +390,23 @@ fn cycle_view(
             main: true,
         });
         let top = cycle.amount(value, 0.0).unwrap_or(1.0);
-        view.handle_a = PlotHandle {
+        handles.push(PlotHandle {
             shown: cycle.synced_beats(value).is_none(),
             name: "rate".into(),
             label: "T".into(),
             on: true,
             x: x(period, span),
             y: cycle_height(top),
-        };
+        });
         let low = trough(cycle, value);
-        view.handle_b = PlotHandle {
+        handles.push(PlotHandle {
             shown: controls.has(cycle.depth.as_ref().map(|d| d.symbol.as_str())),
             name: "depth".into(),
             label: "D".into(),
             on: true,
             x: x(low * period, span),
             y: cycle_height(cycle.amount(value, low).unwrap_or(1.0 - depth)),
-        };
+        });
     }
     let synced = if cycle.synced_beats(value).is_some() {
         " · sync"
@@ -394,6 +420,7 @@ fn cycle_view(
     )
     .into();
     Drawn {
+        handles,
         view,
         beats: beats(bpm, span),
         curves,
@@ -411,6 +438,7 @@ fn decay_view(
     decay: &Decay,
     value: &impl Fn(&str) -> Option<f32>,
 ) -> Drawn {
+    let mut handles = Vec::new();
     let Some(rt60) = decay.rt60(value) else {
         return Drawn {
             view,
@@ -457,22 +485,22 @@ fn decay_view(
         main: true,
     });
     // The middle of the slope, at -30 dB
-    view.handle_a = PlotHandle {
+    handles.push(PlotHandle {
         shown: true,
         name: "decay".into(),
         label: "T".into(),
         on: true,
         x: x(pre + rt60 / 2.0, span),
         y: up(FLOOR / 2.0),
-    };
-    view.handle_b = PlotHandle {
+    });
+    handles.push(PlotHandle {
         shown: controls.has(decay.pre_delay.as_ref().map(|p| p.0.as_str())),
         name: "pre-delay".into(),
         label: "P".into(),
         on: true,
         x: x(pre, span),
         y: up(0.0),
-    };
+    });
     let mut summary = format!("RT60 {}", seconds(rt60));
     if pre > 0.0 {
         summary += &format!(" · pre {}", seconds(pre));
@@ -487,19 +515,20 @@ fn decay_view(
     }
     view.summary = summary.into();
     Drawn {
+        handles,
         view,
         curves,
         ..Default::default()
     }
 }
 
-/// Height of a filter's cutoff handle for an amount of resonance, 0 to 1
-/// from the bottom, and back
-fn resonance_y(amount: f32) -> f32 {
+/// Height of a handle for an amount dragged up and down (a filter's
+/// resonance, a tone knob), 0 to 1 from the bottom, and back
+fn amount_y(amount: f32) -> f32 {
     0.15 + 0.7 * amount
 }
 
-fn resonance_at(y: f32) -> f32 {
+fn amount_at(y: f32) -> f32 {
     ((y - 0.15) / 0.7).clamp(0.0, 1.0)
 }
 
@@ -511,16 +540,17 @@ fn cutoff_view(
     cutoff: &Cutoff,
     value: &impl Fn(&str) -> Option<f32>,
 ) -> Drawn {
+    let mut handles = Vec::new();
     if let Some(freq) = value(&cutoff.frequency).filter(|f| f.is_finite() && *f > 0.0) {
         let resonance = cutoff.resonance.as_ref().and_then(|r| r.read(value));
-        view.handle_a = PlotHandle {
+        handles.push(PlotHandle {
             shown: true,
             name: "cutoff".into(),
             label: "F".into(),
             on: true,
             x: freq::x(freq),
-            y: resonance_y(resonance.unwrap_or(0.5)),
-        };
+            y: amount_y(resonance.unwrap_or(0.5)),
+        });
         let mut summary = hertz(freq);
         if let (Some(amount), true) = (
             resonance,
@@ -531,6 +561,7 @@ fn cutoff_view(
         view.summary = summary.into();
     }
     Drawn {
+        handles,
         view,
         ..Default::default()
     }
@@ -562,6 +593,7 @@ fn shift_view(
     shift: &Shift,
     value: &impl Fn(&str) -> Option<f32>,
 ) -> Drawn {
+    let mut handles = Vec::new();
     let Some(semitones) = shift.semitones(value) else {
         return Drawn {
             view,
@@ -605,14 +637,14 @@ fn shift_view(
             main: true,
         });
     }
-    view.handle_a = PlotHandle {
+    handles.push(PlotHandle {
         shown: true,
         name: "shift".into(),
         label: format!("{whole:+}").into(),
         on: true,
         x: at,
         y: SHIFT_HANDLE,
-    };
+    });
     view.summary = if (semitones - whole).abs() < 0.005 {
         let name = shift_name(whole as i32);
         match whole == 0.0 {
@@ -624,6 +656,7 @@ fn shift_view(
     }
     .into();
     Drawn {
+        handles,
         view,
         beats,
         curves,
@@ -631,13 +664,58 @@ fn shift_view(
     }
 }
 
-/// The response of the selected block at its settings, as a line across the
-/// wide plot (the loudest gain near the top) and what it says ("+18 dB at
-/// 720 Hz"); measured first if not yet, then drawn when it comes
-fn drawn_response(app: &App, state: &AppState, controls: &Controls) -> Option<(String, String)> {
-    if !response::measurable(&controls.uri) {
-        return None;
+/// A drive's tone knobs over its response: each across at the part of the
+/// spectrum it works on, up as far as it is turned
+fn tone_view(view: ScopeView, tone: &ToneStack, value: &impl Fn(&str) -> Option<f32>) -> Drawn {
+    let handles = tone
+        .bands
+        .iter()
+        .map(|band| PlotHandle {
+            shown: true,
+            name: band.band.name().into(),
+            label: band.band.label().into(),
+            on: true,
+            x: freq::x(band.band.frequency()),
+            y: amount_y(band.level.read(value).unwrap_or(0.5)),
+        })
+        .collect();
+    Drawn {
+        view,
+        handles,
+        ..Default::default()
     }
+}
+
+/// What is measured of a block, as drawn: its response across the wide
+/// plot and what it says ("+18 dB at 720 Hz", "clips at -24 dBFS"), and a
+/// drive's transfer in the square, beside the line a clean one would follow
+struct Shown {
+    response: String,
+    summary: String,
+    transfer: String,
+    clean: String,
+}
+
+impl Shown {
+    fn apply(self, view: &mut ScopeView) {
+        view.response = self.response.into();
+        view.transfer = self.transfer.into();
+        view.transfer_clean = self.clean.into();
+        if !SAID.get() {
+            view.summary = self.summary.into();
+        }
+    }
+}
+
+/// What is measured of the selected block at its settings (its response,
+/// and its `transfer` if asked); measured first if not yet, then drawn when
+/// it comes
+fn drawn_measure(
+    app: &App,
+    state: &AppState,
+    controls: &Controls,
+    transfer: bool,
+) -> Option<Shown> {
     let values = controls.values();
     let setting = Setting {
         uri: controls.uri.clone(),
@@ -646,66 +724,133 @@ fn drawn_response(app: &App, state: &AppState, controls: &Controls) -> Option<(S
     let measured = MEASURED.with_borrow(|m| {
         m.as_ref()
             .filter(|(s, _)| *s == setting)
-            .map(|(_, gains)| gains.clone())
+            .map(|(_, measured)| measured.clone())
     });
     if measured.is_none() && ASKED.with_borrow(|a| a.as_ref() != Some(&setting)) {
-        ask(app, state, setting, values);
+        let levels = match transfer {
+            true => transfer_levels(),
+            false => Vec::new(),
+        };
+        ask(app, state, setting, values, levels);
     }
-    Some(drawn(&measured?)).flatten()
+    shown(&measured?)
 }
 
-/// A response (gains in dB at `freq::steps(RESPONSE_STEPS)`) as a line
-/// across the wide plot, its loudest gain near the top, and what it says
-/// ("+18 dB at 720 Hz")
-fn drawn(gains: &[f32]) -> Option<(String, String)> {
+/// Levels of the sine played through a drive, peak dBFS
+fn transfer_levels() -> Vec<f32> {
+    let steps = (-TRANSFER_FROM / TRANSFER_STEP) as usize;
+    (0..=steps)
+        .map(|i| TRANSFER_FROM + TRANSFER_STEP * i as f32)
+        .collect()
+}
+
+/// A measure as drawn: the response (gains in dB at
+/// `freq::steps(RESPONSE_STEPS)`) as a line across the wide plot, its
+/// loudest gain near the top; the transfer, if any, in the square
+fn shown(measured: &Measured) -> Option<Shown> {
     let freqs = freq::steps(RESPONSE_STEPS);
-    let (peak, at) = gains
-        .iter()
-        .zip(&freqs)
-        .fold((f32::NEG_INFINITY, 0.0), |best, (&g, &f)| {
-            if g > best.0 {
-                (g, f)
-            } else {
-                best
-            }
-        });
+    let (peak, at) =
+        measured
+            .gains
+            .iter()
+            .zip(&freqs)
+            .fold((f32::NEG_INFINITY, 0.0), |best, (&g, &f)| {
+                if g > best.0 {
+                    (g, f)
+                } else {
+                    best
+                }
+            });
     if !peak.is_finite() {
         return None;
     }
     // The loudest gain an eighth of the range from the top, on 6 dB steps
     let top = ((peak + RESPONSE_RANGE / 8.0) / 6.0).ceil() * 6.0;
     let width = VIEW * plugin_view::aspect();
-    let path = line(gains.iter().zip(&freqs).map(|(&g, &f)| {
+    let response = line(measured.gains.iter().zip(&freqs).map(|(&g, &f)| {
         let y = ((top - g) / RESPONSE_RANGE).clamp(0.0, 1.0) * VIEW;
         (freq::x(f) * width, y)
     }));
-    Some((path, format!("{peak:+.0} dB at {}", hertz(at))))
+    let mut summary = format!("{peak:+.0} dB at {}", hertz(at));
+    let (mut transfer, mut clean) = (String::new(), String::new());
+    if let Some(drawn) = drawn_transfer(&measured.transfer) {
+        transfer = drawn.0;
+        clean = drawn.1;
+        if let Some(knee) = drawn.2 {
+            summary += &format!(" · clips at {knee:.0} dBFS");
+        }
+    }
+    Some(Shown {
+        response,
+        summary,
+        transfer,
+        clean,
+    })
 }
 
-/// Measure the response of `setting` on the chain builder; the view is drawn
-/// again when it comes
-fn ask(app: &App, state: &AppState, setting: Setting, values: Vec<(usize, f32)>) {
+/// A drive's levels out against `transfer_levels` in the square (level in
+/// across, out up, as many dB each way, the loudest near the top), the line
+/// of a clean gain as much as its most, and the level in where it falls
+/// `CLIPPED` dB below that line: where it clips
+fn drawn_transfer(out: &[f32]) -> Option<(String, String, Option<f32>)> {
+    let levels = transfer_levels();
+    if out.len() != levels.len() || out.iter().any(|l| !l.is_finite()) {
+        return None;
+    }
+    let range = -TRANSFER_FROM;
+    let loudest = out.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let top = ((loudest + range / 8.0) / 6.0).ceil() * 6.0;
+    let point = |level: f32, out: f32| {
+        (
+            (level - TRANSFER_FROM) / range * VIEW,
+            ((top - out) / range).clamp(0.0, 1.0) * VIEW,
+        )
+    };
+    let transfer = line(levels.iter().zip(out).map(|(&l, &o)| point(l, o)));
+    let (most, from) = levels.iter().zip(out).map(|(&l, &o)| (o - l, l)).fold(
+        (f32::NEG_INFINITY, TRANSFER_FROM),
+        |best, g| {
+            if g.0 > best.0 {
+                g
+            } else {
+                best
+            }
+        },
+    );
+    // Up to where it leaves the square
+    let last = (top - most).min(0.0);
+    let clean = line([
+        point(TRANSFER_FROM, TRANSFER_FROM + most),
+        point(last, last + most),
+    ]);
+    let knee = levels
+        .iter()
+        .zip(out)
+        .find(|&(&l, &o)| l > from && o - l < most - CLIPPED)
+        .map(|(&l, _)| l);
+    Some((transfer, clean, knee))
+}
+
+/// Measure `setting` on the chain builder (its transfer at `levels` too, if
+/// any); the view is drawn again when it comes
+fn ask(app: &App, state: &AppState, setting: Setting, values: Vec<(usize, f32)>, levels: Vec<f32>) {
     let weak = app.as_weak();
-    let measured = setting.clone();
+    let asked = setting.clone();
     let probe = Probe {
         uri: setting.uri.clone(),
         values,
         freqs: freq::steps(RESPONSE_STEPS),
-        done: Box::new(move |gains| {
-            let Some(gains) = gains else { return };
+        levels,
+        done: Box::new(move |measured| {
+            let Some(measured) = measured else { return };
             crate::ui(&weak, move |app| {
                 // Drawn if still the one shown
-                let shown = ASKED.with_borrow(|a| a.as_ref() == Some(&measured));
-                let drawn = drawn(&gains);
-                MEASURED.set(Some((measured, gains)));
+                let current = ASKED.with_borrow(|a| a.as_ref() == Some(&asked));
+                let drawn = shown(&measured);
+                MEASURED.set(Some((asked, measured)));
                 let mut view = app.get_selected_scope();
-                if let (true, Some((path, summary))) = (shown && view.shown, drawn) {
-                    view.response = path.into();
-                    // As in view(): a view with a handle says what it is
-                    // set to, the measure only draws under it
-                    if !view.handle_a.shown {
-                        view.summary = summary.into();
-                    }
+                if let (true, Some(drawn)) = (current && view.shown, drawn) {
+                    drawn.apply(&mut view);
                     app.set_selected_scope(view);
                 }
             });
@@ -721,7 +866,7 @@ fn ask(app: &App, state: &AppState, setting: Setting, values: Vec<(usize, f32)>)
 /// an LFO's first cycle across (its rate) or its trough up and down (the
 /// depth); a reverb's slope across (its decay) or its start (the pre-delay);
 /// a filter's cutoff across (its frequency) and up (its resonance); a pitch
-/// shifter's shift across, fret by fret
+/// shifter's shift across, fret by fret; a drive's tone knob up and down
 pub(crate) fn drag(
     app: &App,
     state: &AppState,
@@ -791,11 +936,7 @@ pub(crate) fn drag(
         Some(Lines::Cutoff(cutoff)) => {
             controls.set(app, Some(&cutoff.frequency), freq::at(x));
             if let Some(resonance) = &cutoff.resonance {
-                controls.set(
-                    app,
-                    Some(&resonance.symbol),
-                    resonance.value(resonance_at(y)),
-                );
+                controls.set(app, Some(&resonance.symbol), resonance.value(amount_at(y)));
             }
         }
         Some(Lines::Shift(shift)) => {
@@ -803,6 +944,16 @@ pub(crate) fn drag(
             let (low, high) = shift_range(controls, shift);
             let semitones = (low + seconds_at(x, high - low)).round().clamp(low, high);
             controls.set(app, Some(&shift.control), shift.value(semitones));
+        }
+        Some(Lines::Tone(tone)) => {
+            // Up and down only: each knob stays on its part of the spectrum
+            if let Some(band) = tone.bands.iter().find(|b| b.band.name() == handle) {
+                controls.set(
+                    app,
+                    Some(&band.level.symbol),
+                    band.level.value(amount_at(y)),
+                );
+            }
         }
         None => {}
     }
@@ -899,5 +1050,23 @@ mod tests {
         // No tempo: two cycles
         assert_eq!(cycle_span(0.5, 0.0), 1.0);
         assert!(cycle_height(0.0) > 0.0 && cycle_height(1.0) < 1.0);
+    }
+
+    #[test]
+    fn a_drive_clips_where_it_falls_below_a_clean_gain() {
+        let levels = transfer_levels();
+        assert_eq!(
+            (levels.first(), levels.last()),
+            (Some(&TRANSFER_FROM), Some(&0.0))
+        );
+        // 20 dB of gain, clean: no knee
+        let clean: Vec<f32> = levels.iter().map(|l| l + 20.0).collect();
+        assert_eq!(drawn_transfer(&clean).map(|t| t.2), Some(None));
+        // The same, flat from -6 dBFS out (from -26 in): it clips once it
+        // is 3 dB below, at -21 dBFS in
+        let clipped: Vec<f32> = clean.iter().map(|o| o.min(-6.0)).collect();
+        assert_eq!(drawn_transfer(&clipped).map(|t| t.2), Some(Some(-21.0)));
+        // Not measured
+        assert_eq!(drawn_transfer(&[]).map(|t| t.2), None);
     }
 }
