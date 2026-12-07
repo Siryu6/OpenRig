@@ -459,6 +459,21 @@ fn for_each_instance(nodes: &mut [ProcNode], f: &mut impl FnMut(&mut PluginInsta
     }
 }
 
+/// Guards of the plugins in `nodes` check their output only (tests)
+#[cfg(test)]
+fn ignore_load(nodes: &mut [ProcNode]) {
+    for node in nodes {
+        match node {
+            ProcNode::Plugin(plugin) => plugin.guard.ignore_load(),
+            ProcNode::Split(split) => {
+                ignore_load(&mut split.top);
+                ignore_load(&mut split.bottom);
+            }
+            ProcNode::Route(_) => {}
+        }
+    }
+}
+
 /// True if `f` holds for any plugin instance in `nodes`
 fn any_instance(nodes: &[ProcNode], f: &impl Fn(&PluginInstance) -> bool) -> bool {
     nodes.iter().any(|node| match node {
@@ -888,6 +903,14 @@ impl EffectChain {
     /// the blocks before them, which only get silence, stop (audio thread)
     pub fn spill(&mut self) {
         spill_nodes(&mut self.nodes, false);
+    }
+
+    /// The guard checks the output of its plugins, not their load: a test
+    /// runs the chain on a thread that is not real time, which the system
+    /// may stop for longer than a period
+    #[cfg(test)]
+    pub fn ignore_load(&mut self) {
+        ignore_load(&mut self.nodes);
     }
 
     /// True once every delay and reverb is bypassed and silent: what the

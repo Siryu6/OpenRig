@@ -330,25 +330,34 @@ impl ChainSwitcher {
             }
         }
 
-        while let Ok(BuiltChain {
+        while let Ok(built) = self.ready_rx.try_recv() {
+            self.arrive(built);
+        }
+    }
+
+    /// A chain the builder finished: brought up to date with the commands
+    /// sent since its spec, it fades in now, or after the switch in
+    /// progress (audio thread)
+    fn arrive(
+        &mut self,
+        BuiltChain {
             generation,
             mut chain,
-        }) = self.ready_rx.try_recv()
-        {
-            for command in self.log.since(generation) {
-                chain.apply(command);
+        }: BuiltChain,
+    ) {
+        for command in self.log.since(generation) {
+            chain.apply(command);
+        }
+        // Its preset's tempo, with the changes since: the clock goes on
+        // from where it is
+        self.transport.set_bpm(chain.bpm());
+        if self.next.is_some() {
+            if let Some(previous) = self.pending.replace(chain) {
+                self.discard(previous);
             }
-            // Its preset's tempo, with the changes since: the clock goes on
-            // from where it is
-            self.transport.set_bpm(chain.bpm());
-            if self.next.is_some() {
-                if let Some(previous) = self.pending.replace(chain) {
-                    self.discard(previous);
-                }
-            } else {
-                self.next = Some(chain);
-                self.start_switch();
-            }
+        } else {
+            self.next = Some(chain);
+            self.start_switch();
         }
     }
 
@@ -879,14 +888,24 @@ mod tests {
         loudest
     }
 
-    /// Plays silence until the active chain has `len` blocks
+    /// Waits for the builder's next chain, hands it over as `poll` would,
+    /// and plays silence through the crossfade, which leaves a chain of
+    /// `len` blocks playing. The audio stands still while the chain is
+    /// built: how long that takes never changes what the tests hear. Its
+    /// guard checks the output only: the test thread is not real time, and
+    /// the system pausing it in the middle of a run would switch a plugin
+    /// off as too slow.
     fn switch_to(switcher: &mut ChainSwitcher, len: usize) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while switcher.active.len() != len || switcher.is_crossfading() {
-            assert!(Instant::now() < deadline, "chain never arrived");
+        let mut built = switcher
+            .ready_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("chain never built");
+        built.chain.ignore_load();
+        switcher.arrive(built);
+        while switcher.is_crossfading() {
             play(switcher, 0.0, 1);
-            std::thread::sleep(Duration::from_millis(2));
         }
+        assert_eq!(switcher.active.len(), len);
     }
 
     /// A switcher playing a Space block (trails as given) fed a note, then
@@ -981,37 +1000,22 @@ mod tests {
         assert!(!switcher.process(&mut left, &mut right));
     }
 
-    /// Plays until the active chain has `len` blocks
-    fn wait_for(switcher: &mut ChainSwitcher, len: usize) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while switcher.active.len() != len {
-            assert!(Instant::now() < deadline, "chain never arrived");
-            let (mut left, mut right) = (vec![0.5; 256], vec![0.0; 256]);
-            switcher.process(&mut left, &mut right);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
     #[test]
     fn a_chain_that_panicked_is_built_again_a_few_times() {
         let (mut switcher, control) = with_reverb();
-        wait_for(&mut switcher, 1);
+        switch_to(&mut switcher, 1);
         for _ in 0..MAX_REBUILDS {
             // What the audio thread does after a panic
             switcher.drop_chains();
             assert!(switcher.active.is_empty());
-            wait_for(&mut switcher, 1);
+            switch_to(&mut switcher, 1);
         }
         // Once more within the window: it stays out, and the user is told
         switcher.drop_chains();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let message = loop {
-            if let Ok(message) = control.error_rx.try_recv() {
-                break message;
-            }
-            assert!(Instant::now() < deadline, "failure never reported");
-            std::thread::sleep(Duration::from_millis(5));
-        };
+        let message = control
+            .error_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("failure never reported");
         assert!(message.contains("keeps failing"));
         assert!(switcher.active.is_empty());
     }
