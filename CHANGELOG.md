@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0](https://github.com/Siryu6/OpenRig/compare/v0.26.0...v0.27.0) - 2026-12-07
+
+### Added
+
+- *(views)* show a swell's rise and live level in the reverb view, keep slow LFO rates readable ([#349](https://github.com/Siryu6/OpenRig/pull/349))
+- *(views)* draw the sweep of a wah or envelope filter ([#343](https://github.com/Siryu6/OpenRig/pull/343))
+- *(midi)* expression pedal drives pedal controls, with auto on / off ([#341](https://github.com/Siryu6/OpenRig/pull/341)) ([#344](https://github.com/Siryu6/OpenRig/pull/344))
+
+### Fixed
+
+- *(routing)* settle late blocks on their saved settings, fade compensation with them ([#347](https://github.com/Siryu6/OpenRig/pull/347))
+
+### Other
+
+- fold the side paths of the last PRs into the core ([#353](https://github.com/Siryu6/OpenRig/pull/353))
+- *(audio)* drive the chain switcher tests without wall-clock time ([#351](https://github.com/Siryu6/OpenRig/pull/351))
+- build only the app on the cached system when the OS has not changed ([#340](https://github.com/Siryu6/OpenRig/pull/340))
+
 ## [0.26.0](https://github.com/Siryu6/OpenRig/compare/v0.25.0...v0.26.0) - 2026-12-07
 
 ### Added
