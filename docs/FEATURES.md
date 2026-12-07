@@ -324,8 +324,10 @@ What OpenRig does, in more technical detail than the
   LV2 plugins and the bar position of the plugins that follow the
   transport: a tap lands on a beat, a MIDI Start on the first beat.
 - **Tails (spillover)**: delays and reverbs keep ringing when bypassed or
-  when the scene changes. LV2 plugins with an `lv2:enabled` port keep
-  running bypassed with that port at 0, and play their own tail.
+  when the scene changes, for up to 30 seconds. LV2 plugins with an
+  `lv2:enabled` port keep running bypassed with that port at 0, and play
+  their own tail. A **Trails** switch in the block's editor turns it off
+  per block (saved in the preset). See [SCENES.md](SCENES.md#tails-spillover).
 - **Session**: the current chain is saved a few seconds after each change (and on exit)
   and restored at startup, so switching the pedalboard off is safe.
 - **Backup and restore**: Settings → Backup writes presets, setlists, rigs,

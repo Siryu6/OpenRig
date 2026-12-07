@@ -616,6 +616,9 @@ export component PluginEditor {
     in property <string> preset-name: "";
     in property <[ModelChoice]> packs: [];          // tones the block can load
     in property <bool> packs-pictures: false;       // some of them have a picture
+    in property <bool> trails-available: false;     // the block holds a tail (delay, reverb)
+    in property <bool> trails: false;               // switched off, its tail rings out
+    callback trails-toggled(bool);
     in property <[ColorChoice]> colors: [];         // block palette
     in property <string> color: "";                 // colour of this block ("" = default)
     in property <color> color-value;
@@ -1162,6 +1165,46 @@ export component PluginEditor {
                     text: "Load";
                     clicked => {
                         root.settings-open = true;
+                    }
+                }
+            }
+        }
+
+        // ---------------- Trails: the tail once switched off ----------------
+        if root.trails-available: Card {
+            height: root.card-height;
+            HorizontalLayout {
+                padding: root.card-pad;
+                padding-left: Theme.space-lg;
+                spacing: Theme.space-sm;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "TRAILS";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        font-weight: Theme.weight-semibold;
+                    }
+                    Text {
+                        text: root.trails ? "Switched off, its tail rings out"
+                            : "Switched off, it goes quiet at once";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-body;
+                        overflow: elide;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Toggle {
+                        checked: root.trails;
+                        enabled: root.instance-id >= 0;
+                        toggled(on) => {
+                            root.trails-toggled(on);
+                        }
                     }
                 }
             }

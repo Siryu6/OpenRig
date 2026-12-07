@@ -15,6 +15,7 @@ use crate::audio::transport::TransportEvent;
 use crate::audio::{ChainControl, ChainNode, Looper, LooperSettings, SplitType, Tuner};
 use crate::midi::{MidiAssign, MidiSettings, MidiTarget, Step};
 use crate::plugins::scanner::{PluginInfo, PortInfo};
+use crate::plugins::view_infer;
 use crate::plugins::{ChainCommand, ChainSpec, Lv2Host, SignalMap};
 use crate::presets::{
     BlockPreset, BlockPresets, PluginConfig, Preset, PresetChain, PresetManager, SavedMidiAssign,
@@ -289,6 +290,9 @@ pub struct EffectChainState {
     pub param_files: HashMap<usize, BTreeMap<String, String>>,
     /// Colour name per block instance_id (rack drawing only)
     pub colors: HashMap<usize, String>,
+    /// Trails the user turned on or off per block instance_id; the others
+    /// keep their plugin's default (on for delays and reverbs)
+    pub trails: HashMap<usize, bool>,
     pub next_instance_id: usize,
     pub stereo_mode: bool,
     /// Scenes of the preset (see `state::scenes`); the chain above is the
@@ -318,6 +322,7 @@ impl Default for EffectChainState {
             files: HashMap::new(),
             param_files: HashMap::new(),
             colors: HashMap::new(),
+            trails: HashMap::new(),
             next_instance_id: 0,
             stereo_mode: false,
             scenes: Vec::new(),
@@ -486,6 +491,7 @@ impl EffectChainState {
             self.files.remove(&id);
             self.param_files.remove(&id);
             self.colors.remove(&id);
+            self.trails.remove(&id);
             self.held_values.remove(&id);
         }
         self.held_midi.retain(|(id, _), _| !ids.contains(id));
@@ -689,6 +695,7 @@ impl EffectChainState {
             files: self.files.clone(),
             param_files: self.param_files.clone(),
             colors: self.colors.clone(),
+            trails: self.trails.clone(),
             scenes,
             scene: self.scene,
             bpm: self.bpm,
@@ -746,6 +753,7 @@ impl EffectChainState {
             && self.files == other.files
             && self.param_files == other.param_files
             && self.colors == other.colors
+            && self.trails == other.trails
             && self.stereo_mode == other.stereo_mode
             && self.bpm == other.bpm
             && self.stomps == other.stomps
@@ -844,6 +852,12 @@ impl EffectChainState {
             .iter()
             .filter(|(id, _)| keep(id))
             .map(|(id, c)| (*id, c.clone()))
+            .collect();
+        state.trails = chain
+            .trails
+            .iter()
+            .filter(|(id, _)| keep(id))
+            .map(|(id, on)| (*id, *on))
             .collect();
         // The scene it plays, as saved
         state.store_scene_once();
@@ -1455,6 +1469,7 @@ impl AppState {
                 .collect(),
             stereo: chain.stereo_mode,
             bpm: chain.bpm,
+            trails: chain.trails.clone(),
         }
     }
 
@@ -1634,6 +1649,35 @@ impl AppState {
             None => chain.colors.remove(&instance_id),
         };
         self.mark_dirty();
+    }
+
+    /// True for a plugin whose sound rings on once its input stops (delays,
+    /// reverbs): its block offers trails
+    pub fn rings_out(&self, uri: &str) -> bool {
+        let scanner = self.lv2_host.scanner();
+        scanner.find_by_uri(uri).is_some_and(view_infer::rings_out)
+    }
+
+    /// Let a block's tail ring out once bypassed, or not. Saved with the
+    /// preset only when it differs from the plugin's default (on).
+    pub fn set_trails(&self, instance_id: usize, trails: bool) -> Result<()> {
+        self.tweak(|c| {
+            if !matches!(c.find(instance_id), Some(ChainNode::Plugin { .. })) {
+                return Err(anyhow!("Node {} is not a block", instance_id));
+            }
+            if trails {
+                c.trails.remove(&instance_id);
+            } else {
+                c.trails.insert(instance_id, false);
+            }
+            Ok((
+                (),
+                ChainCommand::SetTrails {
+                    instance_id,
+                    trails,
+                },
+            ))
+        })
     }
 
     /// Toggle bypass of a plugin or split; returns true if now bypassed
@@ -3468,6 +3512,45 @@ mod tests {
         state.load_preset(&preset).unwrap();
         assert_eq!(state.chain().params[&id][ret::INPUT], 3.0);
         assert_eq!(state.plugin_name(RETURN_URI), "Return");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn trails_turned_off_are_saved_with_the_preset() {
+        let (state, dir) = state();
+        let delay = state.add_plugin("urn:pedalboard:demo:delay").unwrap();
+        let od = state.add_plugin(OD).unwrap();
+        assert!(state.rings_out("urn:pedalboard:demo:delay"));
+        assert!(!state.rings_out(OD));
+        assert!(state.set_trails(od + 100, false).is_err());
+
+        // On by default: nothing saved
+        assert!(state
+            .chain()
+            .to_preset_chain(&Lv2Host::demo())
+            .trails
+            .is_empty());
+        state.set_trails(delay, false).unwrap();
+        let saved = state.chain().to_preset_chain(&Lv2Host::demo());
+        assert_eq!(saved.trails, HashMap::from([(delay, false)]));
+        assert_eq!(state.spec(&state.chain(), 0).trails, saved.trails);
+
+        // Read back from JSON, and from a preset saved before trails
+        let json = serde_json::to_value(&saved).unwrap();
+        let back: PresetChain = serde_json::from_value(json.clone()).unwrap();
+        let chain = EffectChainState::from_preset_chain(&back, &Lv2Host::demo(), false);
+        assert_eq!(chain.trails, HashMap::from([(delay, false)]));
+        let mut old = json;
+        old.as_object_mut().unwrap().remove("trails");
+        let back: PresetChain = serde_json::from_value(old).unwrap();
+        assert!(back.trails.is_empty());
+
+        // Back on: the default again, and a removed block takes it along
+        state.set_trails(delay, true).unwrap();
+        assert!(state.chain().trails.is_empty());
+        state.set_trails(delay, false).unwrap();
+        state.remove_node(delay).unwrap();
+        assert!(state.chain().trails.is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

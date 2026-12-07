@@ -254,6 +254,8 @@ export component App inherits Window {
     in-out property <[DropSlotView]> drop-slots: [];
     // Block colours: the palette, and the colour of the selected block
     in-out property <[ColorChoice]> block-colors: [];
+    in-out property <bool> selected-trails-available: false;  // the block holds a tail (delay, reverb)
+    in-out property <bool> selected-trails: false;            // bypassed, its tail rings out
     in-out property <string> selected-color: "";
     in-out property <color> selected-color-value;
     in-out property <color> selected-auto-color;   // colour of its family
@@ -491,6 +493,7 @@ export component App inherits Window {
     callback drag-started(int);                      // instance-id
     callback node-dropped(int, float, float);        // instance-id, layout x, y
     callback set-color(int, string);                 // instance-id, colour name ("" = default)
+    callback set-trails(int, bool);                  // instance-id, tail rings out once bypassed
     callback select-node(int);                       // instance-id
     callback set-parameter(int, int, float);         // instance-id, param index, value
     callback arrange-parameter(int, int, int);       // instance-id, param index, places
@@ -1560,6 +1563,11 @@ export component App inherits Window {
                 }
                 setting-deleted(name) => {
                     root.delete-block-setting(root.selected-instance-id, name);
+                }
+                trails-available: root.selected-trails-available;
+                trails: root.selected-trails;
+                trails-toggled(on) => {
+                    root.set-trails(root.selected-instance-id, on);
                 }
                 colors: root.block-colors;
                 color: root.selected-color;

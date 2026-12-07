@@ -6,7 +6,8 @@ use super::chain::ramp;
 use super::dsp::Cuts;
 #[cfg(feature = "nam")]
 use super::dsp::{NoiseGate, ToneStack};
-use super::scanner::{PluginCategory, PluginInfo, PortType, DEMO_LOOKAHEAD_URI, IR_SPACE_URI};
+use super::scanner::{PluginInfo, PortType, DEMO_LOOKAHEAD_URI};
+use super::view_infer;
 use crate::audio::latency::{self, DelayLine};
 use crate::audio::transport::Position;
 use crate::midi::RawMidi;
@@ -44,6 +45,9 @@ const BYPASS_RAMP_SECONDS: f32 = 0.01;
 const TAIL_SILENCE_SECONDS: f32 = 0.5;
 /// Below this level (about -100 dB) a tail is over
 const TAIL_FLOOR: f32 = 1e-5;
+/// A tail that never dies out (a frozen reverb, a delay feeding back on
+/// itself) is faded out after this long, like OpenRig FX plugins do
+const TAIL_LIMIT_SECONDS: f32 = 30.0;
 /// Byte capacity of each atom port buffer
 const ATOM_CAPACITY: usize = 8192;
 /// MIDI messages kept for the next run of a plugin
@@ -206,14 +210,24 @@ pub struct PluginInstance {
     /// 1.0 = fully processed, 0.0 = fully bypassed
     wet: f32,
     wet_step: f32,
-    /// Delays and reverbs keep ringing once bypassed (spillover): the
-    /// crossfade mutes their input instead of their output
+    /// Bypassed, the block lets what it holds ring out (spillover): the
+    /// crossfade mutes its input instead of its output. On by default for
+    /// delays and reverbs ([`view_infer::rings_out`]), and for plugins that
+    /// bypass themselves; the user can turn it off per block.
     trails: bool,
+    /// A trails setting changed while the block was not fully on: taken
+    /// once it is (or stopped), so a tail is never cut short
+    pending_trails: Option<bool>,
     /// Input gain of each frame of the current chunk, with trails
     ramp: Box<[f32]>,
     /// Frames of silence out of a bypassed block with trails
     quiet: usize,
     quiet_limit: usize,
+    /// Frames a bypassed block has been ringing for, and the gain fading
+    /// its tail out once that passes `ring_limit`
+    ringing: usize,
+    ring_limit: usize,
+    tail_gain: f32,
     /// The plugin's lv2:enabled port: bypassed, it keeps running with
     /// that port at 0 and plays its own tail, without a crossfade to dry
     enabled_port: Option<usize>,
@@ -247,8 +261,7 @@ impl PluginInstance {
         let count = |t: PortType| info.ports.iter().filter(|p| p.port_type == t).count();
         let port_count = info.ports.iter().map(|p| p.index + 1).max().unwrap_or(0);
 
-        let info_category = info.category.clone();
-        let is_space = info.uri == IR_SPACE_URI;
+        let rings_out = view_infer::rings_out(&info);
         let mut controls = vec![0.0f32; port_count].into_boxed_slice();
         for port in &info.ports {
             controls[port.index] = port.default;
@@ -291,13 +304,14 @@ impl PluginInstance {
             bypassed: false,
             wet: 1.0,
             wet_step: 1.0 / (sample_rate * BYPASS_RAMP_SECONDS).max(1.0),
-            trails: matches!(
-                info_category,
-                PluginCategory::Delay | PluginCategory::Reverb
-            ) || is_space,
+            trails: rings_out || enabled_port.is_some(),
+            pending_trails: None,
             ramp: block(),
             quiet: 0,
             quiet_limit: (sample_rate * TAIL_SILENCE_SECONDS) as usize,
+            ringing: 0,
+            ring_limit: (sample_rate * TAIL_LIMIT_SECONDS) as usize,
+            tail_gain: 1.0,
             enabled_port,
             latency_port,
             latency: 0,
@@ -845,6 +859,7 @@ impl PluginInstance {
         let left = &mut left[..len];
         let mut right = right.map(|r| &mut r[..len]);
         let stereo_in = stereo_in && right.is_some();
+        self.settle_trails();
         if self.is_idle() {
             // Not run: queued notes would play late
             self.midi_len = 0;
@@ -857,7 +872,7 @@ impl PluginInstance {
         while start < left.len() {
             let end = (start + self.max_block).min(left.len());
             let right = right.as_deref_mut().map(|r| &mut r[start..end]);
-            if self.trails {
+            if self.host_trails() {
                 self.process_trails_chunk(&mut left[start..end], right, stereo_in);
             } else {
                 self.process_chunk(&mut left[start..end], right, stereo_in);
@@ -933,9 +948,13 @@ impl PluginInstance {
             ramp(&mut self.wet, target, self.wet_step);
             *gain = self.wet;
         }
-        let ramp = &self.ramp[..frames];
         let right_in = right.as_deref().filter(|_| stereo_in);
-        fill_inputs(&mut self.audio_in, left, right_in, Some(ramp));
+        fill_inputs(
+            &mut self.audio_in,
+            left,
+            right_in,
+            Some(&self.ramp[..frames]),
+        );
         self.reset_atoms();
         self.run(frames);
 
@@ -945,25 +964,37 @@ impl PluginInstance {
             return;
         }
         self.delay_dry(left, right.as_deref_mut().filter(|_| stereo_in));
-        let ramp = &self.ramp[..frames];
+        let gains = &self.ramp[..frames];
         let (wet_l, wet_r) = (
             &self.audio_out[0][..frames],
             &self.audio_out[outputs - 1][..frames],
         );
+        let ringing = self.bypassed && self.wet <= 0.0;
+        self.ringing = if ringing { self.ringing + frames } else { 0 };
+        // Past the limit the tail fades out, then the block stops
+        let tail_target = if self.ringing > self.ring_limit {
+            0.0
+        } else {
+            1.0
+        };
         let mut peak = 0.0f32;
         for i in 0..frames {
-            let (dry, dry_l) = (1.0 - ramp[i], left[i]);
-            peak = peak.max(wet_l[i].abs()).max(wet_r[i].abs());
+            let (dry, dry_l) = (1.0 - gains[i], left[i]);
+            ramp(&mut self.tail_gain, tail_target, self.wet_step);
+            let (wl, wr) = (wet_l[i] * self.tail_gain, wet_r[i] * self.tail_gain);
+            peak = peak.max(wl.abs()).max(wr.abs());
             match right.as_deref_mut() {
                 Some(r) => {
                     let dry_r = if stereo_in { r[i] } else { dry_l };
-                    left[i] = wet_l[i] + dry_l * dry;
-                    r[i] = wet_r[i] + dry_r * dry;
+                    left[i] = wl + dry_l * dry;
+                    r[i] = wr + dry_r * dry;
                 }
-                None => left[i] = (wet_l[i] + wet_r[i]) * 0.5 + dry_l * dry,
+                None => left[i] = (wl + wr) * 0.5 + dry_l * dry,
             }
         }
-        self.quiet = if self.bypassed && self.wet <= 0.0 && peak < TAIL_FLOOR {
+        self.quiet = if ringing && self.tail_gain <= 0.0 {
+            self.quiet_limit
+        } else if ringing && peak < TAIL_FLOOR {
             self.quiet + frames
         } else {
             0
@@ -999,7 +1030,7 @@ impl PluginInstance {
     /// True for blocks that keep ringing once bypassed (delays, reverbs)
     #[cfg(test)]
     pub fn has_trails(&self) -> bool {
-        self.trails
+        self.pending_trails.unwrap_or(self.trails)
     }
 
     /// Number of audio inputs and outputs
@@ -1046,7 +1077,34 @@ impl PluginInstance {
     pub fn set_bypass(&mut self, bypassed: bool) {
         self.bypassed = bypassed;
         self.quiet = 0;
+        self.ringing = 0;
+        self.tail_gain = 1.0;
         self.set_enabled_port();
+    }
+
+    /// Let the tail ring out once bypassed, or not. Taken at once when the
+    /// block is fully on or stopped; otherwise once it is, so a tail playing
+    /// now is not cut short.
+    pub fn set_trails(&mut self, trails: bool) {
+        self.pending_trails = Some(trails);
+        self.settle_trails();
+    }
+
+    fn settle_trails(&mut self) {
+        let Some(trails) = self.pending_trails else {
+            return;
+        };
+        let steady = (!self.bypassed && self.wet >= 1.0) || self.is_idle();
+        if steady {
+            self.trails = trails;
+            self.pending_trails = None;
+        }
+    }
+
+    /// The host plays the tail: the block has trails and no lv2:enabled
+    /// port to play it by itself
+    fn host_trails(&self) -> bool {
+        self.trails && self.enabled_port.is_none()
     }
 
     fn set_enabled_port(&mut self) {
@@ -1056,10 +1114,11 @@ impl PluginInstance {
     }
 
     /// Where the crossfade goes: to dry when bypassed, except for a plugin
-    /// that bypasses itself (lv2:enabled) and still runs. One stopped at
-    /// once (built bypassed, or by the guard) stays stopped.
+    /// that bypasses itself (lv2:enabled) with its trails on, and still
+    /// runs. One stopped at once (built bypassed, or by the guard) stays
+    /// stopped.
     fn wet_target(&self) -> f32 {
-        let runs_bypassed = self.enabled_port.is_some() && self.wet > 0.0;
+        let runs_bypassed = self.enabled_port.is_some() && self.trails && self.wet > 0.0;
         if self.bypassed && !runs_bypassed {
             0.0
         } else {
@@ -1076,7 +1135,7 @@ impl PluginInstance {
     /// True when bypassed and not running: faded out, and its tail (if
     /// any) died out
     pub fn is_idle(&self) -> bool {
-        self.bypassed && self.wet <= 0.0 && (!self.trails || self.quiet >= self.quiet_limit)
+        self.bypassed && self.wet <= 0.0 && (!self.host_trails() || self.quiet >= self.quiet_limit)
     }
 
     /// Bypass immediately, without crossfade (when building a chain, or
@@ -1086,6 +1145,8 @@ impl PluginInstance {
         self.wet = if bypassed { 0.0 } else { 1.0 };
         // Built bypassed: no tail to play
         self.quiet = if bypassed { self.quiet_limit } else { 0 };
+        self.ringing = 0;
+        self.tail_gain = 1.0;
         self.set_enabled_port();
     }
 }
@@ -1244,6 +1305,149 @@ mod tests {
         }
         assert!(plugin.quiet >= plugin.quiet_limit);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A Space block holding a long tail: an echo 1000 frames late, then a
+    /// quiet hum that lasts a second
+    fn ringing_space(prefix: &str) -> (std::path::PathBuf, PluginInstance) {
+        let mut samples = vec![0.0; 48_000];
+        samples[1000] = 0.5;
+        for s in &mut samples[1001..] {
+            *s = 0.01;
+        }
+        let (dir, path) = echo_file(prefix, &samples);
+        let info = builtin(crate::plugins::scanner::IR_SPACE_URI);
+        let mut plugin = PluginInstance::ir(info, 1, 48000.0, 64, Some(&path), None).unwrap();
+        plugin.set_parameter(2, 0.0); // normalize off
+        (dir, plugin)
+    }
+
+    /// Play an impulse into `plugin`, then `blocks` blocks of silence;
+    /// the loudest sample that came out of the silence
+    fn ring(plugin: &mut PluginInstance, blocks: usize) -> f32 {
+        let mut loudest = 0.0f32;
+        for _ in 0..blocks {
+            let mut buffer = vec![0.0f32; 64];
+            plugin.process_in_place(&mut buffer);
+            loudest = buffer.iter().fold(loudest, |m, s| m.max(s.abs()));
+        }
+        loudest
+    }
+
+    #[test]
+    fn trails_turned_off_cut_the_tail_at_the_bypass() {
+        let (dir, mut plugin) = ringing_space("pedalboard-no-trails");
+        plugin.set_trails(false);
+        assert!(!plugin.has_trails());
+        let mut buffer = vec![0.0f32; 64];
+        buffer[0] = 1.0;
+        plugin.process_in_place(&mut buffer);
+
+        // Bypassed: crossfaded to dry, the echo never comes out
+        plugin.set_bypass(true);
+        assert!(ring(&mut plugin, 20) < 1e-3);
+        assert!(plugin.is_idle());
+        // New notes pass dry
+        let mut buffer = vec![0.25f32; 64];
+        plugin.process_in_place(&mut buffer);
+        assert!(buffer.iter().all(|s| (s - 0.25).abs() < 1e-6));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_trails_change_never_cuts_a_tail_playing() {
+        let (dir, mut plugin) = ringing_space("pedalboard-trails-change");
+        let mut buffer = vec![0.0f32; 64];
+        buffer[0] = 1.0;
+        plugin.process_in_place(&mut buffer);
+        plugin.set_bypass(true);
+        ring(&mut plugin, 4);
+
+        // Turned off while it rings: the tail plays on
+        plugin.set_trails(false);
+        assert!(ring(&mut plugin, 20) > 0.05);
+        assert!(!plugin.is_idle());
+
+        // Switched on again, fully on: the change is taken, and the next
+        // bypass goes quiet
+        plugin.set_bypass(false);
+        ring(&mut plugin, 10);
+        assert!(!plugin.trails && plugin.pending_trails.is_none());
+        plugin.set_bypass(true);
+        ring(&mut plugin, 10);
+        assert!(plugin.is_idle());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_endless_tail_fades_out_after_the_limit() {
+        let (dir, mut plugin) = ringing_space("pedalboard-tail-limit");
+        // A short limit stands for the 30 s: the hum lasts a second
+        plugin.ring_limit = 2000;
+        let mut buffer = vec![0.0f32; 64];
+        buffer[0] = 1.0;
+        plugin.process_in_place(&mut buffer);
+        plugin.set_bypass(true);
+        // The hum still rings past the limit, then fades in 10 ms (480
+        // frames) and the block stops, long before the hum would end
+        let mut levels = Vec::new();
+        for _ in 0..60 {
+            let mut buffer = vec![0.0f32; 64];
+            plugin.process_in_place(&mut buffer);
+            levels.push(buffer.iter().fold(0.0f32, |m, s| m.max(s.abs())));
+        }
+        assert!(levels[20] > 1e-3, "rings before the limit");
+        assert!(levels[50..].iter().all(|&l| l == 0.0), "{levels:?}");
+        assert!(plugin.is_idle());
+        // Past the limit (31 blocks in) the hum only goes down
+        assert!(
+            levels[31..].windows(2).all(|w| w[1] <= w[0] + 1e-6),
+            "{levels:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_plugin_bypassing_itself_obeys_its_trails() {
+        use crate::plugins::scanner::PortInfo;
+        let port = |index, port_type, enabled| PortInfo {
+            index,
+            port_type,
+            enabled,
+            name: format!("p{index}"),
+            symbol: format!("p{index}"),
+            max: 1.0,
+            default: 1.0,
+            ..PortInfo::default()
+        };
+        let info = PluginInfo {
+            uri: "urn:test:self-bypass".into(),
+            name: "Self Bypass".into(),
+            category: crate::plugins::scanner::PluginCategory::Delay,
+            ports: vec![
+                port(0, PortType::AudioInput, false),
+                port(1, PortType::AudioOutput, false),
+                port(2, PortType::ControlInput, true),
+            ],
+            ..PluginInfo::default()
+        };
+        // Trails on (the default): bypassed through its port, it runs on
+        let mut plugin = PluginInstance::passthrough(info.clone(), 1, 48000.0, 64);
+        plugin.set_bypass(true);
+        ring(&mut plugin, 20);
+        assert_eq!(plugin.controls()[2], 0.0);
+        assert!(!plugin.is_idle());
+
+        // Trails off: its port says bypassed and the host fades it to dry
+        let mut plugin = PluginInstance::passthrough(info, 1, 48000.0, 64);
+        plugin.set_trails(false);
+        plugin.set_bypass(true);
+        ring(&mut plugin, 20);
+        assert_eq!(plugin.controls()[2], 0.0);
+        assert!(plugin.is_idle());
+        plugin.set_bypass(false);
+        assert_eq!(plugin.controls()[2], 1.0);
+        assert!(!plugin.is_idle());
     }
 
     #[cfg(feature = "nam")]

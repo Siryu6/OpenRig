@@ -69,6 +69,9 @@ pub struct ChainSpec {
     pub stereo: bool,
     /// Tempo sent to plugins taking the transport (0: none)
     pub bpm: f32,
+    /// Trails turned on or off by the user, per plugin instance_id; the
+    /// others keep the plugin's default
+    pub trails: HashMap<usize, bool>,
 }
 
 /// What the chain reads and writes besides its own signal, for one audio
@@ -181,6 +184,11 @@ pub enum ChainCommand {
         instance_id: usize,
         pan: [f32; 2],
     },
+    /// Bypassed, a block lets its tail ring out, or not
+    SetTrails {
+        instance_id: usize,
+        trails: bool,
+    },
     /// Tempo of the transport (plugins taking time:Position)
     SetTempo {
         bpm: f32,
@@ -196,6 +204,7 @@ impl ChainCommand {
         Some(match *self {
             ChainCommand::SetParameter { instance_id, .. }
             | ChainCommand::SetEnabled { instance_id, .. }
+            | ChainCommand::SetTrails { instance_id, .. }
             | ChainCommand::SetSplitAb { instance_id, .. }
             | ChainCommand::SetSplitMix { instance_id, .. }
             | ChainCommand::SetSplitPan { instance_id, .. } => instance_id,
@@ -1222,6 +1231,11 @@ fn apply_to(nodes: &mut [ProcNode], command: &ChainCommand) -> bool {
                         }
                     }
                     ChainCommand::SetEnabled { enabled, .. } => plugin.set_enabled(enabled),
+                    ChainCommand::SetTrails { trails, .. } => {
+                        for instance in plugin.instances() {
+                            instance.set_trails(trails)
+                        }
+                    }
                     _ => {}
                 }
                 return true;
@@ -1248,6 +1262,7 @@ fn apply_to(nodes: &mut [ProcNode], command: &ChainCommand) -> bool {
                             split.pan = pan.map(|p| p.clamp(-1.0, 1.0))
                         }
                         ChainCommand::SetParameter { .. }
+                        | ChainCommand::SetTrails { .. }
                         | ChainCommand::SetTempo { .. }
                         | ChainCommand::Transport(_) => {}
                     }
@@ -1378,6 +1393,9 @@ impl EffectChain {
                                 plugin.load_files(files, FILE_LOAD_TIMEOUT);
                             }
                             plugin.set_bypass_immediate(!enabled);
+                            if let Some(&trails) = spec.trails.get(instance_id) {
+                                plugin.set_trails(trails);
+                            }
                             Box::new(plugin)
                         })
                     };
@@ -2274,6 +2292,30 @@ mod tests {
         assert!(plugin_proc(&mut chain, ID)
             .instances()
             .all(|i| i.is_bypassed()));
+    }
+
+    #[test]
+    fn trails_are_set_from_the_spec_and_live() {
+        const ID: usize = 9203;
+        let host = Lv2Host::demo();
+        let spec = ChainSpec {
+            nodes: vec![ChainNode::Plugin {
+                instance_id: ID,
+                uri: "urn:pedalboard:demo:reverb".to_string(),
+                enabled: true,
+                num_inputs: 1,
+                num_outputs: 1,
+            }],
+            trails: HashMap::from([(ID, false)]),
+            ..Default::default()
+        };
+        let (mut chain, _) = EffectChain::build(&spec, &host, 48000.0, 64);
+        assert!(!plugin_proc(&mut chain, ID).left.has_trails());
+        assert!(chain.apply(&ChainCommand::SetTrails {
+            instance_id: ID,
+            trails: true
+        }));
+        assert!(plugin_proc(&mut chain, ID).left.has_trails());
     }
 
     #[test]

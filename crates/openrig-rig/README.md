@@ -54,7 +54,7 @@ Conventions for the whole file:
   `char`s), not bytes; byte limits say bytes.
 - **Instance ids** (`instance_id`, `blocks`, `stomps`) are unsigned
   integers. Used as object keys (`chain.files`, `chain.colors`,
-  `display.blocks`…) they are the same numbers written as decimal
+  `chain.trails`, `display.blocks`…) they are the same numbers written as decimal
   strings: `"3"`.
 - An **optional** field may be absent; a string field that is absent reads
   as `""`, a list as `[]`. Writers may leave out empty optional fields.
@@ -102,6 +102,7 @@ Fields the view reads (everything else is carried untouched):
 | `chain.files` | `{"<instance_id>": "<path>"}`: the model or impulse response of a built-in block |
 | `chain.param_files` | `{"<instance_id>": {"<parameter URI>": "<path>"}}`: files of LV2 plugins |
 | `chain.colors` | `{"<instance_id>": "<colour name>"}`: colours the user chose; a name outside the palette (see [`display`](#display)) is ignored by the app. The colour actually drawn is in `display` |
+| `chain.trails` | Optional, `{"<instance_id>": false}`: delay and reverb blocks whose tail the user cut at bypass (Trails off). Absent: the tail rings out |
 | `chain.scenes` | Scene slots: `null` (never used) or an object with a `name` |
 | `chain.scene` | Slot the preset opens on |
 | `chain.bpm` | Tempo (120 when absent) |
