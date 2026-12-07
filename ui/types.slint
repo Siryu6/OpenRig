@@ -465,9 +465,14 @@ export struct ScopeView {
     // against the level in) or ""
     left: string,
     // Wide plot: "history" (levels over the last seconds), "spectrum",
-    // "echoes" (a delay's), "cycle" (an LFO's), "decay" (a reverb's) or
-    // "pitch" (the strings a pitch shifter retunes)
+    // "echoes" (a delay's), "cycle" (an LFO's), "decay" (a reverb's),
+    // "sweep" (a wah's or envelope filter's, over the spectrum) or "pitch"
+    // (the strings a pitch shifter retunes)
     right: string,
+    // The band a sweep moves along, 0..1 across: from its start (heel down,
+    // no envelope) to its end, leftward for a sweep downward
+    sweep-from: float,
+    sweep-to: float,
     // Over the spectrum: the block's response at its settings (path)
     response: string,
     // A drive's transfer, and the line a clean gain would follow (paths)
@@ -493,10 +498,15 @@ export struct ScopeLive {
     // Last seconds, path commands
     history-in: string,
     history-out: string,
-    // Where the LFO is in its first cycle drawn, 0..1 across, when the
-    // plugin tells
+    // Where the LFO is in its first cycle drawn, or where a sweep's filter
+    // is, 0..1 across, when the plugin tells
     cursor-shown: bool,
     cursor: float,
+    // A sweep's filter now: its peak (path), the area under it, its
+    // frequency ("820 Hz")
+    peak: string,
+    peak-fill: string,
+    peak-text: string,
 }
 
 // The bar of a stutter, slicer or rhythmic gate, as its plugin streams it

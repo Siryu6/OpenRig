@@ -15,7 +15,7 @@ use super::faceplate::View;
 use super::scanner::{PluginCategory, PluginInfo, PortInfo, PortType, Stream, IR_SPACE_URI};
 use super::scope::{
     note_beats, BandDecay, Cutoff, Cycle, Decay, Division, Drawn, Echoes, Level, Scope, ScopeKind,
-    Shift, ShiftUnit, Tone, ToneBand, ToneStack, Wave, Waveform,
+    Shift, ShiftUnit, Sweep, Tone, ToneBand, ToneStack, Wave, Waveform,
 };
 
 /// LV2 classes drawn as an EQ
@@ -544,7 +544,9 @@ pub fn scope(info: &PluginInfo) -> Option<Scope> {
         ScopeKind::Delay => echoes(info).map(Drawn::Echoes),
         ScopeKind::Modulation => cycle(info).map(|c| Drawn::Cycle(Box::new(c))),
         ScopeKind::Reverb => decay(info).map(|d| Drawn::Decay(Box::new(d))),
-        ScopeKind::Filter => cutoff(info).map(Drawn::Cutoff),
+        ScopeKind::Filter => sweep(info)
+            .map(Drawn::Sweep)
+            .or_else(|| cutoff(info).map(Drawn::Cutoff)),
         ScopeKind::Pitch => Some(Drawn::Shift(shift(info)?)),
         ScopeKind::Drive => tone_stack(info).map(Drawn::Tone),
         _ => None,
@@ -940,6 +942,40 @@ fn cutoff(info: &PluginInfo) -> Option<Cutoff> {
     }
     Some(Cutoff {
         frequency: frequency?,
+        resonance,
+    })
+}
+
+/// A wah's or envelope filter's sweep, from the roles it states
+/// (`openrig:SweepView`): its two ends in Hz, and the pedal setting it or
+/// a meter of where it is. None without them: a sweep has no names to be
+/// read from that a plain filter's cutoff would not match first.
+fn sweep(info: &PluginInfo) -> Option<Sweep> {
+    let (mut low, mut high, mut pedal, mut resonance) = (None, None, None, None);
+    for port in info.control_inputs() {
+        match port.role.as_deref() {
+            Some("sweepLow") if unit(port) == "hz" => low = Some(port.symbol.clone()),
+            Some("sweepHigh") if unit(port) == "hz" => high = Some(port.symbol.clone()),
+            Some("pedalPosition") => pedal = Some(level(port)),
+            Some("resonance") => resonance = Some(port.symbol.clone()),
+            _ => {}
+        }
+    }
+    let position = info
+        .ports
+        .iter()
+        .find(|p| {
+            p.port_type == PortType::ControlOutput && p.role.as_deref() == Some("sweepPosition")
+        })
+        .map(|p| p.symbol.clone());
+    if pedal.is_none() && position.is_none() {
+        return None;
+    }
+    Some(Sweep {
+        low: low?,
+        high: high?,
+        pedal,
+        position,
         resonance,
     })
 }
@@ -1629,6 +1665,52 @@ mod tests {
             .expect("OR Plate");
         assert_eq!(d.low.and_then(|b| b.crossover).as_deref(), Some("xo"));
         assert!(d.high.is_some_and(|b| b.seconds.is_none()));
+    }
+
+    #[test]
+    fn or_fx_state_their_sweep_by_roles() {
+        let sweep_ports = |pedal: bool| {
+            let mut ports = vec![
+                (
+                    ranged("Heel", "low", Some("hz"), 200.0, 800.0),
+                    Some("sweepLow"),
+                ),
+                (
+                    ranged("Toe", "high", Some("hz"), 1000.0, 4000.0),
+                    Some("sweepHigh"),
+                ),
+                (
+                    ranged("Resonance", "resonance", None, 1.0, 12.0),
+                    Some("resonance"),
+                ),
+            ];
+            if pedal {
+                ports.push((
+                    ranged("Pedal", "pedal", Some("pc"), 0.0, 100.0),
+                    Some("pedalPosition"),
+                ));
+            }
+            let mut meter = ranged("Sweep", "sweep", None, 0.0, 1.0);
+            meter.port_type = PortType::ControlOutput;
+            ports.push((meter, Some("sweepPosition")));
+            ports
+        };
+        // OR Wah: a pedal, and a meter of where its smoothing has it
+        let wah = scope(&stated(Some(View::Sweep), sweep_ports(true)))
+            .and_then(|s| s.sweep().cloned())
+            .expect("OR Wah");
+        assert_eq!(wah.pedal.map(|p| p.symbol).as_deref(), Some("pedal"));
+        assert_eq!(wah.position.as_deref(), Some("sweep"));
+        assert_eq!(wah.resonance.as_deref(), Some("resonance"));
+        // OR Envelope Filter: the envelope moves it, no pedal
+        let envelope = scope(&stated(Some(View::Sweep), sweep_ports(false)))
+            .and_then(|s| s.sweep().cloned())
+            .expect("OR Envelope Filter");
+        assert!(envelope.pedal.is_none());
+        // Without either end, no sweep
+        let mut ends = sweep_ports(true);
+        ends.remove(1);
+        assert!(scope(&stated(Some(View::Sweep), ends)).is_some_and(|s| s.sweep().is_none()));
     }
 
     #[test]

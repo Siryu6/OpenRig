@@ -6,7 +6,9 @@ import { BlockHandle, BlockPlot, Caption, DbLabels, FreqGrid, InOut, Plot, PlotP
 // What a delay, reverb, drive, modulation, cabinet, filter or pitch block does
 // to the sound: a delay's echoes across, which drag (time, feedback), a
 // modulation's LFO cycles on the tempo (rate, depth), a reverb's decay (time,
-// pre-delay), a filter's cutoff (frequency, resonance) on its response, the
+// pre-delay), a filter's cutoff (frequency, resonance) on its response, a
+// wah's or envelope filter's sweep (its ends, the pedal, the resonance) with
+// its peak where it is now, the
 // strings a pitch shifter retunes (shift), a drive's response at its
 // settings with its tone knobs (bass, mid, treble) and its transfer (how loud
 // it gets played harder, beside a clean gain), and measured on what goes
@@ -84,7 +86,7 @@ export component ScopeGraph inherits Rectangle {
         height: root.side;
         colors: root.colors;
 
-        if root.scope.right == "spectrum": Rectangle {
+        if root.scope.right == "spectrum" || root.scope.right == "sweep": Rectangle {
             FreqGrid {
                 labels: true;
                 colors: root.colors;
@@ -99,6 +101,57 @@ export component ScopeGraph inherits Rectangle {
                 commands: root.scope.response;
                 stroke: root.line;
                 stroke-width: 2px;
+            }
+        }
+        // A wah's or envelope filter's sweep: the band it moves along, its
+        // travel so far along the top, and its peak where it is now
+        if root.scope.right == "sweep": Rectangle {
+            private property <float> low: min(root.scope.sweep-from, root.scope.sweep-to);
+            private property <float> high: max(root.scope.sweep-from, root.scope.sweep-to);
+            private property <float> now: root.live.cursor-shown ? root.live.cursor : root.scope.sweep-from;
+            Rectangle {
+                x: parent.low * wide.width;
+                width: (parent.high - parent.low) * wide.width;
+                background: root.line.with-alpha(0.07);
+            }
+            for edge in [root.scope.sweep-from, root.scope.sweep-to]: Rectangle {
+                x: edge * wide.width;
+                width: 1px;
+                background: root.colors.grid-strong;
+            }
+            Rectangle {
+                x: parent.low * wide.width;
+                // Level with the handles on its ends (SWEEP_ENDS in scope_ui)
+                y: wide.height * 0.08 - 2px;
+                width: (parent.high - parent.low) * wide.width;
+                height: 4px;
+                background: root.colors.grid;
+            }
+            Rectangle {
+                x: min(root.scope.sweep-from, parent.now) * wide.width;
+                y: wide.height * 0.08 - 2px;
+                width: abs(parent.now - root.scope.sweep-from) * wide.width;
+                height: 4px;
+                background: root.line;
+            }
+            PlotPath {
+                commands: root.live.peak-fill;
+                fill: root.line.with-alpha(0.16);
+            }
+            PlotPath {
+                commands: root.live.peak;
+                stroke: root.line;
+                stroke-width: 2px;
+            }
+            // Its frequency, beside it halfway down (the pedal's handle
+            // stands on the peak)
+            if root.live.peak-text != "": Tag {
+                x: parent.now * wide.width + self.width + 10px < wide.width
+                    ? parent.now * wide.width + 6px : parent.now * wide.width - self.width - 6px;
+                y: (wide.height - self.height) / 2;
+                text: root.live.peak-text;
+                text-color: root.line;
+                colors: root.colors;
             }
         }
         if root.scope.right == "history": InOut {
@@ -129,8 +182,8 @@ export component ScopeGraph inherits Rectangle {
             text-color: curve.main ? root.line : root.colors.muted;
             colors: root.colors;
         }
-        // Where the LFO is now, in its first cycle
-        if root.scope.right == "cycle" && root.live.cursor-shown: Rectangle {
+        // Where the LFO is now, in its first cycle, or the sweep's filter
+        if (root.scope.right == "cycle" || root.scope.right == "sweep") && root.live.cursor-shown: Rectangle {
             x: root.live.cursor * wide.width;
             width: 1px;
             background: root.line.with-alpha(0.6);

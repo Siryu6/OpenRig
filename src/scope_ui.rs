@@ -1,7 +1,8 @@
 //! What a delay, reverb, drive, modulation, cabinet, filter or pitch block
 //! does to the sound (see plugins::scope), above its parameters: from its
 //! controls (dragged to set them) a delay's echoes, a modulation's LFO cycles
-//! on the tempo, a reverb's decay, a filter's cutoff, the strings a pitch
+//! on the tempo, a reverb's decay, a filter's cutoff, a wah's or envelope
+//! filter's sweep with its peak where it is now, the strings a pitch
 //! shifter retunes, a drive's tone knobs; a drive's or a filter's response
 //! at its settings and a drive's transfer (plugins::response, measured on an
 //! instance of its own); and measured on
@@ -13,8 +14,8 @@ use std::cell::{Cell, RefCell};
 use pedalboard::audio::spectrum::BlockTap;
 use pedalboard::plugins::response::{self, Measured, Probe};
 use pedalboard::plugins::scope::{
-    note_name, shift_name, Cutoff, Cycle, Decay, Drawn as Lines, Echoes, Scope, ScopeKind, Shift,
-    ToneStack, STANDARD_TUNING,
+    band_pass_db, note_name, shift_name, Cutoff, Cycle, Decay, Drawn as Lines, Echoes, Scope,
+    ScopeKind, Shift, Sweep, ToneStack, STANDARD_TUNING,
 };
 use pedalboard::plugins::view_infer::PluginView;
 use pedalboard::state::AppState;
@@ -34,6 +35,11 @@ const MARGIN: f32 = 40.0;
 /// Steps of a response across the plot, and the gains it spans, dB
 const RESPONSE_STEPS: usize = 120;
 const RESPONSE_RANGE: f32 = 48.0;
+/// A sweep's peak: the gain at the top of the plot, dB (the plot spans
+/// `RESPONSE_RANGE` down from it, 0 dB halfway)
+const PEAK_TOP: f32 = 24.0;
+/// Height of the handles on a sweep's ends: on its travel, along the top
+const SWEEP_ENDS: f32 = 0.92;
 /// A drive's transfer: the sine played from this level (peak dBFS) to full
 /// scale, in steps of this many dB; the levels out span as many dB
 const TRANSFER_FROM: f32 = -48.0;
@@ -189,7 +195,9 @@ fn view(app: &App, state: &AppState, controls: &Controls, scope: &Scope) -> Draw
         kind: format!("{:?}", scope.kind).into(),
         ..Default::default()
     };
+    // A sweep draws where its filter is now, not a response at its settings
     let measured = matches!(scope.kind, ScopeKind::Drive | ScopeKind::Filter)
+        && scope.sweep().is_none()
         && response::measurable(&controls.uri);
     match scope.kind {
         ScopeKind::Delay | ScopeKind::Reverb => view.right = "history".into(),
@@ -208,6 +216,7 @@ fn view(app: &App, state: &AppState, controls: &Controls, scope: &Scope) -> Draw
         Some(Lines::Cycle(cycle)) => cycle_view(view, controls, state, cycle, &value),
         Some(Lines::Decay(decay)) => decay_view(view, controls, decay, &value),
         Some(Lines::Cutoff(cutoff)) => cutoff_view(view, controls, cutoff, &value),
+        Some(Lines::Sweep(sweep)) => sweep_view(view, controls, sweep, &value),
         Some(Lines::Shift(shift)) => shift_view(view, controls, shift, &value),
         Some(Lines::Tone(tone)) => tone_view(view, tone, &value),
         None => Drawn {
@@ -563,6 +572,116 @@ fn cutoff_view(
     Drawn {
         handles,
         view,
+        ..Default::default()
+    }
+}
+
+/// Height of a sweep's peak of gain `db`, 0 to 1 from the bottom, and back
+fn peak_y(db: f32) -> f32 {
+    (1.0 - (PEAK_TOP - db) / RESPONSE_RANGE).clamp(0.0, 1.0)
+}
+
+fn peak_db(y: f32) -> f32 {
+    PEAK_TOP - RESPONSE_RANGE * (1.0 - y)
+}
+
+/// A sweep's peak at `centre` Hz and `q`, as a line across the wide plot
+/// and the area under it
+fn peak_paths(centre: f32, q: f32) -> (String, String) {
+    let width = VIEW * plugin_view::aspect();
+    let points: Vec<(f32, f32)> = freq::steps(RESPONSE_STEPS)
+        .into_iter()
+        .map(|f| {
+            let y = (1.0 - peak_y(band_pass_db(f, centre, q))) * VIEW;
+            (freq::x(f) * width, y)
+        })
+        .collect();
+    (
+        line(points.iter().copied()),
+        plugin_view::area(points, VIEW),
+    )
+}
+
+/// The position along a sweep (0 to 1) of `freq`, none for a sweep that
+/// does not move
+fn sweep_position(low: f32, high: f32, freq: f32) -> Option<f32> {
+    let span = (high / low).ln();
+    (span.abs() > 1e-6).then(|| ((freq / low).ln() / span).clamp(0.0, 1.0))
+}
+
+/// A wah's or envelope filter's sweep: the band between its ends over the
+/// spectrum, a handle at each end of its travel along the top (dragged
+/// across), one at the pedal on top of the peak its resonance gives
+/// (across for the pedal, up and down for the resonance), and grey the
+/// peak where the pedal sets it when a meter tells where the filter is
+/// (drawn live, see `Live`)
+fn sweep_view(
+    mut view: ScopeView,
+    controls: &Controls,
+    sweep: &Sweep,
+    value: &impl Fn(&str) -> Option<f32>,
+) -> Drawn {
+    view.right = "sweep".into();
+    let Some((low, high)) = sweep.ends(value) else {
+        return Drawn {
+            view,
+            ..Default::default()
+        };
+    };
+    let q = sweep.q(value);
+    let top = peak_y(20.0 * q.log10());
+    view.sweep_from = freq::x(low);
+    view.sweep_to = freq::x(high);
+    let resonance = controls.has(sweep.resonance.as_deref());
+    let mut handles = vec![
+        PlotHandle {
+            shown: controls.has(Some(&sweep.low)),
+            name: "low".into(),
+            label: "L".into(),
+            on: true,
+            x: view.sweep_from,
+            y: SWEEP_ENDS,
+        },
+        PlotHandle {
+            shown: controls.has(Some(&sweep.high)),
+            name: "high".into(),
+            label: "H".into(),
+            on: true,
+            x: view.sweep_to,
+            y: SWEEP_ENDS,
+        },
+    ];
+    let mut curves = Vec::new();
+    let mut summary = format!("{} → {}", hertz(low), hertz(high));
+    if let (Some(pedal), Some(at)) = (&sweep.pedal, sweep.pedal(value)) {
+        let centre = sweep.frequency(value, at).unwrap_or(low);
+        handles.push(PlotHandle {
+            shown: controls.has(Some(&pedal.symbol)),
+            name: "pedal".into(),
+            label: "P".into(),
+            on: true,
+            x: freq::x(centre),
+            y: top,
+        });
+        if sweep.position.is_some() {
+            curves.push(ScopeCurve {
+                path: peak_paths(centre, q).0.into(),
+                label: Default::default(),
+                x: freq::x(centre),
+                y: top,
+                main: false,
+            });
+        }
+        summary += &format!(" · pedal {:.0} %", at * 100.0);
+    }
+    if resonance {
+        summary += &format!(" · Q {q:.1}");
+    }
+    view.summary = summary.into();
+    Drawn {
+        handles,
+        view,
+        curves,
         ..Default::default()
     }
 }
@@ -939,6 +1058,24 @@ pub(crate) fn drag(
                 controls.set(app, Some(&resonance.symbol), resonance.value(amount_at(y)));
             }
         }
+        Some(Lines::Sweep(sweep)) => {
+            let Some((low, high)) = sweep.ends(&value) else {
+                return;
+            };
+            let freq = freq::at(x);
+            match handle {
+                "low" => controls.set(app, Some(&sweep.low), freq),
+                "high" => controls.set(app, Some(&sweep.high), freq),
+                _ => {
+                    if let (Some(pedal), Some(at)) = (&sweep.pedal, sweep_position(low, high, freq))
+                    {
+                        controls.set(app, Some(&pedal.symbol), pedal.value(at));
+                    }
+                    let q = 10f32.powf(peak_db(y) / 20.0);
+                    controls.set(app, sweep.resonance.as_deref(), q);
+                }
+            }
+        }
         Some(Lines::Shift(shift)) => {
             // Whole semitones, as frets
             let (low, high) = shift_range(controls, shift);
@@ -1000,10 +1137,37 @@ impl Live {
                 live.cursor = x(phase.rem_euclid(1.0) * share, 1.0);
             }
         }
+        if view.right == "sweep" {
+            sweep_now(app, state, tap, &mut live);
+        }
         if live != app.get_selected_scope_live() {
             app.set_selected_scope_live(live);
         }
     }
+}
+
+/// Where the selected block's sweep is now: its meter when it has one,
+/// else its pedal
+fn sweep_now(app: &App, state: &AppState, tap: &BlockTap, live: &mut ScopeLive) -> Option<()> {
+    let controls = Controls::of_selection(app, state)?;
+    let Some(PluginView::Scope(scope)) = controls.view.as_deref() else {
+        return None;
+    };
+    let sweep = scope.sweep()?;
+    let value = |symbol: &str| controls.value(symbol);
+    let metered = sweep.position.as_deref().and_then(|symbol| {
+        let port = controls.info()?.ports.iter().find(|p| p.symbol == symbol)?;
+        tap.control(port.index).filter(|p| p.is_finite())
+    });
+    let at = metered.or_else(|| sweep.pedal(&value))?;
+    let centre = sweep.frequency(&value, at)?;
+    let (peak, fill) = peak_paths(centre, sweep.q(&value));
+    live.cursor_shown = true;
+    live.cursor = freq::x(centre);
+    live.peak = peak.into();
+    live.peak_fill = fill.into();
+    live.peak_text = hertz(centre).into();
+    Some(())
 }
 
 /// The phase the selected block's LFO is at, turns, if it has a meter of it
