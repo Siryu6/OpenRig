@@ -154,11 +154,12 @@ impl AppState {
                 );
             }
         }
-        let state = EffectChainState::from_preset_chain(
+        let mut state = EffectChainState::from_preset_chain(
             &session.chain,
             &self.lv2_host,
             session.stereo_mode,
         );
+        self.assign_expression(&mut state, None);
         self.load_chain(state)?;
         // Unsaved edits of the last session are told from the preset saved
         let preset = self.preset_manager.locked().current_preset().cloned();

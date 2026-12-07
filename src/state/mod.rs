@@ -1,5 +1,6 @@
 pub mod app_state;
 pub mod chain_state;
+pub mod expression;
 pub mod favorites;
 pub mod midi_map;
 pub mod model_pack;

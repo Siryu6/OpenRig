@@ -619,6 +619,11 @@ export component PluginEditor {
     in property <bool> trails-available: false;     // the block holds a tail (delay, reverb)
     in property <bool> trails: false;               // bypassed, its tail rings out
     callback trails-toggled(bool);
+    in property <bool> pedal-available: false;      // a control of the block is a pedal (a wah's)
+    in property <string> pedal-midi: "";            // its controller ("CC 1"), "" for none
+    in property <bool> pedal-expression-set: false; // an expression pedal is set in Settings → MIDI
+    in property <bool> pedal-auto: false;           // on when the pedal moves, off at rest heel down
+    callback pedal-auto-toggled(bool);
     in property <[ColorChoice]> colors: [];         // block palette
     in property <string> color: "";                 // colour of this block ("" = default)
     in property <color> color-value;
@@ -1204,6 +1209,50 @@ export component PluginEditor {
                         enabled: root.instance-id >= 0;
                         toggled(on) => {
                             root.trails-toggled(on);
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------- Pedal: expression pedal and auto on / off ----------------
+        if root.pedal-available: Card {
+            height: root.card-height;
+            HorizontalLayout {
+                padding: root.card-pad;
+                padding-left: Theme.space-lg;
+                spacing: Theme.space-sm;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: "PEDAL" + (root.pedal-midi != "" ? "  ·  " + root.pedal-midi : "");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        font-weight: Theme.weight-semibold;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.pedal-midi == "" && !root.pedal-expression-set
+                            ? "No expression pedal: set its CC in Settings → MIDI"
+                            : root.pedal-midi == "" ? "No controller: learn one with MIDI"
+                            : root.pedal-auto ? "Auto on / off: on when it moves, off at rest heel down"
+                            : "Auto on / off: off";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-body;
+                        overflow: elide;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Toggle {
+                        checked: root.pedal-auto;
+                        enabled: root.instance-id >= 0;
+                        toggled(on) => {
+                            root.pedal-auto-toggled(on);
                         }
                     }
                 }

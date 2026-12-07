@@ -124,7 +124,7 @@ export component App inherits Window {
         + (root.system-available ? root.system-settings.length + (root.system-changed ? 2 : 0) : 0);
     private property <int> scenes-start: root.display-start + 1;
     private property <int> midi-start: root.scenes-start + 2;
-    private property <int> netmidi-start: root.midi-start + (root.midi-available ? 2 : 0);
+    private property <int> netmidi-start: root.midi-start + (root.midi-available ? 3 : 0);
     private property <int> netmidi-session-start: root.netmidi-start + 3;
     private property <int> netmidi-device-start: root.netmidi-session-start
         + (root.netmidi-enabled ? root.netmidi-session-stops.length : 0);
@@ -257,6 +257,9 @@ export component App inherits Window {
     in-out property <[ColorChoice]> block-colors: [];
     in-out property <bool> selected-trails-available: false;  // the block holds a tail (delay, reverb)
     in-out property <bool> selected-trails: false;            // bypassed, its tail rings out
+    in-out property <bool> selected-pedal-available: false;   // a control is a pedal (a wah's)
+    in-out property <string> selected-pedal-midi: "";         // its controller ("CC 1"), "" for none
+    in-out property <bool> selected-pedal-auto: false;        // on when the pedal moves, off heel down
     in-out property <string> selected-color: "";
     in-out property <color> selected-color-value;
     in-out property <color> selected-auto-color;   // colour of its family
@@ -358,6 +361,8 @@ export component App inherits Window {
     in property <string> midi-devices: "";       // devices listened to
     in property <int> midi-channel: 0;           // 0 = omni, 1–16
     in property <bool> midi-clock: true;         // follow an incoming clock
+    in property <int> midi-expression: -1;       // CC of the expression pedal, -1 = none
+    in property <bool> midi-expression-learning: false; // Settings: waiting for the pedal to move
     in property <bool> midi-activity: false;     // LED: a message just came in
     in property <bool> tempo-clock: false;       // the tempo comes from a MIDI clock
     in-out property <bool> midi-learning: false; // block editor: learning a controller
@@ -495,6 +500,7 @@ export component App inherits Window {
     callback drag-started(int);                      // instance-id
     callback node-dropped(int, float, float);        // instance-id, layout x, y
     callback set-color(int, string);                 // instance-id, colour name ("" = default)
+    callback set-auto-engage(int, bool);             // instance-id, on when its pedal moves
     callback set-trails(int, bool);                  // instance-id, tail rings out once bypassed
     callback select-node(int);                       // instance-id
     callback set-parameter(int, int, float);         // instance-id, param index, value
@@ -554,6 +560,8 @@ export component App inherits Window {
     callback hardware-set-encoder-button(bool);
     callback midi-channel-changed(int);
     callback midi-clock-changed(bool);
+    callback midi-expression-step(int);
+    callback midi-expression-learn(bool);
     callback light-theme-changed(bool);
     callback scene-edits-changed(bool);         // true: Discard
     callback spillover-changed(bool);
@@ -959,7 +967,8 @@ export component App inherits Window {
             return { what: i == root.scenes-start ? "scene-edits" : "spillover", index: 0 };
         }
         if (i < root.netmidi-start) {
-            return { what: i == root.midi-start ? "midi-channel" : "midi-clock", index: 0 };
+            let r = i - root.midi-start;
+            return { what: r == 0 ? "midi-channel" : r == 1 ? "midi-expression" : "midi-clock", index: 0 };
         }
         if (i < root.remote-start) {
             let r = i - root.netmidi-start;
@@ -1174,7 +1183,8 @@ export component App inherits Window {
             root.page-focus = root.interface-start;
             root.interface-input-clear();
         } else if (s.what != "") {
-            // Steppers and segments: sample rate, MIDI channel, new
+            // Steppers and segments: sample rate, MIDI channel and
+            // expression pedal, new
             // network MIDI devices, interface input level, DSP cores
             root.adjusting = true;
         }
@@ -1187,6 +1197,8 @@ export component App inherits Window {
             if (!root.system-busy) {
                 root.system-step(root.system-settings[s.index].key, d);
             }
+        } else if (s.what == "midi-expression") {
+            root.midi-expression-step(d);
         } else if (s.what == "midi-channel") {
             let channel = max(0, min(16, root.midi-channel + d));
             if (channel != root.midi-channel) {
@@ -1300,6 +1312,9 @@ export component App inherits Window {
         // Learning only makes sense in the block editor
         if (root.current-view != View.editor && root.midi-learning) {
             root.midi-learn-toggled(false);
+        }
+        if (root.midi-expression-learning) {
+            root.midi-expression-learn(false);
         }
     }
 
@@ -1581,6 +1596,13 @@ export component App inherits Window {
                 trails: root.selected-trails;
                 trails-toggled(on) => {
                     root.set-trails(root.selected-instance-id, on);
+                }
+                pedal-available: root.selected-pedal-available;
+                pedal-midi: root.selected-pedal-midi;
+                pedal-expression-set: root.midi-expression >= 0;
+                pedal-auto: root.selected-pedal-auto;
+                pedal-auto-toggled(on) => {
+                    root.set-auto-engage(root.selected-instance-id, on);
                 }
                 colors: root.block-colors;
                 color: root.selected-color;
@@ -2053,6 +2075,14 @@ export component App inherits Window {
                 midi-activity: root.midi-activity;
                 midi-channel-changed(channel) => {
                     root.midi-channel-changed(channel);
+                }
+                midi-expression: root.midi-expression;
+                midi-expression-learning: root.midi-expression-learning;
+                midi-expression-step(steps) => {
+                    root.midi-expression-step(steps);
+                }
+                midi-expression-learn(on) => {
+                    root.midi-expression-learn(on);
                 }
                 midi-clock-changed(on) => {
                     root.midi-clock-changed(on);

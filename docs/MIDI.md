@@ -22,6 +22,7 @@ HeadRush, a Quad Cortex, a Boss…) works as is.
 | CC60–63, CC66 looper | Line 6 Helix / HX |
 | MIDI clock (24 ppqn) drives the tempo, MIDI Start the first beat of the bar | MIDI 1.0 specification |
 | CC learn on any parameter, saved with the preset | Helix controller assign, Quad Cortex, Kemper |
+| The expression pedal assigned to a wah when it is added; auto on / off when the pedal moves | Helix / HX (EXP 1, wah auto-engage), Boss GT-1000, HeadRush |
 | Omni or channel 1–16 | MIDI 1.0 specification |
 
 ## Fixed map
@@ -81,6 +82,8 @@ the parameter range; switches and lists by steps). On / Off: 0–63 off,
 64–127 on.
 
 By convention, use CC1–CC3 for expression pedals and CC11 for a volume pedal.
+The pedal of a wah does not need learning: see
+[Expression pedal](#expression-pedal).
 
 ### Range (heel / toe)
 
@@ -90,6 +93,66 @@ as Helix's Min / Max. A toe below the heel reverses the pedal (**Swap**), e.g.
 a volume closing as the pedal opens. While the banner shows it, moving that
 controller plays the control as usual, to try the range. The range is kept
 when the control learns another controller.
+
+## Expression pedal
+
+Floor units assign their expression pedal to a wah as soon as it is put in
+the chain (Helix's EXP 1, Boss, HeadRush): OpenRig does the same with the
+pedal of a MIDI controller.
+
+Settings → MIDI → **Expression pedal** says which CC the pedal sends: tap
+**Learn** and move the pedal, or step through the CCs (**None** by default;
+the CCs of the [fixed map](#fixed-map) are not offered). From then on, the
+blocks that have a pedal follow it:
+
+- a block added to the chain;
+- the blocks of a preset as it loads (the session too), when their pedal
+  follows no controller. The preset does not count as modified; saving it
+  keeps the assignment like any learned CC;
+- the blocks of the chain playing, as soon as the CC is set.
+
+A block has a pedal when its plugin says so: a control with the
+`openrig:pedalPosition` role (see [OpenRig views](https://github.com/Siryu6/openrig-fx/blob/main/docs/OPENRIG-VIEWS.md)),
+as OpenRig FX's wah. Heel down puts it at the minimum of its range, toe
+down at the maximum. Any plugin stating the role gets the pedal, whatever
+the effect; the list of roles is `PEDAL_ROLES` in `plugins/scanner.rs`.
+
+The assignment is a learned CC like the others: its range (heel / toe) can
+be set in the block editor's MIDI mode, it is saved with the preset, and
+it can be learned on another controller. Two cases are left as the user
+made them:
+
+- a pedal already following another CC keeps it;
+- a pedal whose controller was cleared (**Clear** in MIDI mode, e.g. a
+  wah left half open as a fixed filter) is not assigned again; the
+  preset keeps that (`pedals` → `unassigned`). Learning a controller on
+  it again lifts it.
+
+Choosing another CC moves the pedals of the chain playing that followed
+the previous one; presets saved with the previous CC keep it until they
+are loaded and saved again. **None** stops new assignments and leaves the
+existing ones.
+
+Without an expression pedal set, nothing happens; the block editor's
+**Pedal** card says where to set one.
+
+### Auto on / off
+
+As Helix's wah auto-engage, a block with a pedal can switch itself: its
+**Pedal** card in the block editor has an **Auto on / off** switch (off
+by default, saved with the preset as `pedals` → `auto_engage`). On:
+
+- the block turns on as soon as its pedal leaves the heel (a CC value
+  above 3: pedals rarely send a clean 0);
+- it turns off once the pedal has rested heel down for 0.5 s. Rocking
+  back through the heel does not switch it off.
+
+It follows the controller of the pedal control, whichever it is (the
+expression pedal or a learned CC). The block is switched as from a
+footswitch (the same crossfaded live command, on the UI thread where
+learned CCs are applied): nothing runs on the audio thread. A footswitch
+or a scene can still turn it on or off; the next pedal move takes over
+again.
 
 ## MIDI to LV2 plugins
 

@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use std::collections::{BTreeMap, HashMap};
 
+use super::expression::BlockPedal;
 use super::stomp::Stomp;
 use crate::audio::split_chain::walk;
 use crate::audio::{ChainNode, SplitType};
@@ -137,6 +138,9 @@ pub struct EffectChainState {
     pub stomps: Vec<Stomp>,
     /// MIDI CCs learned by the blocks
     pub midi: Vec<MidiAssign>,
+    /// Expression pedal settings per block instance_id, when not the
+    /// default (see `state::expression`)
+    pub pedals: HashMap<usize, BlockPedal>,
     /// Values by port symbol of the blocks whose plugin is not installed,
     /// kept as loaded so that saving again does not lose them
     pub held_values: HashMap<usize, SymbolValues>,
@@ -161,6 +165,7 @@ impl Default for EffectChainState {
             bpm: DEFAULT_BPM,
             stomps: Vec::new(),
             midi: Vec::new(),
+            pedals: HashMap::new(),
             held_values: HashMap::new(),
             held_midi: HashMap::new(),
         }
@@ -323,6 +328,7 @@ impl EffectChainState {
             self.param_files.remove(&id);
             self.colors.remove(&id);
             self.trails.remove(&id);
+            self.pedals.remove(&id);
             self.held_values.remove(&id);
         }
         self.held_midi.retain(|(id, _), _| !ids.contains(id));
@@ -533,6 +539,7 @@ impl EffectChainState {
             stomps,
             stomp_modes,
             midi,
+            pedals: self.pedals.clone(),
         }
     }
 
@@ -589,6 +596,7 @@ impl EffectChainState {
             && self.bpm == other.bpm
             && self.stomps == other.stomps
             && self.midi == other.midi
+            && self.pedals == other.pedals
             && self.heard_scenes() == other.heard_scenes()
     }
 
@@ -689,6 +697,12 @@ impl EffectChainState {
             .iter()
             .filter(|(id, _)| keep(id))
             .map(|(id, on)| (*id, *on))
+            .collect();
+        state.pedals = chain
+            .pedals
+            .iter()
+            .filter(|(id, _)| keep(id))
+            .map(|(id, pedal)| (*id, *pedal))
             .collect();
         // The scene it plays, as saved
         state.store_scene_once();

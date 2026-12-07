@@ -233,6 +233,15 @@ pub(super) fn refresh_editor(app: &App, state: &AppState, chain: &EffectChainSta
     };
     app.set_selected_trails_available(trails.is_some());
     app.set_selected_trails(trails.unwrap_or(false));
+    // The expression pedal card, on the blocks with a pedal (a wah)
+    let pedal = state.pedal_target(chain, view.instance_id);
+    app.set_selected_pedal_available(pedal.is_some());
+    app.set_selected_pedal_midi(
+        pedal
+            .map(|target| midi_label(chain, view.instance_id, target))
+            .unwrap_or_default(),
+    );
+    app.set_selected_pedal_auto(chain.pedal(view.instance_id).auto_engage);
     app.set_selected_bypass_midi(midi_label(chain, view.instance_id, MidiTarget::Bypass));
     app.set_selected_strip_count(parameters.iter().filter(|p| p.strip_pos >= 0).count() as i32);
     app.set_selected_parameters(model(parameters));

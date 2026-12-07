@@ -396,8 +396,12 @@ What OpenRig does, in more technical detail than the
   footswitches, CC60–63 and CC66 looper, CC57–58 navigate the screen like
   the encoder; MIDI clock sets the tempo; MIDI learn on any
   block parameter or on / off (expression pedals) with a heel / toe range,
-  saved with the preset; notes and free CCs go to LV2 plugins taking MIDI.
-  See [MIDI.md](MIDI.md).
+  saved with the preset; an expression pedal set once in Settings → MIDI
+  is assigned to the pedal of every block that has one (a wah stating
+  `openrig:pedalPosition`) when it is added or its preset loads, with an
+  optional auto on / off per block (on when the pedal moves, off at rest
+  heel down, as Helix's wah auto-engage); notes and free CCs go to LV2
+  plugins taking MIDI. See [MIDI.md](MIDI.md).
 - **Hardware** (feature `gpio`): footswitches follow the Live page mode
   (act when pressed; the tap switch also reads the hold), and keys `1`–`8`
   and `t` do the same on a keyboard. The rotary encoder drives the UI

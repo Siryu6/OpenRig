@@ -180,6 +180,7 @@ impl AppState {
     /// Replace the chain with a loaded one
     pub(super) fn load_chain(&self, state: EffectChainState) -> Result<()> {
         self.loads.fetch_add(1, Ordering::Relaxed);
+        self.auto_engages.locked().clear();
         self.set_saved(state.clone());
         self.edit(|c| {
             *c = state;
@@ -187,9 +188,10 @@ impl AppState {
         })
     }
 
-    /// The chain of a saved preset
+    /// The chain of a saved preset, the expression pedal assigned to the
+    /// pedals following no controller
     pub(super) fn chain_of(&self, preset: &Preset) -> EffectChainState {
-        match &preset.chain {
+        let mut chain = match &preset.chain {
             Some(chain) => {
                 EffectChainState::from_preset_chain(chain, &self.lv2_host, preset.stereo_mode)
             }
@@ -198,7 +200,9 @@ impl AppState {
                 &self.lv2_host,
                 preset.stereo_mode,
             ),
-        }
+        };
+        self.assign_expression(&mut chain, None);
+        chain
     }
 
     fn apply_preset(&self, preset: &Preset) {

@@ -53,6 +53,8 @@ struct Midi {
     /// Learning: the controller moved, or the control touched, first
     learn_controller: Option<u8>,
     learn_target: Option<MidiTarget>,
+    /// Settings → MIDI: the next controller moved is the expression pedal
+    learn_expression: bool,
     /// Navigation button presses so far; the one held down (0: none),
     /// until it is released or a long press consumes it
     nav_presses: u32,
@@ -75,6 +77,7 @@ pub fn setup(
     let settings = state.midi_settings();
     app.set_midi_channel(i32::from(settings.channel));
     app.set_midi_clock(settings.clock);
+    app.set_midi_expression(settings.expression.map_or(-1, i32::from));
 
     let (weak, st) = (app.as_weak(), state.clone());
     app.on_midi_channel_changed(move |channel| {
@@ -89,6 +92,19 @@ pub fn setup(
         app.set_midi_clock(on);
         if !on {
             app.set_tempo_clock(false);
+        }
+    });
+    let (weak, st) = (app.as_weak(), state.clone());
+    app.on_midi_expression_step(move |steps| {
+        let Some(app) = weak.upgrade() else { return };
+        let current = st.midi_settings().expression;
+        learn_expression(&app, false);
+        set_expression(&app, &st, pedalboard::midi::expression_step(current, steps));
+    });
+    let weak = app.as_weak();
+    app.on_midi_expression_learn(move |on| {
+        if let Some(app) = weak.upgrade() {
+            learn_expression(&app, on);
         }
     });
     let weak = app.as_weak();
@@ -124,8 +140,8 @@ pub fn setup(
         reset_learning(&app, "Cleared. Touch another control, or Done.");
     });
 
-    // Activity LED and clock loss
-    let weak = app.as_weak();
+    // Activity LED, clock loss, blocks switched off by their pedal at rest
+    let (weak, st) = (app.as_weak(), state.clone());
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::Repeated,
@@ -148,6 +164,10 @@ pub fn setup(
             }
             if clock_lost {
                 app.set_tempo_clock(false);
+            }
+            let rested = st.pedals_rested(now);
+            if !rested.is_empty() && crate::show_controlled(&app, &st, rested) {
+                crate::live_ui::refresh(&app, &st);
             }
         },
     );
@@ -219,6 +239,24 @@ fn on_message(app: &App, state: &AppState, message: MidiMessage) {
     MIDI.with(|m| m.borrow_mut().last_message = Some(Instant::now()));
     app.set_midi_activity(true);
     let settings = state.midi_settings();
+
+    // Settings → MIDI: the controller moved is the expression pedal (global
+    // commands keep their meaning)
+    if let MidiMessage::Control {
+        channel,
+        controller,
+        ..
+    } = message
+    {
+        if MIDI.with(|m| m.borrow().learn_expression)
+            && settings.listens(channel)
+            && !midi::is_global(controller)
+        {
+            learn_expression(app, false);
+            set_expression(app, state, Some(controller));
+            return;
+        }
+    }
 
     // Learning in the editor: controllers go to the control being learned
     if app.get_midi_learning() && app.get_current_view() == View::Editor {
@@ -364,6 +402,19 @@ fn controlled(app: &App, state: &AppState, controller: u8, value: u8) {
     if crate::show_controlled(app, state, changed) {
         live_ui::refresh(app, state);
     }
+}
+
+/// Wait, or stop waiting, for the expression pedal to move
+fn learn_expression(app: &App, on: bool) {
+    MIDI.with(|m| m.borrow_mut().learn_expression = on);
+    app.set_midi_expression_learning(on);
+}
+
+/// Set the expression pedal: the pedals of the chain follow it at once
+fn set_expression(app: &App, state: &AppState, controller: Option<u8>) {
+    report(app, state.set_midi_expression(controller));
+    app.set_midi_expression(state.midi_settings().expression.map_or(-1, i32::from));
+    crate::refresh_chain(app, state);
 }
 
 fn selected(app: &App) -> Option<usize> {

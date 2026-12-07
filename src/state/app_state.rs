@@ -105,6 +105,8 @@ pub struct AppState {
     packs: crate::sync::MtimeCache<(String, PathBuf), ModelPack>,
     live: Mutex<LiveSettings>,
     midi: Mutex<MidiSettings>,
+    /// Auto on / off of the blocks whose pedal moved
+    auto_engages: Mutex<super::expression::AutoEngages>,
     tap: Mutex<TapTempo>,
     /// Parameter order and knob strip of each plugin, as arranged
     param_layouts: Mutex<super::param_layout::Layouts>,
@@ -234,6 +236,7 @@ impl AppState {
             packs: Default::default(),
             live: Mutex::default(),
             midi: Mutex::default(),
+            auto_engages: Mutex::default(),
             tap: Mutex::default(),
             param_layouts,
             block_presets,

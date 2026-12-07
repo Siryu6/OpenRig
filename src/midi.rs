@@ -49,6 +49,10 @@ pub struct MidiSettings {
     /// Follow the tempo of an incoming MIDI clock
     #[serde(default = "yes")]
     pub clock: bool,
+    /// CC of the expression pedal, assigned to the pedal of the blocks
+    /// that have one (see `state::expression`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<u8>,
 }
 
 impl Default for MidiSettings {
@@ -56,6 +60,7 @@ impl Default for MidiSettings {
         Self {
             channel: OMNI,
             clock: true,
+            expression: None,
         }
     }
 }
@@ -249,6 +254,17 @@ pub fn global_name(controller: u8) -> &'static str {
         120..=127 => "channel mode messages",
         _ => "future global commands",
     }
+}
+
+/// The expression pedal setting `steps` away from `current`, through no
+/// pedal then the CCs a block can learn
+pub fn expression_step(current: Option<u8>, steps: i32) -> Option<u8> {
+    let choices: Vec<Option<u8>> = std::iter::once(None)
+        .chain((0..=127u8).filter(|&cc| !is_global(cc)).map(Some))
+        .collect();
+    let at = choices.iter().position(|&c| c == current).unwrap_or(0) as i32;
+    let to = (at + steps).clamp(0, choices.len() as i32 - 1);
+    choices[to as usize]
 }
 
 /// The action for `message`, if it is on the channel listened to
@@ -557,6 +573,17 @@ mod tests {
         };
         assert!(action(pc(1), &ch2).is_some());
         assert!(action(pc(0), &ch2).is_none());
+    }
+
+    #[test]
+    fn expression_pedal_steps_skip_global_commands() {
+        assert_eq!(expression_step(None, 1), Some(1));
+        assert_eq!(expression_step(None, -1), None);
+        assert_eq!(expression_step(Some(1), -1), None);
+        assert_eq!(expression_step(Some(48), 1), Some(73));
+        assert_eq!(expression_step(Some(73), -1), Some(48));
+        assert_eq!(expression_step(Some(119), 1), Some(119));
+        assert_eq!(expression_step(Some(64), 1), Some(1), "not a choice");
     }
 
     #[test]

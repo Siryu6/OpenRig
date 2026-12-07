@@ -87,6 +87,10 @@ pub struct PresetChain {
     /// MIDI CCs learned by the blocks
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi: Vec<SavedMidiAssign>,
+    /// Expression pedal settings per block instance_id (auto on / off,
+    /// pedal cleared), when not the default
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub pedals: HashMap<usize, crate::state::expression::BlockPedal>,
 }
 
 /// A learned MIDI CC as saved: a parameter target is also named by its
@@ -115,6 +119,7 @@ impl Default for PresetChain {
             stomps: Vec::new(),
             stomp_modes: Vec::new(),
             midi: Vec::new(),
+            pedals: HashMap::new(),
         }
     }
 }
