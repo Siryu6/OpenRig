@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0](https://github.com/Siryu6/OpenRig/compare/v0.25.0...v0.26.0) - 2026-12-07
+
+### Added
+
+- *(audio)* circuit pedals follow the interface input level ([#332](https://github.com/Siryu6/OpenRig/pull/332))
+- *(audio)* delays and reverbs ring out across preset changes (spillover) ([#330](https://github.com/Siryu6/OpenRig/pull/330))
+- *(audio)* per-block trails switch, endless tails capped at 30 s ([#328](https://github.com/Siryu6/OpenRig/pull/328))
+- *(views)* drive transfer curve and tone-stack handles ([#326](https://github.com/Siryu6/OpenRig/pull/326))
+- *(views)* filter cutoff and pitch shift views ([#324](https://github.com/Siryu6/OpenRig/pull/324))
+- *(views)* draw LFO cycles on the tempo and reverb decay slopes ([#322](https://github.com/Siryu6/OpenRig/pull/322))
+- *(store)* install plugins published as zip or tar.bz2 ([#311](https://github.com/Siryu6/OpenRig/pull/311))
+
+### Fixed
+
+- *(views)* draw sample-rate ranges, decimal bands and CAPS shelves right ([#336](https://github.com/Siryu6/OpenRig/pull/336))
+- *(ui)* show the full source name on the Routing & EQ output strips ([#314](https://github.com/Siryu6/OpenRig/pull/314))
+- build without the midi feature again ([#313](https://github.com/Siryu6/OpenRig/pull/313))
+- *(plugins)* send tempo-synced ports one beat in their own unit ([#302](https://github.com/Siryu6/OpenRig/pull/302))
+
+### Other
+
+- callbacks per page, narrower chain internals, one tail limit ([#338](https://github.com/Siryu6/OpenRig/pull/338))
+- split the big files (moves only) ([#334](https://github.com/Siryu6/OpenRig/pull/334))
+- *(views)* one view per plugin, cached per scan, and seven more plugins drawn ([#320](https://github.com/Siryu6/OpenRig/pull/320))
+- *(presets)* call setlists setlists in the code, stop writing the flat plugin list ([#318](https://github.com/Siryu6/OpenRig/pull/318))
+- *(looper)* publish the looper status from the audio thread so the UI never takes its lock ([#316](https://github.com/Siryu6/OpenRig/pull/316))
+- *(state)* read preset names and block URIs without cloning presets or the chain ([#309](https://github.com/Siryu6/OpenRig/pull/309))
+- *(ui)* run page tasks through one job helper and batch store picture redraws ([#307](https://github.com/Siryu6/OpenRig/pull/307))
+- share one HTTPS client and the count, size and date texts ([#305](https://github.com/Siryu6/OpenRig/pull/305))
+- point user steps to the guide and keep the internals here ([#300](https://github.com/Siryu6/OpenRig/pull/300))
+
 ## [0.25.0](https://github.com/Siryu6/OpenRig/compare/v0.24.0...v0.25.0) - 2026-12-06
 
 ### Added
