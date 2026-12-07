@@ -12,7 +12,7 @@
 use super::dynamics::{Dynamics, Kind};
 use super::eq_curve::{Band, Display, QUnit, Shape, ShapeChoice, Value};
 use super::faceplate::View;
-use super::scanner::{PluginCategory, PluginInfo, PortInfo, PortType, Stream};
+use super::scanner::{PluginCategory, PluginInfo, PortInfo, PortType, Stream, IR_SPACE_URI};
 use super::scope::{
     note_beats, BandDecay, Cutoff, Cycle, Decay, Division, Drawn, Echoes, Level, Scope, ScopeKind,
     Shift, ShiftUnit, Tone, ToneBand, ToneStack, Wave, Waveform,
@@ -466,26 +466,40 @@ pub fn infer(info: &PluginInfo) -> Option<PluginView> {
         .or_else(|| scope(info).map(PluginView::Scope))
 }
 
+/// What kind of block a scope draws, from the view the plugin states, else
+/// its class and category (see [`scope`])
+fn kind(info: &PluginInfo) -> Option<ScopeKind> {
+    match stated_view(info) {
+        Some(View::EchoTimeline) => Some(ScopeKind::Delay),
+        Some(View::Lfo) => Some(ScopeKind::Modulation),
+        Some(View::Sweep) => Some(ScopeKind::Filter),
+        Some(View::DecayCurve) => Some(ScopeKind::Reverb),
+        Some(View::Pitch) => Some(ScopeKind::Pitch),
+        Some(_) => None,
+        None => match scope_kind(info) {
+            Some(kind) => Some(kind),
+            None if info.class == "SpatialPlugin" && cycle(info).is_some() => {
+                Some(ScopeKind::Modulation)
+            }
+            None => None,
+        },
+    }
+}
+
+/// True for a block whose sound rings on after its input stops: a delay, a
+/// reverb, the Space block. Switched off, it lets that tail ring out unless
+/// the user turned its trails off.
+pub fn rings_out(info: &PluginInfo) -> bool {
+    info.uri == IR_SPACE_URI || matches!(kind(info), Some(ScopeKind::Delay | ScopeKind::Reverb))
+}
+
 /// The view of a delay, reverb, drive, modulation, cabinet, filter or pitch
 /// block, from its class, else its category (and for simulators, its name
 /// and controls); a panner or other spatial plugin moved by an LFO is drawn
 /// as a modulation. A pitch shifter gets a view only when its shift is
 /// understood.
 pub fn scope(info: &PluginInfo) -> Option<Scope> {
-    let stated = stated_view(info);
-    let kind = match stated {
-        Some(View::EchoTimeline) => ScopeKind::Delay,
-        Some(View::Lfo) => ScopeKind::Modulation,
-        Some(View::Sweep) => ScopeKind::Filter,
-        Some(View::DecayCurve) => ScopeKind::Reverb,
-        Some(View::Pitch) => ScopeKind::Pitch,
-        Some(_) => return None,
-        None => match scope_kind(info) {
-            Some(kind) => kind,
-            None if info.class == "SpatialPlugin" && cycle(info).is_some() => ScopeKind::Modulation,
-            None => return None,
-        },
-    };
+    let kind = kind(info)?;
     let drawn = match kind {
         ScopeKind::Delay => echoes(info).map(Drawn::Echoes),
         ScopeKind::Modulation => cycle(info).map(|c| Drawn::Cycle(Box::new(c))),

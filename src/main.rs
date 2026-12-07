@@ -626,6 +626,15 @@ fn refresh_editor(app: &App, state: &AppState, chain: &EffectChainState) {
         state.plugin_category(&view.uri).as_ref(),
     );
     app.set_selected_plugin_bypassed(view.bypassed);
+    // Trails are offered on the blocks that hold a tail
+    let trails = match chain.find(view.instance_id) {
+        Some(ChainNode::Plugin { uri, .. }) if state.rings_out(uri) => {
+            Some(chain.trails.get(&view.instance_id).copied().unwrap_or(true))
+        }
+        _ => None,
+    };
+    app.set_selected_trails_available(trails.is_some());
+    app.set_selected_trails(trails.unwrap_or(false));
     app.set_selected_bypass_midi(midi_label(chain, view.instance_id, MidiTarget::Bypass));
     app.set_selected_strip_count(parameters.iter().filter(|p| p.strip_pos >= 0).count() as i32);
     app.set_selected_parameters(model(parameters));
@@ -944,6 +953,12 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
             }
         }
     );
+    on!(app, state, on_set_trails, |app, state, instance_id, on| {
+        if let Some(instance_id) = id(instance_id) {
+            report(&app, state.set_trails(instance_id, on));
+            refresh_chain(&app, state);
+        }
+    });
     on!(app, state, on_set_color, |app, state, instance_id, name| {
         if let Some(instance_id) = id(instance_id) {
             let name = Some(name.to_string()).filter(|n| views::block_color(n).is_some());

@@ -193,12 +193,23 @@ across preset and scene changes.
 
 ## Tails (spillover)
 
-Delay and reverb blocks (LV2 plugins of those categories and the Space
-block) keep ringing when they are bypassed: their input is faded out while
-their output keeps playing, until it has been silent for half a second.
+Delay and reverb blocks keep ringing when they are bypassed: their input is
+faded out while their output keeps playing, until it has been silent for half
+a second. A block is a delay or a reverb when its view says so (the view the
+plugin states, else its LV2 class or category, see `view_infer::rings_out`),
+and the Space block is one. A tail that never dies out (a frozen reverb, a
+delay feeding back on itself) is faded out after 30 seconds.
 An LV2 plugin with an `lv2:enabled` port bypasses itself: OpenRig sets that
 port to 0 and keeps running the plugin, which plays its own tail. The port is
 not shown as a control and presets do not save it.
+
+The **Trails** switch in the editor of a delay or reverb turns this off for
+that block: bypassed, it then fades to dry in 10 ms and stops, as other blocks
+do (a plugin with an `lv2:enabled` port still gets that port at 0). The
+setting is saved in the preset (`chain.trails`, only the blocks turned off),
+is the same in every scene, and is sent live (`ChainCommand::SetTrails`)
+without a rebuild. Turned off while a tail is playing, it is taken once the
+block is on again, so the tail playing is not cut.
 Other blocks are bypassed with a 10 ms ramp. Tails survive scene changes and
 footswitch bypasses; a preset change or a structural edit crossfades to a new
 chain, which ends them over 20 ms.
