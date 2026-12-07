@@ -154,6 +154,29 @@ export component ScopeGraph inherits Rectangle {
                 colors: root.colors;
             }
         }
+        // A reverb that swells in: the level its swell lets through now,
+        // as a bar up the left edge
+        if root.scope.right == "decay" && root.live.swell-shown: Rectangle {
+            Rectangle {
+                x: 0;
+                width: 5px;
+                background: root.colors.grid;
+            }
+            Rectangle {
+                x: 0;
+                y: (1 - root.live.swell) * wide.height;
+                width: 5px;
+                height: root.live.swell * wide.height;
+                background: root.line;
+            }
+            Tag {
+                x: 9px;
+                y: 4px;
+                text: "swell " + round(root.live.swell * 100) + " %";
+                text-color: root.live.swell > 0 ? root.line : root.colors.muted;
+                colors: root.colors;
+            }
+        }
         if root.scope.right == "history": InOut {
             input: root.live.history-in;
             output: root.live.history-out;

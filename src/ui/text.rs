@@ -57,9 +57,14 @@ pub fn date(time: DateTime<Local>) -> String {
     time.format("%d/%m/%Y").to_string()
 }
 
-/// "720 Hz", "2.4 kHz"
+/// "0.25 Hz", "4.5 Hz", "720 Hz", "2.4 kHz": an LFO's rate keeps its
+/// decimals
 pub fn hertz(f: f32) -> String {
-    if f.round() < 1000.0 {
+    if f < 0.995 {
+        format!("{f:.2} Hz")
+    } else if f < 9.95 {
+        format!("{f:.1} Hz")
+    } else if f.round() < 1000.0 {
         format!("{f:.0} Hz")
     } else {
         format!("{:.1} kHz", f / 1000.0)
@@ -87,6 +92,8 @@ mod tests {
 
     #[test]
     fn units_switch_where_the_rounding_does() {
+        assert_eq!(hertz(0.25), "0.25 Hz");
+        assert_eq!(hertz(4.5), "4.5 Hz");
         assert_eq!(hertz(720.4), "720 Hz");
         assert_eq!(hertz(999.7), "1.0 kHz");
         assert_eq!(hertz(2400.0), "2.4 kHz");

@@ -14,8 +14,8 @@ use std::cell::{Cell, RefCell};
 use pedalboard::audio::spectrum::BlockTap;
 use pedalboard::plugins::response::{self, Measured, Probe};
 use pedalboard::plugins::scope::{
-    band_pass_db, note_name, shift_name, Cutoff, Cycle, Decay, Drawn as Lines, Echoes, Scope,
-    ScopeKind, Shift, Sweep, ToneStack, STANDARD_TUNING,
+    band_pass_db, note_name, shift_name, swell_at, Cutoff, Cycle, Decay, Drawn as Lines, Echoes,
+    Scope, ScopeKind, Shift, Sweep, ToneStack, STANDARD_TUNING,
 };
 use pedalboard::plugins::view_infer::PluginView;
 use pedalboard::state::AppState;
@@ -437,10 +437,21 @@ fn cycle_view(
     }
 }
 
+/// Level of a reverb `t` seconds after its pre-delay, dB: straight down to
+/// -60 dB at `rt60`, faded in over `rise` seconds by a swell
+fn decay_db(t: f32, rt60: f32, rise: Option<f32>) -> f32 {
+    let db = FLOOR * t / rt60;
+    match rise {
+        Some(rise) => (db + 20.0 * swell_at(t, rise).max(1e-6).log10()).max(FLOOR),
+        None => db,
+    }
+}
+
 /// A reverb's decay: from the end of its pre-delay down to -60 dB at its
 /// decay time (RT60), a line per band when the low and high ones decay
-/// their own way; the middle line dragged across for the decay, its start
-/// for the pre-delay
+/// their own way, rising first over its rise time when it swells in; the
+/// middle line dragged across for the decay, its start for the pre-delay,
+/// the top of the swell for its rise
 fn decay_view(
     mut view: ScopeView,
     controls: &Controls,
@@ -465,11 +476,15 @@ fn decay_view(
     view.right = "decay".into();
     view.span = seconds(span).into();
     let width = VIEW * plugin_view::aspect();
-    // Straight in dB: from 0 dB at the end of the pre-delay to the floor
+    let rise = decay.rise(value);
+    // Straight in dB from 0 dB at the end of the pre-delay to the floor, or
+    // first rising with the swell
     let slope = |time: f32| {
-        line([0.0, 1.0].map(|share| {
-            let db = FLOOR * share;
-            (x(pre + share * time, span) * width, (1.0 - up(db)) * VIEW)
+        let steps = if rise.is_some() { CURVE_STEPS } else { 1 };
+        line((0..=steps).map(|i| {
+            let t = time * i as f32 / steps as f32;
+            let db = decay_db(t, time, rise);
+            (x(pre + t, span) * width, (1.0 - up(db)) * VIEW)
         }))
     };
     let mut curves: Vec<ScopeCurve> = bands
@@ -500,19 +515,33 @@ fn decay_view(
         label: "T".into(),
         on: true,
         x: x(pre + rt60 / 2.0, span),
-        y: up(FLOOR / 2.0),
+        y: up(decay_db(rt60 / 2.0, rt60, rise)),
     });
+    if let Some(rise) = rise {
+        handles.push(PlotHandle {
+            shown: true,
+            name: "rise".into(),
+            label: "R".into(),
+            on: true,
+            x: x(pre + rise, span),
+            y: up(decay_db(rise, rt60, Some(rise))),
+        });
+    }
     handles.push(PlotHandle {
         shown: controls.has(decay.pre_delay.as_ref().map(|p| p.0.as_str())),
         name: "pre-delay".into(),
         label: "P".into(),
         on: true,
         x: x(pre, span),
-        y: up(0.0),
+        // At the start of the line: at the floor when it swells in
+        y: up(decay_db(0.0, rt60, rise)),
     });
     let mut summary = format!("RT60 {}", seconds(rt60));
     if pre > 0.0 {
         summary += &format!(" · pre {}", seconds(pre));
+    }
+    if let Some(rise) = rise {
+        summary += &format!(" · swell {}", seconds(rise));
     }
     let crossovers: Vec<String> = [&decay.low, &decay.high]
         .into_iter()
@@ -1044,12 +1073,21 @@ pub(crate) fn drag(
                 .filter_map(|b| decay.band(b.as_ref()?, &value))
                 .fold(rt60, f32::max);
             let at = seconds_at(x, held(pre + 1.1 * longest));
-            if handle == "decay" {
+            let rise = decay.swell.as_ref().and_then(|s| s.rise.as_ref());
+            match (handle, rise) {
                 // The handle is halfway down the slope
-                let time = (2.0 * (at - pre)).max(0.01);
-                controls.set(app, Some(&decay.time), decay.time_value(time));
-            } else if let Some((symbol, seconds)) = &decay.pre_delay {
-                controls.set(app, Some(symbol), at.max(0.0) / seconds);
+                ("decay", _) => {
+                    let time = (2.0 * (at - pre)).max(0.01);
+                    controls.set(app, Some(&decay.time), decay.time_value(time));
+                }
+                ("rise", Some((symbol, seconds))) => {
+                    controls.set(app, Some(symbol), (at - pre).max(0.0) / seconds);
+                }
+                _ => {
+                    if let Some((symbol, seconds)) = &decay.pre_delay {
+                        controls.set(app, Some(symbol), at.max(0.0) / seconds);
+                    }
+                }
             }
         }
         Some(Lines::Cutoff(cutoff)) => {
@@ -1140,6 +1178,12 @@ impl Live {
         if view.right == "sweep" {
             sweep_now(app, state, tap, &mut live);
         }
+        if view.right == "decay" {
+            if let Some(level) = swell_level(app, state, tap) {
+                live.swell_shown = true;
+                live.swell = level.clamp(0.0, 1.0);
+            }
+        }
         if live != app.get_selected_scope_live() {
             app.set_selected_scope_live(live);
         }
@@ -1168,6 +1212,22 @@ fn sweep_now(app: &App, state: &AppState, tap: &BlockTap, live: &mut ScopeLive) 
     live.peak_fill = fill.into();
     live.peak_text = hertz(centre).into();
     Some(())
+}
+
+/// The level the selected reverb's swell lets through now, 0 to 1, if it
+/// swells in
+fn swell_level(app: &App, state: &AppState, tap: &BlockTap) -> Option<f32> {
+    let controls = Controls::of_selection(app, state)?;
+    let Some(PluginView::Scope(scope)) = controls.view.as_deref() else {
+        return None;
+    };
+    let symbol = &scope.decay()?.swell.as_ref()?.level;
+    let port = controls
+        .info()?
+        .ports
+        .iter()
+        .find(|p| &p.symbol == symbol)?;
+    tap.control(port.index).filter(|l| l.is_finite())
 }
 
 /// The phase the selected block's LFO is at, turns, if it has a meter of it

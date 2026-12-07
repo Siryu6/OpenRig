@@ -56,14 +56,17 @@ What OpenRig does, in more technical detail than the
   phase differs, a cursor on the live phase when the plugin reports it) or
   a reverb's decay (a line from the pre-delay down to -60 dB at the RT60,
   and one per band when the low and high decays are set apart, the decay
-  and pre-delay to drag), a filter's cutoff (a handle on the
+  and pre-delay to drag; a swell, whose reverb states an `attack` rise
+  time and a `modulationGain` meter, starts its slope on a smooth
+  sin² rise over that time, the rise (R) to drag across, and a bar at the
+  left edge shows the swell level live), a filter's cutoff (a handle on the
   response: across to move the frequency, up and down for the resonance),
   a wah's or envelope filter's sweep (`SweepView`, below)
   or a pitch shifter's interval (the six strings of a guitar in standard
   tuning, the low one naming its open note and the note it plays now, the
   shift to drag across a neck of frets: "-2 st · D standard", "octave
   down"), over the sound measured in and out of that block (spectrum,
-  levels). A plugin with two LFOs, or a rate without a unit, keeps its
+  levels). Slow rates keep their decimals ("0.25 Hz", "4.5 Hz"). A plugin with two LFOs, or a rate without a unit, keeps its
   plain scope; a pitch shifter whose shift is not understood (an octaver,
   a detune in cents of a voice) keeps the knobs alone.
   The filter classes of LV2 (low-pass, high-pass, band-pass, comb,
@@ -101,7 +104,8 @@ What OpenRig does, in more technical detail than the
   `lfoWaveform`, `lfoTempoDivision`, `lfoPhase`, `stereoPhase`, `decay`,
   `decayLow`, `decayHigh`, `crossoverLow`, `crossoverHigh`, `preDelay`,
   `resonance`, `pitchShift` in semitones, or cents with a cent unit,
-  `sweepLow`, `sweepHigh`, `pedalPosition`, `sweepPosition`),
+  `sweepLow`, `sweepHigh`, `pedalPosition`, `sweepPosition`, and `attack`
+  with a `modulationGain` meter for a swell in a `DecayCurveView`),
   `waveform` (the plugin's fixed LFO shape: `Sine`, `Triangle`, `Square`,
   `SawUp`, `SawDown`, or `SineToSquare` morphed by its `lfoShape`) and
   `primary` (its rank in the rack's knob strip, before the other controls,
