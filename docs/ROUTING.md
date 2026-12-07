@@ -223,8 +223,8 @@ when it has some.
   `MasterProc`).
 - `src/plugins/scanner.rs`: the Send and Return blocks (`SEND_URI`,
   `RETURN_URI`, their parameters).
-- `src/plugins/chain.rs`: `ChainIo`, and `RouteProc` that runs those
-  blocks.
+- `src/plugins/chain.rs`: `ChainIo`; `src/plugins/chain/route.rs`:
+  `RouteProc` that runs those blocks.
 - `src/audio/latency.rs`: `DelayLine`, and the latency reports
   (`LatencyReport`, `BlockLatency`).
 - `src/audio/jack_client.rs`: the ports, the callback and the JACK
