@@ -1,0 +1,911 @@
+use super::*;
+
+/// Left output for `value` on the left and `value / 2` on the right;
+/// checks that the right side follows
+fn run(looper: &mut Looper, value: f32, n: usize) -> Vec<f32> {
+    let mut left = vec![value; n];
+    let mut right = vec![value / 2.0; n];
+    looper.process(&mut left, &mut right);
+    for (l, r) in left.iter().zip(&right) {
+        assert!((l / 2.0 - r).abs() < 1e-6);
+    }
+    left
+}
+
+#[test]
+fn records_then_plays_the_loop() {
+    let mut looper = Looper::new(1000.0);
+    looper.record();
+    assert_eq!(looper.state(), LooperState::Recording);
+    run(&mut looper, 0.5, 100);
+
+    looper.play();
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.loop_length_seconds(), 0.1);
+    // Silence in, loop out
+    assert!(run(&mut looper, 0.0, 250).iter().all(|&s| s == 0.5));
+}
+
+#[test]
+fn overdub_adds_a_layer_and_undo_removes_it() {
+    let mut looper = Looper::new(1000.0);
+    looper.record();
+    run(&mut looper, 0.5, 100);
+    looper.play();
+    run(&mut looper, 0.0, 30);
+
+    looper.overdub();
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    assert_eq!(looper.overdub_count(), 1);
+    assert_eq!(looper.position_seconds(), 0.03); // playhead kept
+    run(&mut looper, 0.25, 100);
+
+    looper.play();
+    let out = run(&mut looper, 0.0, 100);
+    assert!(out
+        .iter()
+        .all(|&s| (s - (0.5 + 0.25 * OVERDUB_GAIN)).abs() < 1e-6));
+
+    looper.undo();
+    assert!(run(&mut looper, 0.0, 100).iter().all(|&s| s == 0.5));
+}
+
+#[test]
+fn recording_stops_when_the_buffer_is_full() {
+    let mut looper = Looper::new(10.0); // 300 samples max
+    looper.record();
+    let out = run(&mut looper, 1.0, 400);
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.loop_length_seconds(), MAX_LOOP_SECONDS);
+    assert!(out.iter().all(|&s| s >= 1.0)); // every sample written
+}
+
+#[test]
+fn control_prepares_and_frees_layers_outside_the_lock() {
+    let looper = Mutex::new(Looper::new(1000.0));
+    Looper::control(&looper, |l| l.record());
+    // The next layer is ready, the recording has its own
+    assert!(looper.locked().spare.is_none());
+    Looper::control(&looper, |l| {
+        assert!(l.spare.is_some());
+        l.play();
+        l.overdub();
+    });
+    Looper::control(&looper, |l| l.undo());
+    let l = looper.locked();
+    assert_eq!(l.layer_count(), 1);
+    assert!(l.garbage.is_empty());
+    assert!(l.spare.is_some());
+}
+
+#[test]
+fn cycle_walks_through_the_states() {
+    let mut looper = Looper::new(1000.0);
+    looper.cycle();
+    assert_eq!(looper.state(), LooperState::Recording);
+    run(&mut looper, 0.1, 10);
+    looper.cycle();
+    assert_eq!(looper.state(), LooperState::Playing);
+    looper.cycle();
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    looper.cycle();
+    assert_eq!(looper.state(), LooperState::Playing);
+}
+
+/// 1000 Hz, 120 BPM in 4/4: beats of 500 samples, bars of 2000, a
+/// snap of 62 samples
+fn timed(settings: LooperSettings) -> Looper {
+    let mut looper = Looper::new(1000.0);
+    looper.set_tempo(120.0);
+    looper.set_settings(settings);
+    looper
+}
+
+/// 48 kHz, 120 BPM in 4/4: beats of 24000 samples, bars of 96000 (the
+/// click is a 1–1.6 kHz sine: too high for 1000 Hz)
+fn clicking(settings: LooperSettings) -> Looper {
+    let mut looper = Looper::new(48000.0);
+    looper.set_tempo(120.0);
+    looper.set_settings(settings);
+    looper
+}
+
+fn quantized() -> LooperSettings {
+    LooperSettings {
+        quantize: true,
+        click_level: 0.0,
+        ..LooperSettings::default()
+    }
+}
+
+/// Output (left) for `input` on both sides
+fn feed(looper: &mut Looper, input: impl Iterator<Item = f32>) -> Vec<f32> {
+    let mut left: Vec<f32> = input.collect();
+    let mut right = left.clone();
+    looper.process(&mut left, &mut right);
+    left
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |m, s| m.max(s.abs()))
+}
+
+#[test]
+fn beats_and_bars_in_samples() {
+    assert_eq!(beat_samples(48000.0, 100.0), 28800);
+    assert_eq!(beat_samples(44100.0, 120.0), 22050);
+    // Out of range tempos are clamped
+    assert_eq!(beat_samples(48000.0, 1000.0), 12000);
+    let mut looper = Looper::new(48000.0);
+    looper.set_tempo(100.0);
+    looper.set_settings(LooperSettings {
+        count_in: true,
+        ..LooperSettings::default()
+    });
+    looper.record();
+    // The count-in is one bar: 4 beats of 0.6 s
+    assert_eq!(looper.bar_length, 4 * 28800);
+    assert_eq!(looper.beats_per_bar(), 4);
+}
+
+#[test]
+fn recordings_round_to_whole_bars() {
+    // Up to the end of the bar
+    assert_eq!(quantized_length(2500, 2000, 62), 4000);
+    assert_eq!(quantized_length(4063, 2000, 62), 6000);
+    assert_eq!(quantized_length(4000, 2000, 62), 4000);
+    // Just after a bar line: back to it
+    assert_eq!(quantized_length(4030, 2000, 62), 4000);
+    assert_eq!(quantized_length(4062, 2000, 62), 4000);
+    // One bar at least
+    assert_eq!(quantized_length(30, 2000, 62), 2000);
+    assert_eq!(quantized_length(0, 2000, 62), 2000);
+    let looper = timed(quantized());
+    assert_eq!(looper.snap_samples(), 62);
+    // Slow tempos: the snap stays short
+    let mut slow = Looper::new(48000.0);
+    slow.set_tempo(40.0);
+    slow.record();
+    assert_eq!(slow.snap_samples(), 4800);
+}
+
+#[test]
+fn count_in_clicks_one_bar_then_records_on_the_downbeat() {
+    let mut looper = clicking(LooperSettings {
+        count_in: true,
+        click_level: 1.0,
+        ..LooperSettings::default()
+    });
+    looper.record();
+    assert_eq!(looper.state(), LooperState::CountIn);
+    assert_eq!(looper.beat(), Some((0, 1)));
+    assert_eq!(looper.loop_length_seconds(), 0.0);
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 96000));
+    assert_eq!(looper.state(), LooperState::CountIn);
+    assert_eq!(looper.beat(), Some((0, 4)));
+    // A click on each beat, the first one louder
+    let beats: Vec<f32> = out.chunks(24000).map(|beat| peak(&beat[..2000])).collect();
+    assert_eq!(beats.len(), 4);
+    assert!(beats.iter().all(|&p| p > 0.1));
+    assert!(beats[0] > beats[1] * 1.2);
+    assert_eq!(peak(&out[2000..24000]), 0.0);
+
+    // The next frame is the first one recorded
+    feed(&mut looper, (0..100).map(|i| 1.0 + i as f32));
+    assert_eq!(looper.state(), LooperState::Recording);
+    assert_eq!(looper.beat(), Some((1, 1)));
+    looper.play();
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 100));
+    assert_eq!(out[0], 1.0);
+    assert_eq!(out[99], 100.0);
+}
+
+#[test]
+fn record_again_during_the_count_in_cancels_it() {
+    let mut looper = timed(LooperSettings {
+        count_in: true,
+        ..LooperSettings::default()
+    });
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 700));
+    assert_eq!(looper.beat(), Some((0, 2)));
+    looper.record();
+    assert_eq!(looper.state(), LooperState::Stopped);
+    assert_eq!(looper.layer_count(), 0);
+    // Nothing gets recorded afterwards
+    feed(&mut looper, std::iter::repeat_n(0.5, 3000));
+    assert_eq!(looper.loop_length_seconds(), 0.0);
+
+    // The footswitch too
+    looper.cycle();
+    assert_eq!(looper.state(), LooperState::CountIn);
+    looper.cycle();
+    assert_eq!(looper.state(), LooperState::Stopped);
+}
+
+#[test]
+fn quantized_stop_records_to_the_end_of_the_bar() {
+    let mut looper = timed(quantized());
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 2500));
+    looper.play();
+    assert_eq!(looper.state(), LooperState::Recording);
+    assert!(looper.ending());
+    feed(&mut looper, std::iter::repeat_n(0.25, 1500));
+    assert_eq!(looper.state(), LooperState::Recording);
+    // The frame after the bar is the loop's first one
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 10));
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(out[0], 0.5);
+    assert_eq!(looper.loop_length_seconds(), 4.0);
+    assert_eq!(looper.loop_bars(), 2);
+    assert_eq!(looper.beat(), Some((1, 1)));
+    assert!(!looper.ending());
+
+    // Overdubs keep the length
+    looper.overdub();
+    feed(&mut looper, std::iter::repeat_n(0.1, 5000));
+    looper.play();
+    assert_eq!(looper.loop_length_seconds(), 4.0);
+}
+
+#[test]
+fn quantized_stop_just_after_a_bar_line_snaps_back_to_it() {
+    let mut looper = timed(quantized());
+    looper.record();
+    let input = (0..4030).map(|i| i as f32);
+    feed(&mut looper, input);
+    looper.play();
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.loop_length_seconds(), 4.0);
+    // Already 30 frames into the next pass: playing goes on from there
+    assert_eq!(looper.position_seconds(), 0.03);
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 1));
+    assert_eq!(out[0], 30.0);
+}
+
+#[test]
+fn quantized_stop_and_overdub_wait_for_the_bar() {
+    let mut looper = timed(quantized());
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 300));
+    looper.stop();
+    assert_eq!(looper.state(), LooperState::Recording);
+    feed(&mut looper, std::iter::repeat_n(0.5, 1701));
+    assert_eq!(looper.state(), LooperState::Stopped);
+    assert_eq!(looper.loop_length_seconds(), 2.0);
+
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 300));
+    looper.overdub();
+    feed(&mut looper, std::iter::repeat_n(0.5, 1701));
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    assert_eq!(looper.overdub_count(), 1);
+}
+
+fn fixed(bars: u8) -> LooperSettings {
+    LooperSettings {
+        length_bars: bars,
+        click_level: 0.0,
+        ..LooperSettings::default()
+    }
+}
+
+#[test]
+fn fixed_lengths_fit_the_buffer_or_get_shorter() {
+    // 30 000 samples at 1000 Hz: bars of 4000 (60 BPM) fit 7 times
+    assert_eq!(fitting_bars(8, 4000, 30000), 4);
+    assert_eq!(fitting_bars(4, 4000, 30000), 4);
+    assert_eq!(fitting_bars(2, 4000, 30000), 2);
+    assert_eq!(fitting_bars(8, 3750, 30000), 8);
+    // Free stays free, and a bar longer than the buffer leaves Free
+    assert_eq!(fitting_bars(0, 4000, 30000), 0);
+    assert_eq!(fitting_bars(1, 30001, 30000), 0);
+    let mut looper = timed(fixed(8));
+    assert_eq!(looper.longest_length(120.0), 8);
+    assert_eq!(looper.longest_length(60.0), 4);
+    // 12/8 at 40 BPM: bars of 18 s
+    looper.set_settings(LooperSettings {
+        beats_per_bar: 12,
+        ..fixed(8)
+    });
+    assert_eq!(looper.longest_length(40.0), 1);
+    // The setting is kept as asked (within the lengths offered)
+    assert_eq!(looper.settings().length_bars, 8);
+    looper.set_settings(fixed(3));
+    assert_eq!(looper.settings().length_bars, 2);
+    looper.set_settings(fixed(200));
+    assert_eq!(looper.settings().length_bars, 8);
+}
+
+#[test]
+fn a_fixed_length_ends_the_recording_on_its_last_bar_line() {
+    let mut looper = timed(fixed(2));
+    looper.record();
+    assert!(looper.ending());
+    assert_eq!(looper.ending_bars(), 2);
+    feed(&mut looper, (0..3999).map(|i| 1.0 + i as f32));
+    assert_eq!(looper.state(), LooperState::Recording);
+    assert_eq!(looper.beat(), Some((2, 4)));
+    // The last frame of bar 2 is recorded, the next one plays the loop
+    let out = feed(&mut looper, [4000.0, 0.0, 0.0].into_iter());
+    assert_eq!(out[0], 4000.0);
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(out[1], 1.0);
+    assert_eq!(out[2], 2.0);
+    assert_eq!(looper.loop_length_seconds(), 4.0);
+    assert_eq!(looper.loop_bars(), 2);
+    assert!(!looper.ending());
+
+    // Overdubs keep the length
+    looper.overdub();
+    feed(&mut looper, std::iter::repeat_n(0.1, 9000));
+    looper.play();
+    assert_eq!(looper.loop_length_seconds(), 4.0);
+    assert_eq!(looper.overdub_count(), 1);
+}
+
+#[test]
+fn a_fixed_length_counts_from_the_downbeat_after_the_count_in() {
+    let mut looper = timed(LooperSettings {
+        count_in: true,
+        click: true,
+        ..fixed(1)
+    });
+    looper.record();
+    assert_eq!(looper.state(), LooperState::CountIn);
+    feed(&mut looper, std::iter::repeat_n(9.0, 2000));
+    assert_eq!(looper.state(), LooperState::CountIn);
+    feed(&mut looper, (0..2000).map(|i| 1.0 + i as f32));
+    assert_eq!(looper.state(), LooperState::Recording);
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 2));
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(out, vec![1.0, 2.0]);
+    assert_eq!(looper.loop_length_seconds(), 2.0);
+}
+
+#[test]
+fn a_fixed_length_too_long_for_the_buffer_is_shortened() {
+    // 60 BPM: 8 bars would last 32 s, 4 bars (16 s) fit
+    let mut looper = timed(fixed(8));
+    looper.set_tempo(60.0);
+    looper.record();
+    assert_eq!(looper.ending_bars(), 4);
+    feed(&mut looper, std::iter::repeat_n(0.5, 16001));
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.loop_length_seconds(), 16.0);
+    assert_eq!(looper.loop_bars(), 4);
+
+    // Not even one bar fits: a free recording, up to the full buffer
+    let mut looper = Looper::new(1000.0);
+    looper.set_tempo(40.0);
+    looper.set_settings(LooperSettings {
+        beats_per_bar: 12,
+        ..fixed(1)
+    });
+    looper.max_samples = 10000;
+    looper.record();
+    assert!(!looper.ending());
+    feed(&mut looper, std::iter::repeat_n(0.5, 500));
+    looper.play();
+    assert_eq!(looper.loop_length_seconds(), 0.5);
+}
+
+#[test]
+fn keys_during_a_fixed_length_choose_what_follows_it() {
+    // Play: nothing changes, the loop plays at the end
+    let mut looper = timed(fixed(1));
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 500));
+    looper.cycle();
+    assert_eq!(looper.state(), LooperState::Recording);
+    feed(&mut looper, std::iter::repeat_n(0.5, 1501));
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.loop_length_seconds(), 2.0);
+
+    // Stop: stopped at the end
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 500));
+    looper.stop();
+    assert_eq!(looper.state(), LooperState::Recording);
+    feed(&mut looper, std::iter::repeat_n(0.5, 1501));
+    assert_eq!(looper.state(), LooperState::Stopped);
+    assert_eq!(looper.loop_length_seconds(), 2.0);
+
+    // Overdub: overdubbing from the end
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 500));
+    looper.overdub();
+    feed(&mut looper, std::iter::repeat_n(0.5, 1501));
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    assert_eq!(looper.overdub_count(), 1);
+
+    // Record again: starts over with the full length
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 1500));
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 1999));
+    assert_eq!(looper.state(), LooperState::Recording);
+}
+
+#[test]
+fn sessions_without_a_length_load_as_free() {
+    let settings: LooperSettings =
+        serde_json::from_str(r#"{"beats_per_bar":3,"count_in":true}"#).unwrap();
+    assert_eq!(settings.length_bars, 0);
+    assert_eq!(settings.beats_per_bar, 3);
+}
+
+#[test]
+fn the_click_is_heard_but_not_recorded() {
+    let mut looper = clicking(LooperSettings {
+        click_level: 1.0,
+        ..LooperSettings::default()
+    });
+    looper.record();
+    looper.click(true);
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 4000));
+    assert!(peak(&out[..2000]) > 0.1);
+    looper.play();
+    assert!(feed(&mut looper, std::iter::repeat_n(0.0, 4000))
+        .iter()
+        .all(|&s| s == 0.0));
+}
+
+#[test]
+fn settings_stay_in_range_and_survive_a_sample_rate_change() {
+    let mut looper = Looper::new(1000.0);
+    looper.set_settings(LooperSettings {
+        beats_per_bar: 40,
+        click_level: f32::NAN,
+        quantize: true,
+        ..LooperSettings::default()
+    });
+    assert_eq!(looper.settings().beats_per_bar, MAX_BEATS_PER_BAR);
+    assert_eq!(looper.settings().click_level, 0.5);
+    looper.set_tempo(90.0);
+    let looper = looper.with_sample_rate(48000.0);
+    assert!(looper.settings().quantize);
+    assert_eq!(looper.bpm, 90.0);
+    // Older sessions have no looper settings
+    let old: LooperSettings = serde_json::from_str("{}").unwrap();
+    assert_eq!(old, LooperSettings::default());
+}
+
+#[test]
+fn the_metronome_clicks_every_beat_and_accents_the_bar() {
+    let mut looper = clicking(LooperSettings {
+        click: true,
+        click_level: 1.0,
+        ..LooperSettings::default()
+    });
+    looper.record();
+    // Recording: one click per beat, the first of the bar louder
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 2 * 96000));
+    let beats: Vec<f32> = out.chunks(24000).map(|b| peak(&b[..2000])).collect();
+    assert_eq!(beats.len(), 8);
+    assert!(beats.iter().all(|&p| p > 0.1));
+    assert!(beats[0] > beats[1] * 1.2 && beats[4] > beats[3] * 1.2);
+    assert_eq!(peak(&out[2000..24000]), 0.0);
+    // The click implies whole bars: a stop in bar 3 ends it
+    feed(&mut looper, std::iter::repeat_n(0.0, 5000));
+    looper.play();
+    assert!(looper.ending());
+    feed(&mut looper, std::iter::repeat_n(0.0, 91001));
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.loop_bars(), 3);
+    // Playing: the accent comes back with the loop
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 3 * 96000));
+    let bars: Vec<f32> = out.chunks(96000).map(|b| peak(&b[..2000])).collect();
+    assert!(bars.iter().all(|&p| p > 0.9));
+    assert!(peak(&out[24000..26000]) < 0.7);
+
+    // Switched off: silence
+    looper.set_settings(LooperSettings {
+        click: false,
+        ..looper.settings()
+    });
+    // (after the click already running)
+    assert_eq!(
+        peak(&feed(&mut looper, std::iter::repeat_n(0.0, 96000))[2000..]),
+        0.0
+    );
+}
+
+#[test]
+fn overdub_from_a_stop_counts_in_play_does_not() {
+    let mut looper = timed(LooperSettings {
+        count_in: true,
+        click_level: 0.0,
+        ..LooperSettings::default()
+    });
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.0, 2000));
+    feed(&mut looper, std::iter::repeat_n(0.5, 2000));
+    looper.stop();
+    assert_eq!(looper.state(), LooperState::Stopped);
+
+    // Play: at once
+    looper.play();
+    assert_eq!(looper.state(), LooperState::Playing);
+    looper.stop();
+
+    // Overdub: a bar of clicks first, the loop silent meanwhile
+    looper.overdub();
+    assert_eq!(looper.state(), LooperState::CountIn);
+    assert_eq!(looper.layer_count(), 1);
+    let out = feed(&mut looper, std::iter::repeat_n(0.25, 2000));
+    assert!(out.iter().all(|&s| s == 0.25));
+    feed(&mut looper, std::iter::repeat_n(0.25, 1));
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    assert_eq!(looper.overdub_count(), 1);
+    assert_eq!(looper.position_seconds(), 0.001);
+
+    // Cancelled, the loop stays
+    looper.stop();
+    looper.overdub();
+    looper.play();
+    assert_eq!(looper.state(), LooperState::Stopped);
+    assert_eq!(looper.loop_length_seconds(), 2.0);
+    // From playing, the overdub starts at once
+    looper.play();
+    looper.overdub();
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+}
+
+#[test]
+fn undo_does_nothing_during_a_count_in() {
+    let mut looper = timed(LooperSettings {
+        count_in: true,
+        click_level: 0.0,
+        ..LooperSettings::default()
+    });
+    // Before a first recording: nothing to undo, the count-in goes on
+    looper.record();
+    looper.undo();
+    assert_eq!(looper.state(), LooperState::CountIn);
+    feed(&mut looper, std::iter::repeat_n(0.0, 2001));
+    assert_eq!(looper.state(), LooperState::Recording);
+    feed(&mut looper, std::iter::repeat_n(0.5, 1999));
+    looper.play();
+    looper.overdub();
+    feed(&mut looper, std::iter::repeat_n(0.25, 2000));
+    looper.stop();
+    assert_eq!(looper.overdub_count(), 1);
+
+    // Before an overdub from a stop: the overdub already made stays
+    looper.overdub();
+    assert_eq!(looper.state(), LooperState::CountIn);
+    looper.undo();
+    assert_eq!(looper.state(), LooperState::CountIn);
+    assert_eq!(looper.overdub_count(), 1);
+    feed(&mut looper, std::iter::repeat_n(0.0, 2001));
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    assert_eq!(looper.overdub_count(), 2);
+}
+
+#[test]
+fn multiply_repeats_the_loop_and_overdubs_span_it() {
+    let mut looper = Looper::new(1000.0);
+    looper.record();
+    feed(&mut looper, (0..100).map(|i| i as f32));
+    looper.play();
+    assert!(looper.multiply(2));
+    assert_eq!(looper.loop_length_seconds(), 0.2);
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 200));
+    assert_eq!(out[150], 50.0);
+    // An overdub on the second half only
+    feed(&mut looper, std::iter::repeat_n(0.0, 100));
+    looper.overdub();
+    feed(&mut looper, std::iter::repeat_n(1.0, 100));
+    looper.play();
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 200));
+    assert_eq!(out[50], 50.0);
+    assert_eq!(out[150], 50.0 + OVERDUB_GAIN);
+    // Too long for the buffer (30 s)
+    assert!(!looper.multiply(200));
+    assert!(looper.multiply(3));
+    assert_eq!(looper.loop_length_seconds(), 0.6);
+    // Nothing to multiply
+    looper.clear();
+    assert!(!looper.multiply(2));
+}
+
+#[test]
+fn with_all_layers_used_the_last_one_unfolds_before_an_overdub() {
+    let mut looper = Looper::new(1000.0);
+    looper.max_layers = 1;
+    looper.record();
+    feed(&mut looper, (0..100).map(|i| i as f32));
+    looper.play();
+    looper.multiply(2);
+    feed(&mut looper, std::iter::repeat_n(0.0, 100));
+    looper.overdub();
+    assert_eq!(looper.layer_count(), 1);
+    feed(&mut looper, std::iter::repeat_n(1.0, 100));
+    looper.play();
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 200));
+    // The overdub went into the second repeat only
+    assert_eq!(out[10], 10.0);
+    assert_eq!(out[110], 10.0 + OVERDUB_GAIN);
+}
+
+#[test]
+fn half_speed_plays_an_octave_down_and_overdubs_at_full_speed() {
+    let mut looper = Looper::new(1000.0);
+    looper.record();
+    feed(&mut looper, (0..100).map(|i| i as f32));
+    looper.play();
+    looper.set_half_speed(true);
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 200));
+    // Twice as long, halfway frames in between
+    assert_eq!(&out[..4], &[0.0, 0.5, 1.0, 1.5]);
+    assert_eq!(out[199], 99.0 / 2.0); // back between the last and the first
+    assert_eq!(looper.position_seconds(), 0.0);
+    assert!(looper.status().half_speed);
+    // An overdub goes back to full speed
+    looper.overdub();
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    assert!(!looper.half_speed());
+    // Half speed while overdubbing keeps the overdub and plays on
+    looper.set_half_speed(true);
+    assert_eq!(looper.state(), LooperState::Playing);
+    // A new recording is at full speed
+    looper.record();
+    assert!(!looper.half_speed());
+}
+
+#[test]
+fn half_speed_asked_before_an_overdub_starts_is_dropped() {
+    let mut looper = timed(LooperSettings {
+        count_in: true,
+        click_level: 0.0,
+        ..LooperSettings::default()
+    });
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.0, 2001));
+    feed(&mut looper, std::iter::repeat_n(0.5, 1999));
+    looper.stop();
+
+    // During the count-in of an overdub
+    looper.overdub();
+    looper.set_half_speed(true);
+    feed(&mut looper, std::iter::repeat_n(0.0, 2001));
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    assert!(!looper.half_speed());
+    feed(&mut looper, std::iter::repeat_n(0.0, 999));
+    assert_eq!(looper.position_seconds(), 1.0);
+
+    // During a recording that goes on into an overdub
+    looper.set_settings(LooperSettings {
+        click_level: 0.0,
+        ..LooperSettings::default()
+    });
+    looper.record();
+    feed(&mut looper, std::iter::repeat_n(0.5, 100));
+    looper.set_half_speed(true);
+    looper.overdub();
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    assert!(!looper.half_speed());
+    feed(&mut looper, std::iter::repeat_n(0.0, 50));
+    assert_eq!(looper.position_seconds(), 0.05);
+}
+
+#[test]
+fn the_monitor_follows_the_looper() {
+    let looper = Mutex::new(Looper::new(1000.0)); // 30000 frames max
+    let monitor = looper.locked().monitor();
+    Looper::control(&looper, |l| l.record());
+    assert_eq!(monitor.status().unwrap().state, LooperState::Recording);
+    // A recording's overview: at most every 40 ms (40 frames here)
+    let mut l = looper.locked();
+    run(&mut l, 0.5, 10);
+    let early = monitor.waveform().unwrap().0;
+    run(&mut l, 0.5, 10);
+    assert_eq!(monitor.waveform().unwrap().0, early);
+    run(&mut l, 0.5, 40);
+    assert_eq!(monitor.waveform().unwrap().0, l.status().wave_version);
+    run(&mut l, 0.25, 940);
+    l.play();
+    run(&mut l, 0.0, 10);
+    // Every block: the same status as the looper's, and its overview
+    assert_eq!(monitor.status(), Some(l.status()));
+    let (version, wave) = monitor.waveform().unwrap();
+    assert_eq!((version, wave), (l.status().wave_version, l.waveform()));
+    // Settings and a new sample rate show at once
+    let settings = LooperSettings {
+        beats_per_bar: 3,
+        ..l.settings()
+    };
+    l.set_settings(settings);
+    assert_eq!(monitor.status().unwrap().next_beats_per_bar, 3);
+    let at_2000 = l.with_sample_rate(2000.0);
+    assert_eq!(monitor.status(), Some(at_2000.status()));
+    assert!(monitor.waveform().unwrap().1.is_empty());
+    assert!(Arc::ptr_eq(&monitor, &at_2000.monitor()));
+}
+
+#[test]
+fn the_waveform_follows_the_loop() {
+    let mut looper = Looper::new(1000.0); // 30000 frames max
+    assert!(looper.waveform().is_empty());
+    looper.record();
+    let version = looper.status().wave_version;
+    feed(
+        &mut looper,
+        (0..3000).map(|i| if i < 1500 { 0.5 } else { 0.25 }),
+    );
+    assert!(looper.status().wave_version > version);
+    // While recording: what was recorded so far, across
+    let wave = looper.waveform();
+    assert_eq!(wave.len(), WAVE_POINTS);
+    assert_eq!(wave[0], 0.5);
+    assert_eq!(wave[WAVE_POINTS - 1], 0.25);
+    looper.play();
+    let wave = looper.waveform();
+    assert_eq!(wave[10], 0.5);
+    assert_eq!(wave[200], 0.25);
+    // Played over, unchanged: no new version
+    feed(&mut looper, std::iter::repeat_n(0.0, 3000));
+    let version = looper.status().wave_version;
+    feed(&mut looper, std::iter::repeat_n(0.0, 3000));
+    assert_eq!(looper.status().wave_version, version);
+    assert_eq!(looper.waveform()[10], 0.5);
+    // An overdub shows as it is played
+    looper.overdub();
+    feed(&mut looper, std::iter::repeat_n(0.5, 3000));
+    assert!((looper.waveform()[10] - (0.5 + 0.5 * OVERDUB_GAIN)).abs() < 1e-6);
+    looper.play();
+    feed(&mut looper, std::iter::repeat_n(0.0, 3000));
+    assert!((looper.waveform()[10] - (0.5 + 0.5 * OVERDUB_GAIN)).abs() < 1e-6);
+    // Undone: shows on the next pass. Multiplied: twice across
+    looper.undo();
+    feed(&mut looper, std::iter::repeat_n(0.0, 3000));
+    assert_eq!(looper.waveform()[10], 0.5);
+    looper.multiply(2);
+    let wave = looper.waveform();
+    assert_eq!(wave[5], 0.5);
+    assert_eq!(wave[100], 0.25);
+    assert_eq!(wave[133], 0.5);
+    looper.clear();
+    assert!(looper.waveform().is_empty());
+}
+
+#[test]
+fn a_save_copies_one_state_of_the_loop() {
+    // 10000 frames: three chunks
+    let looper = Mutex::new(Looper::new(1000.0));
+    Looper::control(&looper, |l| l.record());
+    feed(&mut looper.locked(), std::iter::repeat_n(0.5, 10000));
+    Looper::control(&looper, |l| {
+        l.play();
+        l.overdub();
+    });
+    feed(&mut looper.locked(), std::iter::repeat_n(0.25, 10000));
+
+    // Not during an overdub, nor when it starts during the copy
+    assert_eq!(Looper::snapshot(&looper), Err(SnapshotError::Overdubbing));
+    Looper::control(&looper, |l| l.play());
+    let overdub = |n| {
+        if n == 0 {
+            Looper::control(&looper, |l| l.overdub());
+        }
+    };
+    assert_eq!(
+        Looper::snapshot_once(&looper, overdub),
+        Err(SnapshotError::Overdubbing)
+    );
+    // (that overdub, empty, undone)
+    Looper::control(&looper, |l| l.undo());
+    let both = 0.5 + 0.25 * OVERDUB_GAIN;
+    assert!(Looper::snapshot(&looper)
+        .unwrap()
+        .frames
+        .iter()
+        .all(|&s| (s - both).abs() < 1e-6));
+
+    // An undo during the copy: the copy is made again, without the
+    // overdub
+    let undo = |n| {
+        if n == 0 {
+            Looper::control(&looper, |l| l.undo());
+        }
+    };
+    assert_eq!(
+        Looper::snapshot_once(&looper, undo),
+        Err(SnapshotError::Changed)
+    );
+    let audio = Looper::snapshot(&looper).unwrap();
+    assert_eq!(audio.frames.len(), 2 * 10000);
+    assert!(audio.frames.iter().all(|&s| s == 0.5));
+}
+
+#[test]
+fn a_saved_loop_loads_back_on_its_bars() {
+    let looper = Mutex::new(timed(quantized()));
+    assert_eq!(Looper::snapshot(&looper), Err(SnapshotError::NoLoop));
+    Looper::control(&looper, |l| {
+        l.set_level(0.5);
+        l.record();
+    });
+    feed(&mut looper.locked(), (0..3990).map(|i| i as f32 / 4000.0));
+    // Still recording
+    assert_eq!(Looper::snapshot(&looper), Err(SnapshotError::NoLoop));
+    Looper::control(&looper, |l| l.play());
+    feed(&mut looper.locked(), std::iter::repeat_n(0.0, 11));
+    let audio = Looper::snapshot(&looper).unwrap();
+    assert_eq!(audio.frames.len(), 2 * 4000);
+    assert_eq!(audio.sample_rate, 1000);
+    assert_eq!((audio.bpm, audio.beats_per_bar, audio.bars), (120.0, 4, 2));
+    // Before the level
+    assert_eq!(audio.frames[2 * 100], 0.025);
+
+    let other = Mutex::new(Looper::new(1000.0));
+    Looper::load(&other, &audio).unwrap();
+    let mut l = other.locked();
+    assert_eq!(l.state(), LooperState::Stopped);
+    // Room kept for every layer: overdubs never reallocate in the callback
+    assert!(l.layers.capacity() >= l.max_layers);
+    assert_eq!(l.loop_bars(), 2);
+    assert_eq!(l.beats_per_bar(), 4);
+    assert_eq!(l.waveform().len(), WAVE_POINTS);
+    l.play();
+    let out = feed(&mut l, std::iter::repeat_n(0.0, 4000));
+    assert_eq!(out[100], 0.025);
+    assert_eq!(l.beat(), Some((1, 1)));
+    drop(l);
+
+    // At another rate, the loop keeps its bars and its duration
+    let other = Mutex::new(Looper::new(1500.0));
+    Looper::load(&other, &audio).unwrap();
+    let l = other.locked();
+    assert_eq!(l.loop_bars(), 2);
+    assert_eq!(l.loop_length_seconds(), 4.0);
+    assert!((l.mix(150).0 - 0.025).abs() < 1e-4);
+    drop(l);
+
+    // Free length (no bars)
+    let free = LoopAudio {
+        frames: vec![0.1; 2 * 1234],
+        sample_rate: 1000,
+        bpm: 90.0,
+        beats_per_bar: 3,
+        bars: 0,
+    };
+    Looper::load(&other, &free).unwrap();
+    assert_eq!(other.locked().loop_length, 1234 * 3 / 2);
+    assert_eq!(other.locked().loop_bars(), 0);
+    let empty = LoopAudio {
+        frames: vec![],
+        ..free
+    };
+    assert!(Looper::load(&other, &empty).is_err());
+}
+
+#[test]
+fn a_loop_longer_than_the_buffer_is_refused() {
+    // 1000 Hz, 30 s at most: 16 bars of 2 s are too long
+    let looper = Mutex::new(Looper::new(1000.0));
+    let long = LoopAudio {
+        frames: vec![0.1; 2 * 32000],
+        sample_rate: 1000,
+        bpm: 120.0,
+        beats_per_bar: 4,
+        bars: 16,
+    };
+    let error = Looper::load(&looper, &long).unwrap_err();
+    assert!(error.contains("32.0 s"), "{error}");
+    assert_eq!(looper.locked().loop_length, 0);
+
+    // A frame over (rounding): loaded on its bars
+    let exact = LoopAudio {
+        frames: vec![0.1; 2 * 30001],
+        bars: 15,
+        ..long
+    };
+    Looper::load(&looper, &exact).unwrap();
+    let l = looper.locked();
+    assert_eq!(l.loop_length, 30000);
+    assert_eq!(l.loop_bars(), 15);
+    assert_eq!(l.beats_per_bar(), 4);
+}
