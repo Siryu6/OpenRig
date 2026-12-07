@@ -228,7 +228,11 @@ requests run `cargo fmt`, `cargo clippy` and `cargo test`
 
 ```
 src/
-├── main.rs              UI wiring (callbacks, polling and monitor timers)
+├── main.rs              UI wiring: setup and callbacks
+├── rack_ui.rs           The rack: chain view, block editor, selection, pictures
+├── models_ui.rs         Model and IR file choices of a block
+├── timers.rs            Polling, monitor, audio watch and alive timers
+├── status.rs            Status bar toasts (pinned, with an action)
 ├── bin/splash.rs        Boot logo on the Linux framebuffer (feature splash, OS image)
 ├── bin/bench.rs         pedalboard-bench: times a rig of NAM blocks on 1 to 8 cores
 ├── gpio.rs              Footswitches, encoder and I2C encoder polling (feature gpio)
@@ -257,7 +261,8 @@ src/
 │   ├── dsp_pool.rs      DSP worker threads: the chain on several cores
 │   ├── engine.rs        Audio engine handle
 │   ├── split_chain.rs   ChainNode / SplitType (chain description)
-│   ├── tuner.rs, looper.rs
+│   ├── tuner.rs
+│   ├── looper.rs        Looper (looper/: controls, click, timing, snapshots)
 ├── plugins/
 │   ├── lv2_host.rs      lilv discovery (rescanned live) and instantiation
 │   ├── lv2_features.rs  URID map/unmap, options
@@ -266,12 +271,15 @@ src/
 │   ├── instance.rs      Running plugin with pre-connected buffers
 │   ├── dsp.rs           Small DSP blocks: cuts, noise gate, tone stack
 │   ├── chain.rs         Real-time chain (plugins + splits), ChainSpec/ChainCommand
+│   │                    (chain/: splits, routes, signal map, waves for the DSP pool)
 │   ├── nam.rs           NAM model loading and processing (FFI to native/)
 │   ├── ir.rs            Impulse responses: WAV loading, resampling, convolution
 │   └── scanner.rs       Plugin catalogue (+ built-in and demo blocks)
 ├── midi.rs              MIDI parsing, the Helix-style map, clock tracker, heel / toe ranges
 ├── state/               AppState (single source of truth for the chain, presets,
-│                        setlists, session), scenes of a preset, tap tempo, learned CCs
+│                        setlists, session), scenes of a preset, tap tempo, learned CCs;
+│                        app_state/ holds its parts (files, session, presets, stomps,
+│                        settings, MIDI learn, chain edits), chain_state.rs the chain tree
 ├── presets/             Preset and setlist storage (JSON files written atomically;
 │                        setlists are `Scene` there)
 └── ui/                  Chain layout (block positions, connectors), view models, text editing
