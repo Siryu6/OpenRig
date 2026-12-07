@@ -215,6 +215,9 @@ pub struct PluginInstance {
     /// delays and reverbs ([`view_infer::rings_out`]), and for plugins that
     /// bypass themselves; the user can turn it off per block.
     trails: bool,
+    /// A delay or reverb ([`view_infer::rings_out`]): what a chain left
+    /// behind by a preset change keeps playing (spillover)
+    rings_out: bool,
     /// A trails setting changed while the block was not fully on: taken
     /// once it is (or stopped), so a tail is never cut short
     pending_trails: Option<bool>,
@@ -305,6 +308,7 @@ impl PluginInstance {
             wet: 1.0,
             wet_step: 1.0 / (sample_rate * BYPASS_RAMP_SECONDS).max(1.0),
             trails: rings_out || enabled_port.is_some(),
+            rings_out,
             pending_trails: None,
             ramp: block(),
             quiet: 0,
@@ -895,6 +899,19 @@ impl PluginInstance {
             copy_mono(left, right, stereo_in);
             return;
         }
+        if self.bypassed && self.enabled_port.is_some() {
+            // Bypassed through its port, it plays its own tail: count the
+            // silence out of it (see `tail_over`)
+            let peak = self.audio_out[..outputs]
+                .iter()
+                .flat_map(|b| &b[..frames])
+                .fold(0.0f32, |m, s| m.max(s.abs()));
+            self.quiet = if peak < TAIL_FLOOR {
+                self.quiet + frames
+            } else {
+                0
+            };
+        }
         // From here `left` and `right` are the dry signal
         self.delay_dry(left, right.as_deref_mut().filter(|_| stereo_in));
         let target = self.wet_target();
@@ -1028,7 +1045,6 @@ impl PluginInstance {
     }
 
     /// True for blocks that keep ringing once bypassed (delays, reverbs)
-    #[cfg(test)]
     pub fn has_trails(&self) -> bool {
         self.pending_trails.unwrap_or(self.trails)
     }
@@ -1127,7 +1143,6 @@ impl PluginInstance {
     }
 
     /// True when bypassed
-    #[cfg(test)]
     pub fn is_bypassed(&self) -> bool {
         self.bypassed
     }
@@ -1136,6 +1151,19 @@ impl PluginInstance {
     /// any) died out
     pub fn is_idle(&self) -> bool {
         self.bypassed && self.wet <= 0.0 && (!self.host_trails() || self.quiet >= self.quiet_limit)
+    }
+
+    /// True for a delay or reverb (see [`view_infer::rings_out`])
+    pub fn rings_out(&self) -> bool {
+        self.rings_out
+    }
+
+    /// True when bypassed and silent: stopped, or a plugin bypassing
+    /// itself through its lv2:enabled port that has put out nothing for
+    /// a while (it plays its own tail, so only its output tells)
+    pub fn tail_over(&self) -> bool {
+        self.bypassed
+            && (self.is_idle() || (self.enabled_port.is_some() && self.quiet >= self.quiet_limit))
     }
 
     /// Bypass immediately, without crossfade (when building a chain, or
@@ -1437,6 +1465,12 @@ mod tests {
         ring(&mut plugin, 20);
         assert_eq!(plugin.controls()[2], 0.0);
         assert!(!plugin.is_idle());
+        // Its tail is over once nothing has come out of it for a while
+        assert!(!plugin.tail_over());
+        ring(&mut plugin, 48000 / 2 / 64 + 1);
+        assert!(plugin.tail_over());
+        plugin.set_bypass(false);
+        assert!(!plugin.tail_over());
 
         // Trails off: its port says bypassed and the host fades it to dry
         let mut plugin = PluginInstance::passthrough(info, 1, 48000.0, 64);
@@ -1444,7 +1478,7 @@ mod tests {
         plugin.set_bypass(true);
         ring(&mut plugin, 20);
         assert_eq!(plugin.controls()[2], 0.0);
-        assert!(plugin.is_idle());
+        assert!(plugin.is_idle() && plugin.tail_over());
         plugin.set_bypass(false);
         assert_eq!(plugin.controls()[2], 1.0);
         assert!(!plugin.is_idle());
