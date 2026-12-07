@@ -475,8 +475,7 @@ fn spill_nodes(nodes: &mut [ProcNode], mut ringing: bool) -> bool {
     for node in nodes {
         match node {
             ProcNode::Plugin(plugin) => {
-                let tail =
-                    plugin.left.rings_out() && plugin.left.has_trails() && !plugin.left.is_idle();
+                let tail = plugin.left.holds_tail();
                 // A delay or reverb rings out (or, its trails off, stops);
                 // a block before any of them only gets silence: off. A
                 // block after one keeps shaping its tail.
@@ -879,9 +878,7 @@ impl EffectChain {
     /// behind by a preset change, the chain would have a tail to spill
     /// over
     pub fn can_spill(&self) -> bool {
-        any_instance(&self.nodes, &|i| {
-            i.rings_out() && i.has_trails() && !i.is_idle()
-        })
+        any_instance(&self.nodes, &PluginInstance::holds_tail)
     }
 
     /// Left behind by a preset change, its input faded out: every delay

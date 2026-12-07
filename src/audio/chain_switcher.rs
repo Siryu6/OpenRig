@@ -37,6 +37,7 @@ use super::latency::EffectsLatency;
 use super::transport::Transport;
 use crate::midi::RawMidi;
 use crate::plugins::chain::{ChainCommand, ChainIo, ChainSpec, EffectChain};
+use crate::plugins::instance::TAIL_LIMIT_SECONDS;
 use crate::plugins::response::{self, Probe};
 use crate::plugins::Lv2Host;
 
@@ -47,9 +48,6 @@ const MIDI_CAPACITY: usize = 256;
 /// Rebuilds of a chain that panicked, at most, within `REBUILD_WINDOW`
 const MAX_REBUILDS: usize = 3;
 const REBUILD_WINDOW: Duration = Duration::from_secs(60);
-/// A chain spilling over for longer than this fades out, like an endless
-/// tail of a bypassed block
-const SPILL_LIMIT_SECONDS: f32 = 30.0;
 /// Fade of a chain that stops spilling over
 const SPILL_FADE_SECONDS: f32 = 0.01;
 
@@ -284,7 +282,7 @@ impl ChainSwitcher {
                 vec![0.0; max_block].into_boxed_slice(),
                 vec![0.0; max_block].into_boxed_slice(),
             ],
-            spill_limit: (sample_rate * SPILL_LIMIT_SECONDS) as usize,
+            spill_limit: (sample_rate * TAIL_LIMIT_SECONDS) as usize,
             spill_step: 1.0 / (sample_rate * SPILL_FADE_SECONDS).max(1.0),
             spillover: spillover.clone(),
         };

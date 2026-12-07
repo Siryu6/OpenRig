@@ -47,8 +47,9 @@ const TAIL_SILENCE_SECONDS: f32 = 0.5;
 /// Below this level (about -100 dB) a tail is over
 const TAIL_FLOOR: f32 = 1e-5;
 /// A tail that never dies out (a frozen reverb, a delay feeding back on
-/// itself) is faded out after this long, like OpenRig FX plugins do
-const TAIL_LIMIT_SECONDS: f32 = 30.0;
+/// itself) is faded out after this long, like OpenRig FX plugins do; so
+/// is a chain spilling over after a preset change
+pub const TAIL_LIMIT_SECONDS: f32 = 30.0;
 /// Byte capacity of each atom port buffer
 const ATOM_CAPACITY: usize = 8192;
 /// MIDI messages kept for the next run of a plugin
@@ -1064,7 +1065,8 @@ impl PluginInstance {
         self.latency_port.is_some()
     }
 
-    /// True for blocks that keep ringing once bypassed (delays, reverbs)
+    /// True when the block's tail rings out once bypassed: its trails
+    /// setting, a change not taken yet included
     pub fn has_trails(&self) -> bool {
         self.pending_trails.unwrap_or(self.trails)
     }
@@ -1176,6 +1178,12 @@ impl PluginInstance {
     /// True for a delay or reverb (see [`view_infer::rings_out`])
     pub fn rings_out(&self) -> bool {
         self.rings_out
+    }
+
+    /// True for a delay or reverb with its trails on that still plays:
+    /// left behind, it has a tail to spill over
+    pub fn holds_tail(&self) -> bool {
+        self.rings_out && self.has_trails() && !self.is_idle()
     }
 
     /// True when bypassed and silent: stopped, or a plugin bypassing
