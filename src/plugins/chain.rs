@@ -679,6 +679,7 @@ impl EffectChain {
                             if let Some(&trails) = spec.trails.get(instance_id) {
                                 plugin.set_trails(trails);
                             }
+                            plugin.settle_latency();
                             Box::new(plugin)
                         })
                     };

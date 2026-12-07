@@ -245,7 +245,9 @@ What OpenRig does, in more technical detail than the
   stays in time with the rest. The other branch of a split, the dry signal
   of its bypass and a Return after it are delayed to match, so a wet/dry mix
   has no comb filtering (up to 100 ms per path). A change of latency fades
-  over 10 ms, without a click. The total is reported to JACK, so a recorder
+  over 10 ms, without a click, and in step with a plugin that crossfades
+  its own change (OR Flanger switching to thru-zero): a split stays aligned
+  through it. A preset loads at its blocks' saved latency. The total is reported to JACK, so a recorder
   can align what it records. See [ROUTING.md](ROUTING.md#latency).
 - **Inputs and outputs** (⋮ → Routing & EQ): every input and output of the
   interface (up to 16 each). One input feeds the effects; each output or stereo pair plays

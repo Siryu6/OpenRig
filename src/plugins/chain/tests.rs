@@ -834,6 +834,57 @@ fn a_latency_change_is_click_free_and_realigns() {
 }
 
 #[test]
+fn a_late_block_starts_at_the_latency_of_its_settings() {
+    // Saved 200 frames late (as a plugin whose mode sets its latency):
+    // the block is settled with its settings, not its defaults (48), so
+    // the very first sound is aligned, without a crossfade from 48
+    let host = Lv2Host::demo();
+    let spec = ChainSpec {
+        nodes: vec![split_of(SplitType::Mix, vec![late(10)], vec![])],
+        params: HashMap::from([(10, vec![200.0])]),
+        ..Default::default()
+    };
+    let (mut chain, errors) = EffectChain::build(&spec, &host, 48000.0, 512);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(chain.latency(), 200);
+    let (mut l, mut r) = (vec![0.0; 512], vec![0.0; 512]);
+    l[0] = 1.0;
+    chain.process(&mut l, &mut r);
+    assert_eq!(arrival(&l), Some(200), "{:?}", &l[..256]);
+}
+
+#[test]
+fn a_latency_change_keeps_the_branches_aligned_while_it_fades() {
+    // A block switching between 0 and 240 frames while playing (a flanger
+    // going to thru-zero and back) reports the new latency from the run
+    // its own crossfade starts in: the other branch's delay fades with
+    // it, so the two sides of an L/R split never drift apart
+    let mut chain = build_latent(vec![split_of(SplitType::Lr, vec![late(10)], vec![])], true);
+    let rate = 48_000.0;
+    let sine = |i: usize| 0.5 * (i as f32 * 2.0 * std::f32::consts::PI * 300.0 / rate).sin();
+    let mut worst = 0.0f32;
+    for block in 0..200 {
+        let latency = match block {
+            0..40 => 0.0,
+            40..120 => 240.0,
+            _ => 0.0,
+        };
+        chain.apply(&ChainCommand::SetParameter {
+            instance_id: 10,
+            index: 0,
+            value: latency,
+        });
+        let mut l: Vec<f32> = (0..64).map(|i| sine(block * 64 + i)).collect();
+        let mut r = l.clone();
+        chain.process(&mut l, &mut r);
+        for (a, b) in l.iter().zip(&r) {
+            worst = worst.max((a - b).abs());
+        }
+    }
+    assert!(worst < 1e-6, "sides apart by {worst}");
+}
+
+#[test]
 fn ab_switching_keeps_the_timing() {
     // A is late, B is not: B waits as long as A, so switching never
     // shifts the sound

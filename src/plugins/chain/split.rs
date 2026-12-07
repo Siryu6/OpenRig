@@ -48,11 +48,17 @@ pub(super) fn nodes_latency(nodes: &[ProcNode]) -> usize {
     nodes.iter().map(ProcNode::latency).sum()
 }
 
-/// Frames each branch of a split waits for, to meet the other one
-fn branch_delays(top: &[ProcNode], bottom: &[ProcNode]) -> [usize; 2] {
+/// Frames each branch of a split waits for, to meet the other one.
+/// Switched off, the input takes the top branch's place and waits as long
+/// as the later branch, so the sound does not move in time.
+fn branch_delays(top: &[ProcNode], bottom: &[ProcNode], enabled: bool) -> [usize; 2] {
     let branches = [nodes_latency(top), nodes_latency(bottom)];
     let latency = branches[0].max(branches[1]);
-    branches.map(|branch| latency - branch)
+    if enabled {
+        branches.map(|branch| latency - branch)
+    } else {
+        [latency, 0]
+    }
 }
 
 /// True if a block in `nodes` can be late
@@ -179,10 +185,7 @@ impl SplitProc {
         sample_rate: f32,
     ) -> Self {
         let buffer = || vec![0.0; max_block].into_boxed_slice();
-        let compensation = (may_be_late(&top) || may_be_late(&bottom)).then(|| {
-            let line = || DelayLine::new(sample_rate);
-            Box::new([[line(), line()], [line(), line()]])
-        });
+        let late = may_be_late(&top) || may_be_late(&bottom);
         let mut split = Self {
             instance_id: settings.instance_id,
             split_type: settings.split_type,
@@ -202,9 +205,21 @@ impl SplitProc {
             stereo_out,
             top_buf: [buffer(), buffer()],
             bottom_buf: [buffer(), buffer()],
-            compensation,
+            compensation: None,
             ran: [true; 2],
         };
+        // The blocks are settled: each branch starts at the delay of their
+        // latency, and a change from there fades along with the block's own
+        // (one asked for before the first period included)
+        if late {
+            let delays = split.delays();
+            let line = |branch: usize| {
+                let mut line = DelayLine::new(sample_rate);
+                line.start_at(delays[branch]);
+                line
+            };
+            split.compensation = Some(Box::new([[line(0), line(0)], [line(1), line(1)]]));
+        }
         split.top_gain = split.target();
         split.pan_now = split.pan_target();
         split
@@ -246,15 +261,18 @@ impl SplitProc {
         nodes_latency(&self.top).max(nodes_latency(&self.bottom))
     }
 
+    /// Frames each branch waits for (see [`branch_delays`])
+    fn delays(&self) -> [usize; 2] {
+        branch_delays(&self.top, &self.bottom, self.enabled)
+    }
+
     /// `l.len()` must not exceed the branch buffer size
     pub(super) fn process(&mut self, l: &mut [f32], r: &mut [f32], io: &mut ChainIo) {
         let ran = self.ran;
         if !self.enabled {
-            // Switched off, the split stays as late as its branches, so
-            // the sound does not move in time
             let stereo = self.stereo_in.then_some(&mut *r);
-            let latency = self.latency();
-            compensate(&mut self.compensation, 0, !ran[0], latency, l, stereo);
+            let [delay, _] = self.delays();
+            compensate(&mut self.compensation, 0, !ran[0], delay, l, stereo);
             self.ran = [true, false];
             if self.stereo_out && !self.stereo_in {
                 r.copy_from_slice(l);
@@ -277,7 +295,7 @@ impl SplitProc {
                 &mut self.bottom,
                 [&mut *bl, &mut *br],
             );
-            let delays = branch_delays(&self.top, &self.bottom);
+            let delays = branch_delays(&self.top, &self.bottom, true);
             let top_r = self.top_stereo.then_some(&mut *tr);
             compensate(&mut self.compensation, 0, !ran[0], delays[0], l, top_r);
             let bottom_r = self.bottom_stereo.then_some(&mut *br);
@@ -308,7 +326,7 @@ impl SplitProc {
                 (&mut self.bottom, self.bottom_stereo, 1)
             };
             process_nodes(branch, l, r, io);
-            let delay = branch_delays(&self.top, &self.bottom)[side];
+            let delay = self.delays()[side];
             let right = branch_stereo.then_some(&mut *r);
             compensate(&mut self.compensation, side, !ran[side], delay, l, right);
             self.ran = [side == 0, side == 1];
@@ -346,7 +364,7 @@ impl SplitProc {
                 [&mut bl[..n], &mut br[..n]],
             );
         }
-        let delays = branch_delays(&self.top, &self.bottom);
+        let delays = self.delays();
         for (branch, ([bl, br], stereo)) in [
             (&mut self.top_buf, self.top_stereo),
             (&mut self.bottom_buf, self.bottom_stereo),
