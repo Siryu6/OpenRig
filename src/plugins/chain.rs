@@ -284,9 +284,10 @@ struct PluginProc {
     guard: Guard,
     /// Where its latency is shown, for a plugin that reports one
     latency_slot: Option<Arc<AtomicU32>>,
-    /// Test only: time added to each run, as a slow plugin
+    /// Test only: what each run costs, as the guard sees it (see
+    /// [`PluginProc::run_nanos`])
     #[cfg(test)]
-    stall: std::time::Duration,
+    cost: std::time::Duration,
 }
 
 impl PluginProc {
@@ -312,12 +313,10 @@ impl PluginProc {
         } else {
             self.run(l, r);
         }
-        #[cfg(test)]
-        std::thread::sleep(self.stall);
         if let Some(slot) = &self.latency_slot {
             slot.store(self.latency() as u32, Ordering::Relaxed);
         }
-        let nanos = start.elapsed().as_nanos() as u64;
+        let nanos = self.run_nanos(start);
         self.spent.fetch_add(nanos, Ordering::Relaxed);
         let outputs: &mut [&mut [f32]] = if self.stereo_out {
             &mut [l, r]
@@ -330,6 +329,20 @@ impl PluginProc {
                 instance.set_bypass_immediate(true);
             }
         }
+    }
+
+    /// Nanoseconds the run started at `start` took
+    #[cfg(not(test))]
+    fn run_nanos(&self, start: Instant) -> u64 {
+        start.elapsed().as_nanos() as u64
+    }
+
+    /// A test gives the cost of a run (a slow plugin) instead of reading
+    /// the clock: its thread is not real time, and the system pausing it
+    /// in the middle of a run would make any plugin look slow to the guard
+    #[cfg(test)]
+    fn run_nanos(&self, _start: Instant) -> u64 {
+        self.cost.as_nanos() as u64
     }
 
     /// Bypass or not, from the user. Switching the plugin on re-arms the
@@ -453,21 +466,6 @@ fn for_each_instance(nodes: &mut [ProcNode], f: &mut impl FnMut(&mut PluginInsta
             ProcNode::Split(split) => {
                 for_each_instance(&mut split.top, f);
                 for_each_instance(&mut split.bottom, f);
-            }
-            ProcNode::Route(_) => {}
-        }
-    }
-}
-
-/// Guards of the plugins in `nodes` check their output only (tests)
-#[cfg(test)]
-fn ignore_load(nodes: &mut [ProcNode]) {
-    for node in nodes {
-        match node {
-            ProcNode::Plugin(plugin) => plugin.guard.ignore_load(),
-            ProcNode::Split(split) => {
-                ignore_load(&mut split.top);
-                ignore_load(&mut split.bottom);
             }
             ProcNode::Route(_) => {}
         }
@@ -737,7 +735,7 @@ impl EffectChain {
                                 guard: Guard::new(*instance_id, sample_rate, self.max_block),
                                 latency_slot,
                                 #[cfg(test)]
-                                stall: std::time::Duration::ZERO,
+                                cost: std::time::Duration::ZERO,
                             })));
                             stereo = stereo_out;
                         }
@@ -903,14 +901,6 @@ impl EffectChain {
     /// the blocks before them, which only get silence, stop (audio thread)
     pub fn spill(&mut self) {
         spill_nodes(&mut self.nodes, false);
-    }
-
-    /// The guard checks the output of its plugins, not their load: a test
-    /// runs the chain on a thread that is not real time, which the system
-    /// may stop for longer than a period
-    #[cfg(test)]
-    pub fn ignore_load(&mut self) {
-        ignore_load(&mut self.nodes);
     }
 
     /// True once every delay and reverb is bypassed and silent: what the

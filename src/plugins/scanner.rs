@@ -149,6 +149,16 @@ impl PortInfo {
             && (self.enabled || super::interface_level::is_calibration_port(self))
     }
 
+    /// A control an expression pedal drives: it states one of
+    /// [`PEDAL_ROLES`]
+    pub fn is_pedal(&self) -> bool {
+        self.port_type == PortType::ControlInput
+            && self
+                .role
+                .as_deref()
+                .is_some_and(|role| PEDAL_ROLES.contains(&role))
+    }
+
     fn audio(index: usize, symbol: &str, port_type: PortType) -> Self {
         Self {
             index,
@@ -348,11 +358,14 @@ impl PluginInfo {
     /// Position of the parameter an expression pedal drives: the first
     /// control stating one of [`PEDAL_ROLES`]
     pub fn pedal_parameter(&self) -> Option<usize> {
-        self.control_inputs().position(|p| {
-            p.role
-                .as_deref()
-                .is_some_and(|role| PEDAL_ROLES.contains(&role))
-        })
+        self.control_inputs().position(PortInfo::is_pedal)
+    }
+
+    /// The meter (control output) stating `role`, if the plugin has one
+    pub fn meter(&self, role: &str) -> Option<&PortInfo> {
+        self.ports
+            .iter()
+            .find(|p| p.port_type == PortType::ControlOutput && p.role.as_deref() == Some(role))
     }
 
     /// Parameter values (in order) by port symbol, as presets save them

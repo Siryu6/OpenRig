@@ -891,16 +891,12 @@ mod tests {
     /// Waits for the builder's next chain, hands it over as `poll` would,
     /// and plays silence through the crossfade, which leaves a chain of
     /// `len` blocks playing. The audio stands still while the chain is
-    /// built: how long that takes never changes what the tests hear. Its
-    /// guard checks the output only: the test thread is not real time, and
-    /// the system pausing it in the middle of a run would switch a plugin
-    /// off as too slow.
+    /// built: how long that takes never changes what the tests hear.
     fn switch_to(switcher: &mut ChainSwitcher, len: usize) {
-        let mut built = switcher
+        let built = switcher
             .ready_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("chain never built");
-        built.chain.ignore_load();
         switcher.arrive(built);
         while switcher.is_crossfading() {
             play(switcher, 0.0, 1);

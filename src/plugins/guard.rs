@@ -154,14 +154,6 @@ impl Watchdog {
         self.tripped
     }
 
-    /// Check the output only, never the load: on a thread that is not
-    /// real time (a test), the time a run takes says nothing about the
-    /// plugin
-    #[cfg(test)]
-    pub fn ignore_load(&mut self) {
-        self.grace = f32::INFINITY;
-    }
-
     /// The plugin processed `frames` frames in `nanos` nanoseconds, with
     /// a finite output or not; returns why to switch it off, once
     pub fn record(&mut self, frames: usize, nanos: u64, finite: bool) -> Option<Trip> {
@@ -252,12 +244,6 @@ impl Guard {
     pub fn rearm(&mut self) {
         self.watchdog.rearm();
         self.slot.store(0, Ordering::Release);
-    }
-
-    /// See [`Watchdog::ignore_load`]
-    #[cfg(test)]
-    pub fn ignore_load(&mut self) {
-        self.watchdog.ignore_load();
     }
 
     /// What the slot holds (tests)
