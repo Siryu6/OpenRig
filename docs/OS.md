@@ -398,7 +398,8 @@ Each image records in `/etc/pedalboard-release` its version, the app's
 (`APP_VERSION`), its board and `OS_ID`: a fingerprint of everything in the
 system but the app (Buildroot's version, the board's defconfig, and every
 file of `os/board`, `os/package` but `package/pedalboard/pedalboard.mk`,
-and the external tree; computed by `board/common/post-build.sh`). Two
+and the external tree; computed by `os/os-id.sh <board>`, which
+`board/common/post-build.sh` calls). Two
 releases with the same `OS_ID` have the same system, so the app alone can
 go from one to the other. A change in the system, including a library the
 app's package selects (`package/pedalboard/Config.in`), changes the
@@ -499,6 +500,18 @@ repository secrets `OS_UPDATE_KEY` and `OS_UPDATE_CERT` (the contents of
 `os/keys/key.pem` and `cert.pem`); without them the build stops rather
 than sign with a new key. An image built locally with another key only
 takes updates from GitHub after flashing a release image once.
+
+A release whose system did not change builds the app alone. After a full
+build, the workflow prunes the board's output (`os/prune-output.sh`: host
+tools, staging and target trees and images stay, package build directories
+keep only Buildroot's stamps) and caches it under the `OS_ID`, the hash of
+`os/Makefile` (Buildroot's Rust) and of the app's recipe
+(`package/pedalboard/pedalboard.mk`). The next release with the same key
+restores it, runs `make <board>-pedalboard-dirclean`, then `make <board>`:
+the app, the root filesystem, post-build (version, `OS_ID`) and the images,
+about 15 minutes instead of one hour or more. If that fails, the same job
+builds everything. A cache unused for 7 days is gone, and the next release
+builds everything again.
 
 What an update does not change: the partitions, the Raspberry Pi
 EEPROM bootloader, and on x86_64 GRUB and `grub.cfg` (on the EFI
