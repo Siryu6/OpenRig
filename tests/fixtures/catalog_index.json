@@ -95,6 +95,117 @@
       }
      ],
      "media": {}
+    },
+    {
+     "id": "airwindows-eq",
+     "uri": "https://hannesbraun.net/ns/lv2/airwindows/eq",
+     "bundle": "Airwindows.lv2",
+     "name": "EQ",
+     "author": "Airwindows",
+     "license": "MIT",
+     "family": "Filter",
+     "subcategory": "Parametric EQ",
+     "kind": "pedal",
+     "tags": [
+      "channel-strip"
+     ],
+     "inspired_by": "",
+     "summary": "Channel-strip EQ with three bands and low/high pass.",
+     "description": "Bass, mid and treble with movable bass and treble frequencies, plus a high-pass and a low-pass filter. A complete channel EQ in one block.",
+     "classes": [
+      "EQPlugin"
+     ],
+     "audio": {
+      "inputs": 2,
+      "outputs": 2
+     },
+     "required_features": [],
+     "ports_hash": "0291bcfbb9ef8c779ba4735e0cf1163d2a3ea324fc679860a075e26a8455d3cf",
+     "controls": [
+      {
+       "index": 4,
+       "symbol": "treble",
+       "name": "Treble",
+       "min": -12,
+       "max": 12,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 5,
+       "symbol": "mid",
+       "name": "Mid",
+       "min": -12,
+       "max": 12,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 6,
+       "symbol": "bass",
+       "name": "Bass",
+       "min": -12,
+       "max": 12,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 7,
+       "symbol": "lowpass",
+       "name": "Lowpass",
+       "min": 1,
+       "max": 16,
+       "default": 16,
+       "unit": "khz"
+      },
+      {
+       "index": 8,
+       "symbol": "trebFrq",
+       "name": "TrebFrq",
+       "min": 1,
+       "max": 16,
+       "default": 3.4,
+       "unit": "khz"
+      },
+      {
+       "index": 9,
+       "symbol": "bassFrq",
+       "name": "BassFrq",
+       "min": 30,
+       "max": 1600,
+       "default": 281.2,
+       "unit": "hz"
+      },
+      {
+       "index": 10,
+       "symbol": "hipass",
+       "name": "Hipass",
+       "min": 30,
+       "max": 1600,
+       "default": 30,
+       "unit": "coef"
+      },
+      {
+       "index": 11,
+       "symbol": "outGain",
+       "name": "OutGain",
+       "min": -18,
+       "max": 18,
+       "default": 0,
+       "unit": "db"
+      }
+     ],
+     "media": {
+      "picture": {
+       "url": "https://raw.githubusercontent.com/Siryu6/openrig-catalog/main/media/airwindows-logo.png",
+       "sha256": "3dce70fa2f72d9b888b2041db46dc6dce90677003aa09007fbb2b90574a7a537",
+       "w": 512,
+       "h": 512,
+       "source": "https://github.com/airwindows/airwindows/blob/b2b3533beb4fe1940dee3f0c13e4ccf2e775c137/clipper.svg",
+       "license": "MIT",
+       "credit": "Airwindows (Chris Johnson)"
+      }
+     }
     }
    ]
   },
@@ -524,6 +635,282 @@
       }
      ],
      "media": {}
+    },
+    {
+     "id": "caps-eq4p",
+     "uri": "http://moddevices.com/plugins/caps/Eq4p",
+     "bundle": "mod-caps-Eq4p.lv2",
+     "name": "Eq4p",
+     "author": "Tim Goetze (CAPS)",
+     "license": "GPL-3.0-or-later",
+     "family": "Filter",
+     "subcategory": "Parametric EQ",
+     "kind": "pedal",
+     "tags": [
+      "four-band"
+     ],
+     "inspired_by": "",
+     "summary": "Four-band parametric EQ with shelf and band modes.",
+     "description": "Four filters in series, each switchable between low shelf, band, high shelf and other modes, with frequency, bandwidth and gain.",
+     "classes": [
+      "EQPlugin"
+     ],
+     "audio": {
+      "inputs": 1,
+      "outputs": 1
+     },
+     "required_features": [],
+     "ports_hash": "f4a3a0ef3424209f0b2bd85df0a6407a8c196662596221f28c493dda5ce49a62",
+     "controls": [
+      {
+       "index": 0,
+       "symbol": "a_mode",
+       "name": "A: Mode",
+       "min": -1,
+       "max": 2,
+       "default": 0,
+       "properties": [
+        "enumeration",
+        "integer"
+       ],
+       "scale_points": [
+        {
+         "value": -1,
+         "label": "Off"
+        },
+        {
+         "value": 0,
+         "label": "Low-Shelve"
+        },
+        {
+         "value": 1,
+         "label": "Band"
+        },
+        {
+         "value": 2,
+         "label": "High-Shelve"
+        }
+       ]
+      },
+      {
+       "index": 1,
+       "symbol": "a_freq",
+       "name": "A: Frequency",
+       "min": 20,
+       "max": 14000,
+       "default": 102.87,
+       "unit": "hz",
+       "properties": [
+        "logarithmic"
+       ]
+      },
+      {
+       "index": 2,
+       "symbol": "a_q",
+       "name": "A: Bandwidth",
+       "min": 0,
+       "max": 1,
+       "default": 0.25
+      },
+      {
+       "index": 3,
+       "symbol": "a_gain",
+       "name": "A: Gain",
+       "min": -48,
+       "max": 24,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 4,
+       "symbol": "b_mode",
+       "name": "B: Mode",
+       "min": -1,
+       "max": 2,
+       "default": 1,
+       "properties": [
+        "enumeration",
+        "integer"
+       ],
+       "scale_points": [
+        {
+         "value": -1,
+         "label": "Off"
+        },
+        {
+         "value": 0,
+         "label": "Low-Shelve"
+        },
+        {
+         "value": 1,
+         "label": "Band"
+        },
+        {
+         "value": 2,
+         "label": "High-Shelve"
+        }
+       ]
+      },
+      {
+       "index": 5,
+       "symbol": "b_freq",
+       "name": "B: Frequency",
+       "min": 20,
+       "max": 14000,
+       "default": 529.15,
+       "unit": "hz",
+       "properties": [
+        "logarithmic"
+       ]
+      },
+      {
+       "index": 6,
+       "symbol": "b_q",
+       "name": "B: Bandwidth",
+       "min": 0,
+       "max": 1,
+       "default": 0.25
+      },
+      {
+       "index": 7,
+       "symbol": "b_gain",
+       "name": "B: Gain",
+       "min": -48,
+       "max": 24,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 8,
+       "symbol": "c_mode",
+       "name": "C: Mode",
+       "min": -1,
+       "max": 2,
+       "default": 1,
+       "properties": [
+        "enumeration",
+        "integer"
+       ],
+       "scale_points": [
+        {
+         "value": -1,
+         "label": "Off"
+        },
+        {
+         "value": 0,
+         "label": "Low-Shelve"
+        },
+        {
+         "value": 1,
+         "label": "Band"
+        },
+        {
+         "value": 2,
+         "label": "High-Shelve"
+        }
+       ]
+      },
+      {
+       "index": 9,
+       "symbol": "c_freq",
+       "name": "C: Frequency",
+       "min": 20,
+       "max": 14000,
+       "default": 1080,
+       "unit": "hz",
+       "properties": [
+        "logarithmic"
+       ]
+      },
+      {
+       "index": 10,
+       "symbol": "c_q",
+       "name": "C: Bandwidth",
+       "min": 0,
+       "max": 1,
+       "default": 0.25
+      },
+      {
+       "index": 11,
+       "symbol": "c_gain",
+       "name": "C: Gain",
+       "min": -48,
+       "max": 24,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 12,
+       "symbol": "d_mode",
+       "name": "D: Mode",
+       "min": -1,
+       "max": 2,
+       "default": 2,
+       "properties": [
+        "enumeration",
+        "integer"
+       ],
+       "scale_points": [
+        {
+         "value": -1,
+         "label": "Off"
+        },
+        {
+         "value": 0,
+         "label": "Low-Shelve"
+        },
+        {
+         "value": 1,
+         "label": "Band"
+        },
+        {
+         "value": 2,
+         "label": "High-Shelve"
+        }
+       ]
+      },
+      {
+       "index": 13,
+       "symbol": "d_freq",
+       "name": "D: Frequency",
+       "min": 20,
+       "max": 14000,
+       "default": 2721.78,
+       "unit": "hz",
+       "properties": [
+        "logarithmic"
+       ]
+      },
+      {
+       "index": 14,
+       "symbol": "d_q",
+       "name": "D: Bandwidth",
+       "min": 0,
+       "max": 1,
+       "default": 0.25
+      },
+      {
+       "index": 15,
+       "symbol": "d_gain",
+       "name": "D: Gain",
+       "min": -48,
+       "max": 24,
+       "default": 0,
+       "unit": "db"
+      }
+     ],
+     "media": {
+      "picture": {
+       "url": "https://raw.githubusercontent.com/Siryu6/openrig-catalog/main/media/caps-eq4p.png",
+       "sha256": "50bfb59a7fb3a82382bb53994e6cdcbe6ff142915e178aa69297911349b054d4",
+       "w": 261,
+       "h": 430,
+       "source": "https://github.com/moddevices/caps-lv2/blob/5d52a0c6e8863c058c2aab2dea9f901a90d96eb9/plugins/mod-caps-Eq4p.lv2/modgui/screenshot-c-eq4p-4-band-parametric-equaliser.png",
+       "license": "GPL-3.0-or-later",
+       "credit": "MOD Devices",
+       "block_face": true
+      }
+     }
     }
    ]
   },
@@ -2102,6 +2489,299 @@
       }
      ],
      "media": {}
+    }
+   ]
+  },
+  {
+   "id": "fomp",
+   "name": "Fomp.lv2",
+   "version": "1.2.4",
+   "license": "GPL-2.0-or-later",
+   "homepage": "https://drobilla.net/software/fomp.html",
+   "origin": "openrig-build",
+   "source": {
+    "url": "https://download.drobilla.net/fomp-1.2.4.tar.xz",
+    "sha256": "43805c9708442d8e56a62b65be1ad8991ca3c90636740d7722455506078ca779"
+   },
+   "artifacts": {
+    "aarch64": {
+     "url": "https://github.com/Siryu6/openrig-catalog/releases/download/fomp-1.2.4/fomp-1.2.4-aarch64.tar.xz",
+     "sha256": "011ef5ddd12d75d3eac8f5db9db4869e0b1c86c758b7ba89a4428ce7c810a95c",
+     "size": 36604,
+     "format": "tar.xz",
+     "root": "fomp-1.2.4"
+    },
+    "x86_64": {
+     "url": "https://github.com/Siryu6/openrig-catalog/releases/download/fomp-1.2.4/fomp-1.2.4-x86_64.tar.xz",
+     "sha256": "7cbbe37afc9092b75f702a65836132c2e7167ef00ff9c5c5dd6c3e9aca513ba4",
+     "size": 39436,
+     "format": "tar.xz",
+     "root": "fomp-1.2.4"
+    }
+   },
+   "plugins": [
+    {
+     "id": "fomp-moogladder",
+     "uri": "http://drobilla.net/plugins/fomp/mvclpf4",
+     "bundle": "fomp.lv2",
+     "name": "Moog Low-Pass Filter 4",
+     "author": "Fons Adriaensen (fomp)",
+     "license": "GPL-2.0-or-later",
+     "family": "Filter",
+     "subcategory": "Filter",
+     "kind": "pedal",
+     "tags": [
+      "resonant",
+      "synth",
+      "ladder"
+     ],
+     "inspired_by": "",
+     "summary": "Resonant ladder low-pass filter with selectable slope.",
+     "description": "A low-pass filter modelled on the classic transistor ladder, with resonance and a choice of 6 to 24 dB per octave. Dark, synth-like tones from a guitar.",
+     "classes": [
+      "LowpassPlugin"
+     ],
+     "audio": {
+      "inputs": 1,
+      "outputs": 1
+     },
+     "required_features": [],
+     "ports_hash": "2a8ed4d2575e7d08ec52edc1adcfe5903de0bdefda9917e6f681bf8ce8c7330b",
+     "controls": [
+      {
+       "index": 5,
+       "symbol": "in_gain",
+       "name": "Input gain",
+       "min": -60,
+       "max": 10,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 6,
+       "symbol": "freq",
+       "name": "Frequency",
+       "min": 3.1e-05,
+       "max": 0.5,
+       "default": 440,
+       "unit": "hz",
+       "properties": [
+        "logarithmic",
+        "sample_rate"
+       ]
+      },
+      {
+       "index": 7,
+       "symbol": "exp_fm_gain",
+       "name": "Exp FM gain",
+       "min": 0,
+       "max": 10,
+       "default": 1
+      },
+      {
+       "index": 8,
+       "symbol": "res",
+       "name": "Resonance",
+       "min": 0,
+       "max": 1,
+       "default": 0.25
+      },
+      {
+       "index": 9,
+       "symbol": "res_gain",
+       "name": "Resonance gain",
+       "min": 0,
+       "max": 1,
+       "default": 1
+      },
+      {
+       "index": 10,
+       "symbol": "poles",
+       "name": "Filter poles",
+       "min": 0,
+       "max": 4,
+       "default": 0,
+       "properties": [
+        "integer"
+       ]
+      },
+      {
+       "index": 11,
+       "symbol": "out_gain",
+       "name": "Output gain",
+       "min": -15,
+       "max": 15,
+       "default": 0,
+       "unit": "db"
+      }
+     ],
+     "media": {
+      "picture": {
+       "url": "https://raw.githubusercontent.com/Siryu6/openrig-catalog/main/media/fomp-moogladder.png",
+       "sha256": "474dfeb557893b265c59bef7cb76c9627817aa4a0496b0e61b9459449382d1d7",
+       "w": 360,
+       "h": 430,
+       "source": "https://github.com/moddevices/mod-lv2-data/blob/bb1dc60e22d38ea4eb75352bba943ec15ce1d916/plugins-fixed/fomp.lv2/modgui/screenshot-moog-low-pass-filter-4.png",
+       "license": "GPL-2.0-or-later",
+       "credit": "MOD Devices",
+       "block_face": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "openrig-fx",
+   "name": "OpenRig FX",
+   "version": "0.1.0",
+   "license": "GPL-3.0-or-later",
+   "homepage": "https://openrig.eu/fx",
+   "origin": "upstream",
+   "source": {
+    "url": "https://github.com/Siryu6/openrig-fx/archive/refs/tags/v0.1.0.tar.gz",
+    "sha256": null
+   },
+   "artifacts": {
+    "aarch64": {
+     "url": "https://github.com/Siryu6/openrig-fx/releases/download/v0.1.0/openrig-fx-0.1.0-aarch64.tar.gz",
+     "sha256": "4a6323291f4acbd2e17c1cfe20991e951f75754075c4eda0f79ef27b5c7a6643",
+     "size": 2022788,
+     "format": "tar.gz",
+     "root": "openrig-fx-0.1.0-aarch64"
+    },
+    "x86_64": {
+     "url": "https://github.com/Siryu6/openrig-fx/releases/download/v0.1.0/openrig-fx-0.1.0-x86_64.tar.gz",
+     "sha256": "2a2de3c147afa03a6467112197c84131d031e6cb5db0429073291f75f8b959b0",
+     "size": 2152975,
+     "format": "tar.gz",
+     "root": "openrig-fx-0.1.0-x86_64"
+    }
+   },
+   "plugins": [
+    {
+     "id": "orfx-graphic-eq",
+     "uri": "https://openrig.eu/plugins/graphic-eq",
+     "bundle": "or-eq.lv2",
+     "name": "OR Graphic EQ",
+     "author": "OpenRig FX contributors",
+     "license": "GPL-3.0-or-later",
+     "family": "Filter",
+     "subcategory": "Graphic EQ",
+     "kind": "pedal",
+     "tags": [
+      "zero-latency",
+      "curve"
+     ],
+     "inspired_by": "",
+     "summary": "Seven guitar bands from 100 Hz to 6.4 kHz, one per octave.",
+     "description": "A graphic EQ voiced for guitar: seven bands an octave apart from 100 Hz to 6.4 kHz, and an output level. Zero latency, transparent when flat, drawn as a curve in OpenRig.",
+     "classes": [
+      "EQPlugin"
+     ],
+     "audio": {
+      "inputs": 1,
+      "outputs": 1
+     },
+     "required_features": [],
+     "ports_hash": "703804117d80d6eed00ccfa76843c73a2eba0ebf71d3c6bd50e32969970d90cc",
+     "controls": [
+      {
+       "index": 2,
+       "symbol": "g100",
+       "name": "100 Hz",
+       "min": -15,
+       "max": 15,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 3,
+       "symbol": "g200",
+       "name": "200 Hz",
+       "min": -15,
+       "max": 15,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 4,
+       "symbol": "g400",
+       "name": "400 Hz",
+       "min": -15,
+       "max": 15,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 5,
+       "symbol": "g800",
+       "name": "800 Hz",
+       "min": -15,
+       "max": 15,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 6,
+       "symbol": "g1600",
+       "name": "1.6 kHz",
+       "min": -15,
+       "max": 15,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 7,
+       "symbol": "g3200",
+       "name": "3.2 kHz",
+       "min": -15,
+       "max": 15,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 8,
+       "symbol": "g6400",
+       "name": "6.4 kHz",
+       "min": -15,
+       "max": 15,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 9,
+       "symbol": "level",
+       "name": "Level",
+       "min": -15,
+       "max": 15,
+       "default": 0,
+       "unit": "db"
+      },
+      {
+       "index": 10,
+       "symbol": "enabled",
+       "name": "Enabled",
+       "min": 0,
+       "max": 1,
+       "default": 1,
+       "properties": [
+        "integer",
+        "toggled"
+       ],
+       "designation": "enabled"
+      }
+     ],
+     "media": {
+      "picture": {
+       "url": "https://raw.githubusercontent.com/Siryu6/openrig-catalog/main/media/openrig-icon.png",
+       "sha256": "b0f98a54f3cbbb9090de233afed2d46b4852946790f2ff5b3b52978764ebb1b6",
+       "w": 512,
+       "h": 512,
+       "source": "https://github.com/Siryu6/OpenRig/blob/f0fb1639d5424825a673a7d1a630104eaf7cbf76/brand/png/icon-dark-512.png",
+       "license": "GPL-3.0-or-later",
+       "credit": "OpenRig"
+      }
+     }
     }
    ]
   }

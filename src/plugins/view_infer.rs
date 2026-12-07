@@ -133,9 +133,25 @@ fn shape_of(words: &[String]) -> Option<Shape> {
         Some(Shape::Highpass)
     } else if has(&["lowpass", "lopass", "lp", "lpf", "highcut", "hicut", "hc"]) {
         Some(Shape::Lowpass)
-    } else if has(&["lowshelf", "loshelf", "ls", "lsh", "lowshelving"]) {
+    } else if has(&[
+        "lowshelf",
+        "loshelf",
+        "lowshelve",
+        "loshelve",
+        "ls",
+        "lsh",
+        "lowshelving",
+    ]) {
         Some(Shape::Lowshelf)
-    } else if has(&["highshelf", "hishelf", "hs", "hsh", "highshelving"]) {
+    } else if has(&[
+        "highshelf",
+        "hishelf",
+        "highshelve",
+        "hishelve",
+        "hs",
+        "hsh",
+        "highshelving",
+    ]) {
         Some(Shape::Highshelf)
     } else if has(&["notch", "bandstop", "bandreject"]) {
         Some(Shape::Notch)
@@ -163,7 +179,8 @@ fn shape_choices(port: &PortInfo) -> Option<Vec<(f32, Option<Shape>)>> {
             if has_any(&w, &["off", "none", "bypass"]) {
                 return Some((*value, None));
             }
-            let shape = shape_of(&w)?;
+            // CAPS calls its bell "Band"
+            let shape = shape_of(&w).or_else(|| (w == ["band"]).then_some(Shape::Peak))?;
             shapes += 1;
             Some((*value, Some(shape)))
         })
@@ -226,11 +243,20 @@ struct Parts {
 
 /// Frequency a band's name gives, for a graphic EQ ("125", "1 kHz", "2k")
 fn fixed_freq(words: &[String]) -> Option<f32> {
-    let number: f32 = words.first()?.parse().ok()?;
-    let kilo = words.iter().skip(1).any(|w| w == "k" || w == "khz");
-    let rest_ok = words
+    // "1.6 kHz" comes as 1, 6, k, hz: the point split the number
+    let digits = words
         .iter()
-        .skip(1)
+        .take_while(|w| w.chars().all(|c| c.is_ascii_digit()))
+        .count();
+    let number: f32 = match words.get(..digits)? {
+        [int] => int.parse().ok()?,
+        [int, fraction] => format!("{int}.{fraction}").parse().ok()?,
+        _ => return None,
+    };
+    let unit = words.get(digits..).unwrap_or_default();
+    let kilo = unit.iter().any(|w| w == "k" || w == "khz");
+    let rest_ok = unit
+        .iter()
         .all(|w| ["k", "khz", "hz"].contains(&w.as_str()));
     let f = if kilo { number * 1000.0 } else { number };
     (rest_ok && (16.0..=22_000.0).contains(&f)).then_some(f)
@@ -297,6 +323,14 @@ pub fn eq(info: &PluginInfo) -> Option<Display> {
         }
     }
 
+    // A band gain the curve cannot place (Airwindows EQ's bass, mid and
+    // treble have no frequency) would be drawn as missing: no EQ curve then
+    if parts
+        .iter()
+        .any(|p| p.gain.is_some() && p.freq.is_none() && fixed_freq(&p.words).is_none())
+    {
+        return None;
+    }
     let bands: Vec<Band> = parts
         .into_iter()
         .filter_map(|p| {
@@ -320,14 +354,18 @@ pub fn eq(info: &PluginInfo) -> Option<Display> {
             {
                 return None;
             }
-            let shelf = matches!(shape, Shape::Lowshelf | Shape::Highshelf);
+            // A bandwidth is in octaves on a bell, a slope on a shelf: a
+            // band with a shape list has both
             let (q_unit, q_map) = match p.q.as_ref().map(|q| q.1) {
-                Some(QWord::Bandwidth) if shelf => (QUnit::Slope, Vec::new()),
                 Some(QWord::Bandwidth) => (QUnit::Octaves, Vec::new()),
                 Some(QWord::Slope) => (QUnit::Slope, Vec::new()),
                 // A resonance from no bump (0) to a peak at the cutoff (1)
                 Some(QWord::Resonance) => (QUnit::Q, vec![(0.0, 0.5), (0.7, 0.707), (1.0, 1.0)]),
                 Some(QWord::Q) | None => (QUnit::Q, Vec::new()),
+            };
+            let shelf_q_unit = match p.q.as_ref().map(|q| q.1) {
+                Some(QWord::Bandwidth) => QUnit::Slope,
+                _ => q_unit,
             };
             Some(Band {
                 shape,
@@ -338,6 +376,7 @@ pub fn eq(info: &PluginInfo) -> Option<Display> {
                 gain: p.gain,
                 q: p.q.map(|q| Value::Control(q.0)),
                 q_unit,
+                shelf_q_unit,
                 q_map,
             })
         })
@@ -1129,7 +1168,7 @@ mod tests {
             ),
             (Some("freq1"), Some("gain1"), Some("sec1"), QUnit::Octaves)
         );
-        assert_eq!(eq.bands[2].q_unit, QUnit::Slope);
+        assert_eq!(eq.bands[2].shelf_q_unit, QUnit::Slope);
     }
 
     #[test]
@@ -1189,12 +1228,72 @@ mod tests {
     }
 
     #[test]
-    fn other_plugins_get_no_eq() {
-        for e in catalog::entries() {
-            if e.id != "x42-fil4" {
-                assert!(eq(&e.info).is_none(), "{} read as an EQ", e.id);
-            }
-        }
+    fn only_eqs_the_curve_can_draw_whole_get_one() {
+        let mut eqs: Vec<&str> = catalog::entries()
+            .iter()
+            .filter(|e| eq(&e.info).is_some())
+            .map(|e| e.id.as_str())
+            .collect();
+        eqs.sort_unstable();
+        // Airwindows EQ is an EQ, but its bass, mid and treble have no
+        // frequency to place them at: its measured response shows instead
+        assert_eq!(eqs, ["caps-eq4p", "orfx-graphic-eq", "x42-fil4"]);
+        let find = |id: &str| &catalog::entries().iter().find(|e| e.id == id).unwrap().info;
+        assert!(matches!(
+            infer(find("airwindows-eq")),
+            Some(PluginView::Scope(_))
+        ));
+    }
+
+    #[test]
+    fn a_cutoff_given_in_fractions_of_the_sample_rate_gets_its_handle() {
+        let find = |id: &str| &catalog::entries().iter().find(|e| e.id == id).unwrap().info;
+        let ladder = find("fomp-moogladder");
+        let freq = ladder
+            .control_inputs()
+            .find(|p| p.symbol == "freq")
+            .unwrap();
+        assert_eq!((freq.max, freq.default), (24_000.0, 440.0));
+        let Some(PluginView::Scope(scope)) = infer(ladder) else {
+            panic!("no scope for the ladder");
+        };
+        assert_eq!(scope.cutoff().map(|c| c.frequency.as_str()), Some("freq"));
+    }
+
+    #[test]
+    fn band_names_with_a_decimal_frequency_are_placed() {
+        let find = |id: &str| &catalog::entries().iter().find(|e| e.id == id).unwrap().info;
+        let graphic = eq(find("orfx-graphic-eq")).expect("OR Graphic EQ");
+        let freqs: Vec<f32> = graphic
+            .bands
+            .iter()
+            .map(|b| match b.freq {
+                Value::Fixed(f) => f,
+                Value::Control(_) => 0.0,
+            })
+            .collect();
+        assert_eq!(freqs, [100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0, 6400.0]);
+    }
+
+    #[test]
+    fn a_band_mode_list_gives_the_shape_and_its_bandwidth_unit() {
+        let find = |id: &str| &catalog::entries().iter().find(|e| e.id == id).unwrap().info;
+        let eq4p = eq(find("caps-eq4p")).expect("CAPS Eq4p");
+        let a = &eq4p.bands[0];
+        let at = |mode: f32| a.state(&move |s: &str| (s == "a_mode").then_some(mode));
+        assert_eq!(
+            (at(0.0).shape, at(0.0).q_unit),
+            (Shape::Lowshelf, QUnit::Slope)
+        );
+        assert_eq!(
+            (at(1.0).shape, at(1.0).q_unit),
+            (Shape::Peak, QUnit::Octaves)
+        );
+        assert_eq!(
+            (at(2.0).shape, at(2.0).q_unit),
+            (Shape::Highshelf, QUnit::Slope)
+        );
+        assert!(!at(-1.0).on);
     }
 
     #[test]
@@ -1935,7 +2034,9 @@ mod tests {
     mod catalog {
         use std::sync::OnceLock;
 
-        use crate::plugins::scanner::{PluginCategory, PluginInfo, PortInfo, PortType};
+        use crate::plugins::scanner::{
+            control_range, PluginCategory, PluginInfo, PortInfo, PortType, NOMINAL_SAMPLE_RATE,
+        };
 
         #[derive(serde::Deserialize)]
         struct Index {
@@ -2023,8 +2124,13 @@ mod tests {
                 })
                 .collect();
             for c in &p.controls {
-                let (min, max) = (c.min.unwrap_or(0.0), c.max.unwrap_or(1.0));
                 let has = |prop: &str| c.properties.iter().any(|p| p == prop);
+                let (min, max, default) = control_range(
+                    c.min,
+                    c.max,
+                    c.default,
+                    has("sample_rate").then_some(NOMINAL_SAMPLE_RATE),
+                );
                 ports.push(PortInfo {
                     index: ports.len(),
                     name: c.name.clone(),
@@ -2032,7 +2138,7 @@ mod tests {
                     port_type: PortType::ControlInput,
                     min,
                     max,
-                    default: c.default.unwrap_or(min).clamp(min.min(max), max.max(min)),
+                    default,
                     toggled: has("toggled"),
                     integer: has("integer"),
                     enumeration: has("enumeration"),

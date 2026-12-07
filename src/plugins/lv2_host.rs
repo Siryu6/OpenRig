@@ -2,11 +2,12 @@ use crate::sync::{MutexExt, RwLockExt};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tracing::{info, warn};
 
 use super::instance::PluginInstance;
-use super::scanner::{PluginInfo, PluginScanner};
+use super::scanner::{PluginInfo, PluginScanner, NOMINAL_SAMPLE_RATE};
 use super::view_infer::{self, PluginView};
 
 /// LV2 host: owns the lilv world, the plugin catalogue, and instantiates plugins.
@@ -19,6 +20,9 @@ pub struct Lv2Host {
     retired: Mutex<Vec<Arc<Catalogue>>>,
     /// LV2 path scanned instead of the default one (`LV2_PATH`), for tests
     path: Option<String>,
+    /// Sample rate the controls given in fractions of it (lv2:sampleRate)
+    /// are read at, as f32 bits: the engine's once it runs
+    sample_rate: AtomicU32,
 }
 
 /// The plugins found by one scan, and the lilv world they come from
@@ -42,7 +46,7 @@ impl std::ops::Deref for Catalogue {
 impl Catalogue {
     /// Discover installed LV2 plugins. Falls back to the demo catalogue when
     /// none is usable, so the UI still works on a development machine.
-    fn scan(path: Option<&str>) -> Self {
+    fn scan(path: Option<&str>, sample_rate: f32) -> Self {
         #[cfg(feature = "lv2")]
         {
             let world = match path {
@@ -53,7 +57,7 @@ impl Catalogue {
                     world
                 }
             };
-            let plugins = discovery::scan(&world);
+            let plugins = discovery::scan(&world, sample_rate);
             if !plugins.is_empty() {
                 info!(plugins = plugins.len(), "LV2 host ready");
                 return Self {
@@ -69,7 +73,7 @@ impl Catalogue {
 
         #[cfg(not(feature = "lv2"))]
         {
-            let _ = path;
+            let _ = (path, sample_rate);
             warn!("Built without the `lv2` feature, using demo plugins");
         }
 
@@ -103,7 +107,7 @@ impl Catalogue {
 impl Lv2Host {
     pub fn new() -> Result<Self> {
         info!("Initializing LV2 host");
-        Ok(Self::with(Catalogue::scan(None), None))
+        Ok(Self::with(Catalogue::scan(None, NOMINAL_SAMPLE_RATE), None))
     }
 
     /// Host with the demo catalogue only (no LV2 world)
@@ -116,6 +120,7 @@ impl Lv2Host {
             current: RwLock::new(Arc::new(catalogue)),
             retired: Mutex::new(Vec::new()),
             path,
+            sample_rate: AtomicU32::new(NOMINAL_SAMPLE_RATE.to_bits()),
         }
     }
 
@@ -139,11 +144,28 @@ impl Lv2Host {
     /// the audio thread.
     pub fn rescan(&self) -> usize {
         info!("Rescanning LV2 plugins");
-        let fresh = Arc::new(Catalogue::scan(self.path.as_deref()));
+        let fresh = Arc::new(Catalogue::scan(self.path.as_deref(), self.sample_rate()));
         let count = fresh.plugins().len();
         let old = std::mem::replace(&mut *self.current.write_locked(), fresh);
         self.retired.locked().push(old);
         count
+    }
+
+    /// Sample rate the plugins were scanned at
+    pub fn sample_rate(&self) -> f32 {
+        f32::from_bits(self.sample_rate.load(Ordering::Relaxed))
+    }
+
+    /// Set the engine's sample rate. The ranges of controls given in
+    /// fractions of it (lv2:sampleRate) depend on it, so a rate other than
+    /// the one scanned at scans again. Not real-time safe.
+    pub fn set_sample_rate(&self, rate: f32) {
+        if !rate.is_finite() || rate <= 0.0 {
+            return;
+        }
+        if self.sample_rate.swap(rate.to_bits(), Ordering::Relaxed) != rate.to_bits() {
+            self.rescan();
+        }
     }
 
     /// The plugins of the latest scan
@@ -230,7 +252,7 @@ impl Lv2Host {
 #[cfg(feature = "lv2")]
 pub fn host_from_path(path: &str) -> Lv2Host {
     let world = world_on(path);
-    let plugins = discovery::scan(&world);
+    let plugins = discovery::scan(&world, NOMINAL_SAMPLE_RATE);
     Lv2Host::with(
         Catalogue {
             scanner: PluginScanner::from_plugins(plugins),
@@ -289,7 +311,8 @@ mod discovery {
     use super::super::faceplate::{self, Terms};
     use super::super::lv2_features::SUPPORTED_FEATURES;
     use super::super::scanner::{
-        FactoryPreset, FileParam, PluginCategory, PluginInfo, PortInfo, PortType, Stream,
+        control_range, FactoryPreset, FileParam, PluginCategory, PluginInfo, PortInfo, PortType,
+        Stream,
     };
     use lilv::node::Node;
     use lilv::World;
@@ -505,7 +528,7 @@ mod discovery {
         }
     }
 
-    pub fn scan(world: &World) -> Vec<PluginInfo> {
+    pub fn scan(world: &World, sample_rate: f32) -> Vec<PluginInfo> {
         let uri = |s: &str| world.new_uri(s);
         let audio = uri(&format!("{LV2}AudioPort"));
         let control = uri(&format!("{LV2}ControlPort"));
@@ -517,6 +540,7 @@ mod discovery {
         let enumeration = uri(&format!("{LV2}enumeration"));
         let optional = uri(&format!("{LV2}connectionOptional"));
         let logarithmic = uri("http://lv2plug.in/ns/ext/port-props#logarithmic");
+        let rate_relative = uri(&format!("{LV2}sampleRate"));
         let unit = uri("http://lv2plug.in/ns/extensions/units#unit");
         let designation = uri(&format!("{LV2}designation"));
         let bpm = uri("http://lv2plug.in/ns/ext/time#beatsPerMinute");
@@ -593,12 +617,12 @@ mod discovery {
                 let range = port.range();
                 let finite =
                     |n: &Option<Node>| n.as_ref().and_then(number).filter(|v| v.is_finite());
-                let (a, b) = (
-                    finite(&range.minimum).unwrap_or(0.0),
-                    finite(&range.maximum).unwrap_or(1.0),
+                let (min, max, default) = control_range(
+                    finite(&range.minimum),
+                    finite(&range.maximum),
+                    finite(&range.default),
+                    port.has_property(&rate_relative).then_some(sample_rate),
                 );
-                let (min, max) = (a.min(b), a.max(b));
-                let default = finite(&range.default).unwrap_or(min).min(max).max(min);
                 // By value: RDF has no order, lilv gives them as stored
                 let mut scale_points: Vec<(String, f32)> = port
                     .scale_points()

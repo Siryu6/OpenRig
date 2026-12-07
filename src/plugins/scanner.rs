@@ -17,6 +17,33 @@ pub enum PortType {
     CVOutput,
 }
 
+/// Sample rate plugin ranges are read at until the engine gives its own
+pub const NOMINAL_SAMPLE_RATE: f32 = 48_000.0;
+
+/// A control's (min, max, default) from what the plugin states, made sane:
+/// missing bounds are 0 and 1, reversed ones swapped, the default kept
+/// inside. With `sample_rate`, the bounds were given in fractions of it
+/// (lv2:sampleRate) and come out in Hz. Hosts scale only the bounds: a
+/// default outside the fraction range (Fomp's ladder cutoff says 440) is
+/// already in Hz.
+pub fn control_range(
+    min: Option<f32>,
+    max: Option<f32>,
+    default: Option<f32>,
+    sample_rate: Option<f32>,
+) -> (f32, f32, f32) {
+    let (a, b) = (min.unwrap_or(0.0), max.unwrap_or(1.0));
+    let (mut min, mut max) = (a.min(b), a.max(b));
+    let mut default = default.unwrap_or(min);
+    if let Some(rate) = sample_rate {
+        if (min..=max).contains(&default) {
+            default *= rate;
+        }
+        (min, max) = (min * rate, max * rate);
+    }
+    (min, max, default.clamp(min, max))
+}
+
 /// Port information
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PortInfo {
@@ -1054,6 +1081,25 @@ fn demo_plugins() -> Vec<PluginInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranges_in_fractions_of_the_sample_rate_come_out_in_hz() {
+        // Fomp's ladder: bounds in fractions, the default already in Hz
+        let (min, max, default) =
+            control_range(Some(3.1e-5), Some(0.5), Some(440.0), Some(48_000.0));
+        assert!((min - 1.488).abs() < 1e-3 && max == 24_000.0 && default == 440.0);
+        // A default inside the fraction range is a fraction too
+        assert_eq!(
+            control_range(Some(0.0), Some(0.5), Some(0.25), Some(44_100.0)),
+            (0.0, 22_050.0, 11_025.0)
+        );
+        // Plain ranges are only made sane
+        assert_eq!(
+            control_range(Some(5.0), Some(1.0), Some(9.0), None),
+            (1.0, 5.0, 5.0)
+        );
+        assert_eq!(control_range(None, None, None, None), (0.0, 1.0, 0.0));
+    }
 
     #[test]
     fn tempo_ports_get_a_beat_in_their_own_unit() {

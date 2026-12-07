@@ -77,7 +77,9 @@ impl JackClientBuilder {
             "JACK client created"
         );
 
-        // Tuner and looper depend on the server's sample rate
+        // Tuner, looper and the ranges of some plugin controls depend on
+        // the server's sample rate
+        host.set_sample_rate(sample_rate);
         *tuner.locked() = Tuner::new(sample_rate);
         {
             let mut looper = looper.locked();
