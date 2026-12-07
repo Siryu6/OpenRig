@@ -65,4 +65,13 @@ define PEDALBOARD_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/bin/pedalboard-bench
 endef
 
+# OpenRig FX, bundled with the app (os/openrig-fx.sh, version pinned in
+# os/openrig-fx.lock): in lib/pedalboard/lv2 of its prefix, where it finds
+# them, and in app updates (board/common/make-bundle.sh)
+define PEDALBOARD_INSTALL_OPENRIG_FX
+	$(BR2_EXTERNAL_PEDALBOARD_PATH)/openrig-fx.sh $(BR2_ARCH) \
+		$(TARGET_DIR)/usr/lib/pedalboard/lv2 $(DL_DIR)/openrig-fx
+endef
+PEDALBOARD_POST_INSTALL_TARGET_HOOKS += PEDALBOARD_INSTALL_OPENRIG_FX
+
 $(eval $(cargo-package))

@@ -183,7 +183,9 @@ fn export_date(created: &str) -> Option<String> {
 
 /// The plugins of the store catalog: the kept index, else a fresh one.
 /// Not on the UI thread (may download).
-fn catalog() -> Vec<CatalogPlugin> {
+fn catalog(state: &AppState) -> Vec<CatalogPlugin> {
+    #[cfg(not(feature = "store"))]
+    let _ = state;
     #[cfg(feature = "store")]
     {
         let store = pedalboard::store::Store::new(&data_dir());
@@ -198,7 +200,7 @@ fn catalog() -> Vec<CatalogPlugin> {
             }
         });
         if let Some(index) = index {
-            return rigs::catalog_plugins(&index, &store.installed());
+            return rigs::catalog_plugins(&index, &store.installed(), state.lv2_host.bundled());
         }
     }
     Vec::new()
@@ -212,7 +214,7 @@ pub(crate) fn export_preset(
     author: String,
     options: export::Options,
 ) -> anyhow::Result<export::Exported> {
-    let catalog = catalog();
+    let catalog = catalog(state);
     let scanner = state.lv2_host.scanner();
     let plugin = |uri: &str| scanner.find_by_uri(uri);
     let models_dir = state.models_dir();
@@ -329,7 +331,7 @@ pub(crate) fn open_rig(app: &App, state: &Arc<AppState>, rig: Rig, install_now: 
     rigs.set_plan_open(true);
     let st = state.clone();
     let work = move |_: &Weak<App>| {
-        let catalog = catalog();
+        let catalog = catalog(&st);
         let scanner = st.lv2_host.scanner();
         let installed = |uri: &str| scanner.find_by_uri(uri).is_some();
         let models_dir = st.models_dir();

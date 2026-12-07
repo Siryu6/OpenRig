@@ -354,9 +354,11 @@ export struct CatalogItem {
     official: bool,         // the author's own build, else built by OpenRig
     size: string,           // download size, "410 KB" ("" not built for this machine)
     controls: int,          // control ports of the plugin
-    // "available" | "installed" | "update" | "manual" (copied by hand)
-    // | "unavailable" | "installing" | "removing"
+    // "available" | "installed" | "update" | "builtin" (shipped with the
+    // app, up to date) | "manual" (copied by hand) | "unavailable"
+    // | "installing" | "removing"
     state: string,
+    built-in: bool,         // shipped with the app: never removed
     note: string,           // why it is unavailable, or what went wrong
     progress: float,        // 0..1 while installing
     kind: string,           // gear drawn as its picture: "pedal", "amp", "cab", "space"

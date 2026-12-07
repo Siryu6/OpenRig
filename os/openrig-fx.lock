@@ -1,0 +1,8 @@
+# OpenRig FX (github.com/Siryu6/openrig-fx), shipped with the app on the
+# image: the release and the SHA-256 of its archive per architecture (from
+# the release's SHA256SUMS, as in openrig-catalog's packages/openrig-fx.yaml).
+# Read by openrig-fx.sh. A new release is a change of these lines only: an
+# app update, the system's OS_ID stays (os-id.sh does not read this file).
+VERSION=0.3.0
+SHA256_aarch64=39293e78f8cf8c8880cc610a07ea0ed9f5e2f7d379fb39b5d7b1ac7f26036014
+SHA256_x86_64=fe39fdd66090d91fe2c974b23c37dcf0b1b212b076ff895fc0c730c1272e525e

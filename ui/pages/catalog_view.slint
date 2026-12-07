@@ -316,6 +316,10 @@ export component CatalogView {
                             if item.state == "manual": Badge {
                                 text: "ON BOARD";
                             }
+                            if item.state == "builtin": Badge {
+                                text: "BUILT IN";
+                                tone: "success";
+                            }
                             if item.state == "available": Rectangle {
                                 width: 30px;
                                 height: 26px;
@@ -530,6 +534,10 @@ export component CatalogView {
                     if item.state == "manual": Badge {
                         text: "INSTALLED BY HAND";
                     }
+                    if item.state == "builtin": Badge {
+                        text: "BUILT IN";
+                        tone: "success";
+                    }
                 }
 
                 Flickable {
@@ -602,7 +610,7 @@ export component CatalogView {
                     }
                 }
 
-                if item.state == "installed" || item.state == "update": HorizontalLayout {
+                if item.state == "installed" || item.state == "update" || item.state == "builtin": HorizontalLayout {
                     spacing: Theme.space-sm;
                     Button {
                         horizontal-stretch: 1;
@@ -621,7 +629,7 @@ export component CatalogView {
                             root.install(item.id);
                         }
                     }
-                    Button {
+                    if !item.built-in: Button {
                         text: "Remove";
                         icon: "trash";
                         variant: "danger";

@@ -138,7 +138,13 @@ pub fn search_words_for(uri: &str) -> String {
 impl Page {
     fn status(&self, state: &AppState, package: &Package, plugin: &Plugin) -> Status {
         let loaded = state.lv2_host.scanner().find_by_uri(&plugin.uri).is_some();
-        store::status(package, plugin, &self.installed, loaded)
+        store::status(
+            package,
+            plugin,
+            &self.installed,
+            state.lv2_host.bundled(),
+            loaded,
+        )
     }
 
     /// The entry of `plugin`; an installed OpenRig FX plugin shows its face,
@@ -151,6 +157,7 @@ impl Page {
         plate_size: Option<(u32, u32)>,
     ) -> CatalogItem {
         let status = self.status(state, package, plugin);
+        let built_in = store::built_in(package, plugin, state.lv2_host.bundled()).is_some();
         let scanner = state.lv2_host.scanner();
         let info = scanner.find_by_uri(&plugin.uri);
         let face = info.and_then(|i| i.faceplate.as_ref());
@@ -165,6 +172,9 @@ impl Page {
             .cloned()
             .unwrap_or_else(|| match &status {
                 Status::Unavailable(reason) => reason.clone(),
+                Status::Update { installed } if built_in => {
+                    format!("Version {installed} comes with OpenRig.")
+                }
                 Status::Update { installed } => format!("Version {installed} is installed."),
                 Status::Manual => {
                     "Found on this pedalboard, not installed by the store: it is left as it is."
@@ -194,6 +204,7 @@ impl Page {
                 .into(),
             controls: plugin.controls.len() as i32,
             state: name.into(),
+            built_in,
             note: note.into(),
             progress,
             kind: plugin.kind.as_str().into(),

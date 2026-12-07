@@ -39,17 +39,20 @@ pub struct CatalogPlugin {
     pub package: String,
     /// Package version of the catalog
     pub version: String,
-    /// Package version installed by the store here, if it is
+    /// Package version in use here (installed by the store or shipped
+    /// with the app), if it is
     pub installed_version: Option<String>,
     /// Catalog entry id
     pub plugin_id: String,
 }
 
-/// The plugins of a store index, with the versions the store installed
+/// The plugins of a store index, with the versions in use here (the
+/// store's bundles, the plugins shipped with the app)
 #[cfg(feature = "store")]
 pub fn catalog_plugins(
     index: &crate::store::index::Index,
     installed: &[crate::store::install::Installed],
+    bundled: &[crate::plugins::bundled::Bundled],
 ) -> Vec<CatalogPlugin> {
     index
         .entries()
@@ -57,12 +60,7 @@ pub fn catalog_plugins(
             uri: plugin.uri.clone(),
             package: package.id.clone(),
             version: package.version.clone(),
-            installed_version: installed
-                .iter()
-                .filter(|i| i.bundle == plugin.bundle)
-                .filter_map(|i| i.receipt.as_ref())
-                .find(|r| r.package == package.id)
-                .map(|r| r.version.clone()),
+            installed_version: crate::store::version_in_use(package, plugin, installed, bundled),
             plugin_id: plugin.id.clone(),
         })
         .collect()

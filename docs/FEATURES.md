@@ -21,6 +21,12 @@ What OpenRig does, in more technical detail than the
   picture of a catalog plugin also shows on the Add effect page, and stands
   for the block in the rack when it is the gear's face. See
   [STORE.md](STORE.md).
+- **OpenRig FX built in** (OS image): the app ships the in-house effects
+  (release pinned in `os/openrig-fx.lock`), in its app updates too, so a
+  fresh board is playable at once and shared rigs that use them need no
+  store. The store shows them as *Built in* (no Remove) and offers an
+  update only for a newer version; the newest copy loads. See
+  [OS.md](OS.md), "LV2 plugins", and [STORE.md](STORE.md), "Built in".
 - **Add effect page** (Rack → +): the built-in blocks, then the installed
   plugins by family. The new block goes right after the selected one (in
   its split branch when it is in one, after the whole split when a split is

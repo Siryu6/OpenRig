@@ -265,6 +265,7 @@ src/
 │   ├── looper.rs        Looper (looper/: controls, click, timing, snapshots)
 ├── plugins/
 │   ├── lv2_host.rs      lilv discovery (rescanned live) and instantiation
+│   ├── bundled.rs       LV2 plugins shipped with the app (OpenRig FX on the image)
 │   ├── lv2_features.rs  URID map/unmap, options
 │   ├── lv2_worker.rs    LV2 Worker: slow plugin jobs on a thread of their own
 │   ├── atom.rs          Atom input events: transport (time:Position) and MIDI
