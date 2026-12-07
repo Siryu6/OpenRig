@@ -374,6 +374,12 @@ impl PluginCategory {
             uri if uri.contains("WaveshaperPlugin") => Self::Distortion,
             uri if uri.contains("EQPlugin") => Self::Filter,
             uri if uri.contains("FilterPlugin") => Self::Filter,
+            // Its subclasses
+            uri if uri.contains("LowpassPlugin") => Self::Filter,
+            uri if uri.contains("HighpassPlugin") => Self::Filter,
+            uri if uri.contains("BandpassPlugin") => Self::Filter,
+            uri if uri.contains("CombPlugin") => Self::Filter,
+            uri if uri.contains("AllpassPlugin") => Self::Filter,
             uri if uri.contains("ChorusPlugin") => Self::Modulation,
             uri if uri.contains("FlangerPlugin") => Self::Modulation,
             uri if uri.contains("PhaserPlugin") => Self::Modulation,

@@ -56,10 +56,18 @@ What OpenRig does, in more technical detail than the
   phase differs, a cursor on the live phase when the plugin reports it) or
   a reverb's decay (a line from the pre-delay down to -60 dB at the RT60,
   and one per band when the low and high decays are set apart, the decay
-  and pre-delay to drag), over the sound measured in and out of that block
-  (spectrum, levels). A plugin with two LFOs, or a rate without a unit,
-  keeps its plain scope.
-  A drive shows its tone: its small-signal frequency response, measured
+  and pre-delay to drag), a filter's or wah's cutoff (a handle on the
+  response: across to move the frequency, up and down for the resonance)
+  or a pitch shifter's interval (the six strings of a guitar in standard
+  tuning, the low one naming its open note and the note it plays now, the
+  shift to drag across a neck of frets: "-2 st · D standard", "octave
+  down"), over the sound measured in and out of that block (spectrum,
+  levels). A plugin with two LFOs, or a rate without a unit, keeps its
+  plain scope; a pitch shifter whose shift is not understood (an octaver,
+  a detune in cents of a voice) keeps the knobs alone.
+  The filter classes of LV2 (low-pass, high-pass, band-pass, comb,
+  all-pass) count as filters in the browser and the views.
+  A drive or a filter shows its tone: its small-signal frequency response, measured
   on an instance of its own at the current settings (a quiet click after a
   short silence, on the chain builder thread) and drawn again when a
   control moves. They are inferred from the plugin's LV2 class and the names and
@@ -74,7 +82,8 @@ What OpenRig does, in more technical detail than the
   characters at most), `plateStyle` (`Silkscreen`, the default, or
   `Glitch`), `tagline` (48 at most), `view` (`EqView`,
   `DynamicsView` with `dynamics` `Compressor`, `Limiter` or `Gate`,
-  `EchoTimelineView`, `LfoView`, `DecayCurveView`, `StepGridView`; a view the app does not draw leaves
+  `EchoTimelineView`, `LfoView`, `DecayCurveView`, `StepGridView`,
+  `PitchView`, `SweepView` for a filter; a view the app does not draw leaves
   it to inference)
   and, per control, `order` (the face order: controls the user has not
   arranged follow it, then the port order), `role` (what the control means
@@ -82,7 +91,8 @@ What OpenRig does, in more technical detail than the
   `gainReduction`, `delayTime`, `feedback`, `mix`, `wetLevel`,
   `delayTempoDivision`, `pingPong`, `lfoRate`, `lfoDepth`, `lfoShape`,
   `lfoWaveform`, `lfoTempoDivision`, `lfoPhase`, `stereoPhase`, `decay`,
-  `decayLow`, `decayHigh`, `crossoverLow`, `crossoverHigh`, `preDelay`),
+  `decayLow`, `decayHigh`, `crossoverLow`, `crossoverHigh`, `preDelay`,
+  `resonance`, `pitchShift` in semitones, or cents with a cent unit),
   `waveform` (the plugin's fixed LFO shape: `Sine`, `Triangle`, `Square`,
   `SawUp`, `SawDown`, or `SineToSquare` morphed by its `lfoShape`) and `primary` (its rank in the rack's
   knob strip, before the other controls, unless the user arranged them).

@@ -1,8 +1,9 @@
 //! What to show above the parameters of a delay, reverb, drive, modulation or
 //! cabinet block (see view_infer): mostly what the block does to the sound,
 //! measured (its level over the last seconds, its spectrum, its waves in and
-//! out), and from its controls when they are understood: the echoes of a
-//! delay, the cycle of a modulation's LFO, the decay of a reverb.
+//! out, a filter's response), and from its controls when they are understood:
+//! the echoes of a delay, the cycle of a modulation's LFO, the decay of a
+//! reverb, the cutoff of a filter, the strings a pitch shifter retunes.
 
 /// Kind of block, and so what is shown of it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,10 @@ pub enum ScopeKind {
     Modulation,
     /// The spectrum in and out: the cabinet's response
     Cabinet,
+    /// Its response at its settings, over the spectrum in and out
+    Filter,
+    /// The strings of a guitar as it retunes them
+    Pitch,
 }
 
 /// How to draw a block: its kind, and what its controls say of it when they
@@ -29,12 +34,15 @@ pub struct Scope {
 }
 
 /// What a block's controls draw: the echoes of a delay, the LFO cycle of a
-/// modulation, the decay of a reverb
+/// modulation, the decay of a reverb, the cutoff of a filter, the shift of a
+/// pitch shifter
 #[derive(Debug, Clone, PartialEq)]
 pub enum Drawn {
     Echoes(Echoes),
     Cycle(Box<Cycle>),
     Decay(Box<Decay>),
+    Cutoff(Cutoff),
+    Shift(Shift),
 }
 
 impl Scope {
@@ -55,6 +63,20 @@ impl Scope {
     pub fn decay(&self) -> Option<&Decay> {
         match &self.drawn {
             Some(Drawn::Decay(d)) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn cutoff(&self) -> Option<&Cutoff> {
+        match &self.drawn {
+            Some(Drawn::Cutoff(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub fn shift(&self) -> Option<&Shift> {
+        match &self.drawn {
+            Some(Drawn::Shift(s)) => Some(s),
             _ => None,
         }
     }
@@ -414,6 +436,96 @@ impl Decay {
     }
 }
 
+/// A filter's cutoff in Hz, and its resonance when it has one
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cutoff {
+    pub frequency: String,
+    pub resonance: Option<Level>,
+}
+
+/// How a pitch shifter's control gives the shift
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShiftUnit {
+    Semitones,
+    Cents,
+    /// Frequency ratio: 2 is an octave up
+    Ratio,
+}
+
+/// A pitch shifter's shift control
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shift {
+    pub control: String,
+    pub unit: ShiftUnit,
+}
+
+impl Shift {
+    /// Semitones from a value of the control
+    pub fn semitones_of(&self, v: f32) -> Option<f32> {
+        let st = match self.unit {
+            ShiftUnit::Semitones => v,
+            ShiftUnit::Cents => v / 100.0,
+            ShiftUnit::Ratio if v > 0.0 => 12.0 * v.log2(),
+            ShiftUnit::Ratio => return None,
+        };
+        st.is_finite().then_some(st)
+    }
+
+    /// The shift, semitones
+    pub fn semitones(&self, value: &impl Fn(&str) -> Option<f32>) -> Option<f32> {
+        self.semitones_of(value(&self.control)?)
+    }
+
+    /// Value of the control for `semitones`
+    pub fn value(&self, semitones: f32) -> f32 {
+        match self.unit {
+            ShiftUnit::Semitones => semitones,
+            ShiftUnit::Cents => semitones * 100.0,
+            ShiftUnit::Ratio => 2f32.powf(semitones / 12.0),
+        }
+    }
+}
+
+/// The open strings of a guitar in standard tuning, low to high (MIDI notes)
+pub const STANDARD_TUNING: [i32; 6] = [40, 45, 50, 55, 59, 64];
+
+/// Name of a MIDI note, without its octave ("Eb")
+pub fn note_name(note: i32) -> &'static str {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+    ];
+    NAMES[note.rem_euclid(12) as usize]
+}
+
+/// What a shift of whole `semitones` does to a guitar: the standard tuning
+/// it reaches going down ("D standard"), else the interval ("fifth up")
+pub fn shift_name(semitones: i32) -> String {
+    const INTERVALS: [&str; 12] = [
+        "unison",
+        "minor second",
+        "major second",
+        "minor third",
+        "major third",
+        "fourth",
+        "tritone",
+        "fifth",
+        "minor sixth",
+        "major sixth",
+        "minor seventh",
+        "major seventh",
+    ];
+    let way = if semitones < 0 { "down" } else { "up" };
+    let size = semitones.unsigned_abs() as usize;
+    match (semitones, size % 12, size / 12) {
+        (0, _, _) => "no shift".into(),
+        (-11..=-1, _, _) => format!("{} standard", note_name(STANDARD_TUNING[0] + semitones)),
+        (_, 0, 1) => format!("octave {way}"),
+        (_, 0, n) => format!("{n} octaves {way}"),
+        (_, i, 0) => format!("{} {way}", INTERVALS[i]),
+        (_, i, _) => format!("octave and {} {way}", INTERVALS[i]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,5 +679,33 @@ mod tests {
         assert!((d.pre_delay(&v) - 0.02).abs() < 1e-6);
         assert_eq!(d.band(d.low.as_ref().unwrap(), &v), Some(3.0));
         assert!((d.band(d.high.as_ref().unwrap(), &v).unwrap() - 0.8).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shifts_read_in_semitones_cents_or_a_ratio() {
+        let shift = |unit| Shift {
+            control: "s".into(),
+            unit,
+        };
+        let v = |x: f32| move |_: &str| Some(x);
+        assert_eq!(shift(ShiftUnit::Semitones).semitones(&v(-2.0)), Some(-2.0));
+        assert_eq!(shift(ShiftUnit::Cents).semitones(&v(700.0)), Some(7.0));
+        let ratio = shift(ShiftUnit::Ratio);
+        assert!((ratio.semitones(&v(2.0)).unwrap() - 12.0).abs() < 1e-5);
+        assert!((ratio.semitones(&v(ratio.value(-5.0))).unwrap() + 5.0).abs() < 1e-4);
+        assert_eq!(ratio.semitones(&v(0.0)), None);
+    }
+
+    #[test]
+    fn shifts_are_named_as_a_guitarist_would() {
+        assert_eq!(shift_name(0), "no shift");
+        assert_eq!(shift_name(-1), "Eb standard");
+        assert_eq!(shift_name(-2), "D standard");
+        assert_eq!(shift_name(-12), "octave down");
+        assert_eq!(shift_name(7), "fifth up");
+        assert_eq!(shift_name(24), "2 octaves up");
+        assert_eq!(shift_name(-19), "octave and fifth down");
+        assert_eq!(note_name(STANDARD_TUNING[0] - 2), "D");
+        assert_eq!(note_name(-1), "B");
     }
 }

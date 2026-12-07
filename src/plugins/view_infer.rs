@@ -14,8 +14,8 @@ use super::eq_curve::{Band, Display, QUnit, Shape, ShapeChoice, Value};
 use super::faceplate::View;
 use super::scanner::{PluginCategory, PluginInfo, PortInfo, PortType, Stream};
 use super::scope::{
-    note_beats, BandDecay, Cycle, Decay, Division, Drawn, Echoes, Level, Scope, ScopeKind, Wave,
-    Waveform,
+    note_beats, BandDecay, Cutoff, Cycle, Decay, Division, Drawn, Echoes, Level, Scope, ScopeKind,
+    Shift, ShiftUnit, Wave, Waveform,
 };
 
 /// LV2 classes drawn as an EQ
@@ -466,15 +466,19 @@ pub fn infer(info: &PluginInfo) -> Option<PluginView> {
         .or_else(|| scope(info).map(PluginView::Scope))
 }
 
-/// The view of a delay, reverb, drive, modulation or cabinet block, from its
-/// class, else its category (and for simulators, its name and controls); a
-/// panner or other spatial plugin moved by an LFO is drawn as a modulation
+/// The view of a delay, reverb, drive, modulation, cabinet, filter or pitch
+/// block, from its class, else its category (and for simulators, its name
+/// and controls); a panner or other spatial plugin moved by an LFO is drawn
+/// as a modulation. A pitch shifter gets a view only when its shift is
+/// understood.
 pub fn scope(info: &PluginInfo) -> Option<Scope> {
     let stated = stated_view(info);
     let kind = match stated {
         Some(View::EchoTimeline) => ScopeKind::Delay,
-        Some(View::Lfo | View::Sweep) => ScopeKind::Modulation,
+        Some(View::Lfo) => ScopeKind::Modulation,
+        Some(View::Sweep) => ScopeKind::Filter,
         Some(View::DecayCurve) => ScopeKind::Reverb,
+        Some(View::Pitch) => ScopeKind::Pitch,
         Some(_) => return None,
         None => match scope_kind(info) {
             Some(kind) => kind,
@@ -484,11 +488,10 @@ pub fn scope(info: &PluginInfo) -> Option<Scope> {
     };
     let drawn = match kind {
         ScopeKind::Delay => echoes(info).map(Drawn::Echoes),
-        // A filter sweep is no LFO cycle (until it has a view of its own)
-        ScopeKind::Modulation if stated != Some(View::Sweep) => {
-            cycle(info).map(|c| Drawn::Cycle(Box::new(c)))
-        }
+        ScopeKind::Modulation => cycle(info).map(|c| Drawn::Cycle(Box::new(c))),
         ScopeKind::Reverb => decay(info).map(|d| Drawn::Decay(Box::new(d))),
+        ScopeKind::Filter => cutoff(info).map(Drawn::Cutoff),
+        ScopeKind::Pitch => Some(Drawn::Shift(shift(info)?)),
         _ => None,
     };
     Some(Scope { kind, drawn })
@@ -538,6 +541,8 @@ fn scope_kind(info: &PluginInfo) -> Option<ScopeKind> {
             PluginCategory::Reverb => ScopeKind::Reverb,
             PluginCategory::Distortion => ScopeKind::Drive,
             PluginCategory::Modulation => ScopeKind::Modulation,
+            PluginCategory::Filter => ScopeKind::Filter,
+            PluginCategory::Pitch => ScopeKind::Pitch,
             // An amp with its cabinet is drawn as the amp
             PluginCategory::Simulator if named(&["amp", "amplifier", "preamp", "head"]) => {
                 ScopeKind::Drive
@@ -844,6 +849,105 @@ fn decay(info: &PluginInfo) -> Option<Decay> {
     })
 }
 
+/// Lowest top of a cutoff's range read as one, Hz: a range ending lower is
+/// a fraction of the sample rate (lv2:sampleRate), or no cutoff
+const LOWEST_CUTOFF_TOP: f32 = 1000.0;
+
+/// A filter's cutoff in Hz, and its resonance. None without a cutoff in Hz,
+/// or for an EQ not read as one (several bands, one handle would mislead):
+/// its response is drawn all the same, with nothing to drag.
+fn cutoff(info: &PluginInfo) -> Option<Cutoff> {
+    if info.class.contains("EQPlugin") {
+        return None;
+    }
+    let (mut frequency, mut resonance) = (None, None);
+    for port in info
+        .control_inputs()
+        .filter(|p| !p.toggled && !p.enumeration)
+    {
+        let w = words(&port.name);
+        let has = |names: &[&str]| has_any(&w, names);
+        match port.role.as_deref() {
+            Some("resonance") => resonance = Some(level(port)),
+            Some(_) => {}
+            None if unit(port) == "hz"
+                && port.max >= LOWEST_CUTOFF_TOP
+                && has(&FREQ_WORDS)
+                && !has(&["lfo", "rate", "speed", "max", "min", "range"]) =>
+            {
+                frequency.get_or_insert(port.symbol.clone());
+            }
+            None if has(&["res", "resonance", "q", "emphasis"]) => {
+                resonance.get_or_insert_with(|| level(port));
+            }
+            None => {}
+        }
+    }
+    Some(Cutoff {
+        frequency: frequency?,
+        resonance,
+    })
+}
+
+/// Widest shift read as semitones: a wider range is something else
+const WIDEST_SHIFT: f32 = 48.0;
+
+/// A pitch shifter's shift: stated (`openrig:pitchShift`), else a control in
+/// semitones or cents, else one named so ("Semitone Shift", "Note") on a
+/// range around 0, else a frequency ratio around 1. Speeds ("Rate Shift")
+/// and detune amounts without a unit are not shifts.
+fn shift(info: &PluginInfo) -> Option<Shift> {
+    let mut best: Option<(u8, Shift)> = None;
+    for port in info
+        .control_inputs()
+        .filter(|p| !p.toggled && !p.enumeration)
+    {
+        let w = words(&port.name);
+        let has = |names: &[&str]| has_any(&w, names);
+        let unit_name = unit(port);
+        let semitone_unit =
+            ["semitone12tet", "semi", "semitones", "st"].contains(&unit_name.as_str());
+        let cents = ["cent", "cents"].contains(&unit_name.as_str());
+        let around_zero = port.min < 0.0
+            && port.max > 0.0
+            && port.min >= -WIDEST_SHIFT
+            && port.max <= WIDEST_SHIFT;
+        let found = match port.role.as_deref() {
+            Some("pitchShift") if cents => Some((0, ShiftUnit::Cents)),
+            Some("pitchShift") => Some((0, ShiftUnit::Semitones)),
+            Some(_) => None,
+            None if has(&["rate", "speed", "time", "bend"]) => None,
+            None if cents => Some((1, ShiftUnit::Cents)),
+            None if semitone_unit => Some((1, ShiftUnit::Semitones)),
+            None if around_zero
+                && has(&["semitone", "semitones", "semi", "transpose", "interval"]) =>
+            {
+                Some((2, ShiftUnit::Semitones))
+            }
+            None if around_zero && has(&["note", "pitch", "shift"]) => {
+                Some((3, ShiftUnit::Semitones))
+            }
+            None if has(&["ratio"]) && port.min > 0.0 && port.min < 1.0 && port.max > 1.0 => {
+                Some((3, ShiftUnit::Ratio))
+            }
+            None => None,
+        };
+        let Some((rank, shift_unit)) = found else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(r, _)| rank < *r) {
+            best = Some((
+                rank,
+                Shift {
+                    control: port.symbol.clone(),
+                    unit: shift_unit,
+                },
+            ));
+        }
+    }
+    best.map(|(_, shift)| shift)
+}
+
 /// Named values of a ratio control that are ratios ("1:4", "4:1", "Lim"):
 /// (value, 1 / ratio), by value, if there are at least two
 fn ratio_scale(port: &PortInfo) -> Vec<(f32, f32)> {
@@ -888,7 +992,8 @@ mod tests {
             uri: "urn:test".into(),
             name: "Test".into(),
             author: String::new(),
-            category: PluginCategory::Filter,
+            // As the scan reads it
+            category: PluginCategory::from_lv2_class(class),
             class: class.into(),
             num_audio_inputs: 1,
             num_audio_outputs: 1,
@@ -1124,7 +1229,8 @@ mod tests {
                 Some(Drive)
             ]
         );
-        assert_eq!(scope(find("x42-fil4")), None);
+        // An EQ is drawn as one, before its response
+        assert!(matches!(infer(find("x42-fil4")), Some(PluginView::Eq(_))));
     }
 
     /// An OpenRig FX plugin stating `view`, its ports with their roles
@@ -1154,7 +1260,7 @@ mod tests {
     fn stated_views_get_their_scope() {
         let kind = |view| scope(&stated(Some(view), Vec::new())).map(|s| s.kind);
         assert_eq!(kind(View::Lfo), Some(ScopeKind::Modulation));
-        assert_eq!(kind(View::Sweep), Some(ScopeKind::Modulation));
+        assert_eq!(kind(View::Sweep), Some(ScopeKind::Filter));
         assert_eq!(kind(View::DecayCurve), Some(ScopeKind::Reverb));
         assert_eq!(kind(View::Pitch), None);
     }
@@ -1523,6 +1629,93 @@ mod tests {
     }
 
     #[test]
+    fn filters_are_drawn_from_their_cutoff_in_hz() {
+        let ranged = |name: &str, symbol: &str, unit: Option<&str>, min: f32, max: f32| PortInfo {
+            min,
+            max,
+            ..control(name, symbol, unit)
+        };
+        // CAPS AutoFilter
+        let autofilter = plugin(
+            "FilterPlugin",
+            vec![
+                ranged("Frequency", "frequency", Some("hz"), 20.0, 3800.0),
+                control("Q", "Q", None),
+                control("Rate", "rate", None),
+            ],
+        );
+        let scope = scope(&autofilter).expect("a filter");
+        assert_eq!(scope.kind, ScopeKind::Filter);
+        let cutoff = scope.cutoff().expect("its cutoff");
+        assert_eq!(cutoff.frequency, "frequency");
+        assert_eq!(
+            cutoff.resonance.as_ref().map(|r| r.symbol.as_str()),
+            Some("Q")
+        );
+        // Fomp Moog ladder: bounds as fractions of the sample rate; its
+        // response alone is drawn
+        let ladder = plugin(
+            "LowpassPlugin",
+            vec![
+                ranged("Frequency", "freq", Some("hz"), 3.1e-5, 0.5),
+                control("Resonance", "res", None),
+            ],
+        );
+        let scope = super::scope(&ladder).expect("a filter");
+        assert_eq!((scope.kind, scope.drawn), (ScopeKind::Filter, None));
+    }
+
+    #[test]
+    fn pitch_shifters_are_read_from_their_shift() {
+        let ranged = |name: &str, symbol: &str, unit: Option<&str>, min: f32, max: f32| PortInfo {
+            min,
+            max,
+            ..control(name, symbol, unit)
+        };
+        let pitch = |ports| plugin("PitchPlugin", ports);
+        let shift_of = |info: &PluginInfo| {
+            let scope = scope(info)?;
+            assert_eq!(scope.kind, ScopeKind::Pitch);
+            scope.shift().map(|s| (s.control.clone(), s.unit))
+        };
+        // TAP Pitch Shifter: the semitones, not the rate shift
+        let tap = pitch(vec![
+            ranged("Rate Shift [%]", "Rate", None, -50.0, 100.0),
+            ranged("Semitone Shift", "Semitone", None, -12.0, 12.0),
+        ]);
+        assert_eq!(
+            shift_of(&tap),
+            Some(("Semitone".into(), ShiftUnit::Semitones))
+        );
+        // Airwindows PitchNasty: the note, not the bend
+        let nasty = pitch(vec![
+            ranged("Bend", "bend", None, -12.0, 12.0),
+            ranged("Note", "note", None, -12.0, 12.0),
+        ]);
+        assert_eq!(
+            shift_of(&nasty),
+            Some(("note".into(), ShiftUnit::Semitones))
+        );
+        // DPF MaPitchshift: a ratio
+        let ratio = pitch(vec![ranged("ratio", "ratio", None, 0.25, 4.0)]);
+        assert_eq!(shift_of(&ratio), Some(("ratio".into(), ShiftUnit::Ratio)));
+        // OR Drop states it
+        let drop = pitch(vec![PortInfo {
+            role: Some("pitchShift".into()),
+            ..ranged("Shift", "shift", Some("semitone12TET"), -24.0, 12.0)
+        }]);
+        assert_eq!(
+            shift_of(&drop),
+            Some(("shift".into(), ShiftUnit::Semitones))
+        );
+        // An octaver's levels and a detune amount say no shift: no view
+        let octaver = pitch(vec![control("OCTAVE1", "OCTAVE1", None)]);
+        assert_eq!(scope(&octaver), None);
+        let detune = pitch(vec![control("Detune", "detune", None)]);
+        assert_eq!(scope(&detune), None);
+    }
+
+    #[test]
     fn one_view_per_plugin_in_order() {
         let eq_plugin = plugin(
             "ParaEQPlugin",
@@ -1552,6 +1745,10 @@ mod tests {
                 }
                 Some(PluginView::Scope(s)) if s.cycle().is_some() => format!("{:?}, LFO", s.kind),
                 Some(PluginView::Scope(s)) if s.decay().is_some() => format!("{:?}, decay", s.kind),
+                Some(PluginView::Scope(s)) if s.cutoff().is_some() => {
+                    format!("{:?}, cutoff", s.kind)
+                }
+                Some(PluginView::Scope(s)) if s.shift().is_some() => format!("{:?}, shift", s.kind),
                 Some(PluginView::Scope(s)) => format!("{:?}", s.kind),
                 Some(PluginView::StepGrid(_)) => "step grid".into(),
                 None => "knobs".into(),
