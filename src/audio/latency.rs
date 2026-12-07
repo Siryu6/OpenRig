@@ -97,6 +97,16 @@ impl DelayLine {
         }
     }
 
+    /// Play `delay` frames (clamped to the longest) from now on, as a line
+    /// that has been at it: the next change crossfades. For a path whose
+    /// latency is known when it is built (a settled block), so that a
+    /// change before the first period fades like the block's own.
+    pub fn start_at(&mut self, delay: usize) {
+        self.wanted = delay.min(self.max);
+        (self.delay, self.next, self.fade) = (self.wanted, self.wanted, 0.0);
+        self.fresh = false;
+    }
+
     /// Forget the past: the next frames come after silence, and the next
     /// delay is taken at once
     pub fn clear(&mut self) {
@@ -325,6 +335,22 @@ mod tests {
         let mut buffer = [1.0, 0.0, 0.0, 0.0, 0.0];
         line.process(&mut buffer);
         assert_eq!(buffer, [0.0, 0.0, 0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_started_line_fades_from_its_first_delay() {
+        let mut line = DelayLine::new(48_000.0);
+        line.start_at(2);
+        let mut buffer = [1.0, 0.0, 0.0, 0.0];
+        line.process(&mut buffer);
+        assert_eq!(buffer, [0.0, 0.0, 1.0, 0.0]);
+        // Asked for before anything went through: still a crossfade
+        let mut line = DelayLine::new(48_000.0);
+        line.start_at(2);
+        line.set(1);
+        let mut buffer = [1.0, 0.0, 0.0, 0.0];
+        line.process(&mut buffer);
+        assert!(buffer[1] < 0.1 && buffer[2] > 0.9, "{buffer:?}");
     }
 
     #[test]

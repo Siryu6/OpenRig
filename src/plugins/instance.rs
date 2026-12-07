@@ -345,21 +345,27 @@ impl PluginInstance {
         let mut this = Self::with_buffers(info, instance_id, sample_rate, max_block);
         if demo_delay {
             this.backend = Backend::DemoDelay(Box::new(DelayLine::new(sample_rate)));
-            this.settle_latency();
         }
         this
     }
 
     /// Run the plugin once on silence, off the audio thread, so that it
     /// gives its latency before it plays (LV2 only reports it from a run).
-    /// Its dry delay lines, fresh, take that latency at once.
-    fn settle_latency(&mut self) {
+    /// Call it once its parameters, files and bypass are set: the latency
+    /// is the one of those settings (a mode can change it), and the plugin
+    /// starts on them instead of moving to them from its defaults while it
+    /// plays. Its dry delay lines start at that latency, and a change
+    /// from there fades along with the plugin's own.
+    pub fn settle_latency(&mut self) {
         if self.latency_port.is_some() {
             for input in &mut self.audio_in {
                 input.fill(0.0);
             }
             self.reset_atoms();
             self.run(self.max_block);
+            for line in self.dry.iter_mut().flat_map(|dry| dry.iter_mut()) {
+                line.start_at(self.latency);
+            }
         }
     }
 
@@ -473,7 +479,6 @@ impl PluginInstance {
             instance,
             _features: features,
         };
-        this.settle_latency();
         Ok(this)
     }
 

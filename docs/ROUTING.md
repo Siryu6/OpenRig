@@ -185,7 +185,17 @@ on a larger interface still loads.
 Some blocks are late: an LV2 plugin reports how many frames on its
 `lv2:reportsLatency` control output (a lookahead compressor, a pitch
 shifter, a linear-phase EQ), and the limiter looks 1 ms ahead. The value is
-read after every period, so a plugin can change it at any time.
+read after every period, so a plugin can change it at any time (OR Flanger:
+0 in BBD mode, 5 ms in thru-zero).
+
+A block is run once on silence when the chain is built, after its saved
+parameters, files and bypass are set: its latency is the one of those
+settings, and the delays that match it start there. A plugin whose mode
+changes its latency is expected to report the new value from the period
+its own crossfade starts in; the matching delays then fade with it, over
+the same 10 ms, and the paths stay in step through the change. A plugin
+that reports it a period late leaves the paths apart by that period while
+the fades run.
 
 Wherever two paths meet again, the earlier one is delayed to match:
 
