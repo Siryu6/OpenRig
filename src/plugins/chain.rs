@@ -51,7 +51,7 @@ mod wave;
 use route::RouteProc;
 use signal_map::plugin_routing;
 pub use signal_map::SignalMap;
-use split::{has_send, may_be_late, nodes_latency, Offload, SplitProc};
+use split::{has_send, may_be_late, nodes_latency, SplitProc, SplitSettings};
 use wave::{partition, Wave, COST_WEIGHT, PEAK_CORES, STAGE_LOAD, WAVE_MIN, WAVE_PARTS};
 pub use wave::{set_stage_load, take_peak_cores};
 #[cfg(test)]
@@ -475,8 +475,7 @@ fn spill_nodes(nodes: &mut [ProcNode], mut ringing: bool) -> bool {
     for node in nodes {
         match node {
             ProcNode::Plugin(plugin) => {
-                let tail =
-                    plugin.left.rings_out() && plugin.left.has_trails() && !plugin.left.is_idle();
+                let tail = plugin.left.holds_tail();
                 // A delay or reverb rings out (or, its trails off, stops);
                 // a block before any of them only gets silence: off. A
                 // block after one keeps shaping its tail.
@@ -756,36 +755,23 @@ impl EffectChain {
                         self.build_nodes(bottom_chain, branch_in, spec, host, sample_rate, errors);
                     let panned = spec.stereo && is_panned(*split_type, *pan);
                     let stereo_out = sides || panned || stereo || top_stereo || bottom_stereo;
-                    let buffer = || vec![0.0; self.max_block].into_boxed_slice();
-                    let mut split = SplitProc {
+                    let settings = SplitSettings {
                         instance_id: *instance_id,
                         split_type: *split_type,
                         enabled: *enabled,
                         select_a: *ab_select_a,
-                        mix: mix_ratio.clamp(0.0, 1.0),
-                        pan: pan.map(|p| p.clamp(-1.0, 1.0)),
-                        pan_now: [0.0; 2],
-                        top_gain: 0.0,
-                        step: 1.0 / (sample_rate * SPLIT_RAMP_SECONDS).max(1.0),
-                        top,
-                        bottom,
-                        stereo_in: stereo,
-                        top_stereo,
-                        bottom_stereo,
-                        stereo_out,
-                        top_buf: [buffer(), buffer()],
-                        bottom_buf: [buffer(), buffer()],
-                        offload: Offload::None,
-                        compensation: None,
-                        ran: [true; 2],
+                        mix: *mix_ratio,
+                        pan: *pan,
                     };
-                    if may_be_late(&split.top) || may_be_late(&split.bottom) {
-                        let line = || DelayLine::new(sample_rate);
-                        split.compensation = Some(Box::new([[line(), line()], [line(), line()]]));
-                    }
-                    split.offload = Offload::choose(&split.top, &split.bottom);
-                    split.top_gain = split.target();
-                    split.pan_now = split.pan_target();
+                    let split = SplitProc::new(
+                        settings,
+                        (top, top_stereo),
+                        (bottom, bottom_stereo),
+                        stereo,
+                        stereo_out,
+                        self.max_block,
+                        sample_rate,
+                    );
                     built.push(ProcNode::Split(Box::new(split)));
                     stereo = stereo_out;
                 }
@@ -892,9 +878,7 @@ impl EffectChain {
     /// behind by a preset change, the chain would have a tail to spill
     /// over
     pub fn can_spill(&self) -> bool {
-        any_instance(&self.nodes, &|i| {
-            i.rings_out() && i.has_trails() && !i.is_idle()
-        })
+        any_instance(&self.nodes, &PluginInstance::holds_tail)
     }
 
     /// Left behind by a preset change, its input faded out: every delay

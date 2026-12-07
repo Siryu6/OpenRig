@@ -76,17 +76,17 @@ type SubBlock<'a> = Option<(&'a mut [f32], &'a mut [f32])>;
 /// stage before says when): the locks are never contended, each taken
 /// with a single atomic operation, and nothing is allocated.
 pub(super) struct Wave<'a> {
-    pub(super) stages: [Mutex<StageNodes<'a>>; dsp_pool::MAX_WORKERS + 1],
-    pub(super) blocks: [Mutex<SubBlock<'a>>; WAVE_BLOCKS],
-    pub(super) part: usize,
-    pub(super) inputs: &'a [&'a [f32]],
-    pub(super) offset: usize,
+    stages: [Mutex<StageNodes<'a>>; dsp_pool::MAX_WORKERS + 1],
+    blocks: [Mutex<SubBlock<'a>>; WAVE_BLOCKS],
+    part: usize,
+    inputs: &'a [&'a [f32]],
+    offset: usize,
     /// Where the music is at the start of the period
-    pub(super) start: Option<Position>,
+    start: Option<Position>,
     /// Latency of the signal at the start of each stage
-    pub(super) starts: [usize; dsp_pool::MAX_WORKERS + 1],
+    starts: [usize; dsp_pool::MAX_WORKERS + 1],
     /// Sub-blocks each stage has finished
-    pub(super) progress: [AtomicUsize; dsp_pool::MAX_WORKERS + 1],
+    progress: [AtomicUsize; dsp_pool::MAX_WORKERS + 1],
 }
 
 impl<'a> Wave<'a> {

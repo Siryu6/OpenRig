@@ -101,8 +101,9 @@ What OpenRig does, in more technical detail than the
   `decayLow`, `decayHigh`, `crossoverLow`, `crossoverHigh`, `preDelay`,
   `resonance`, `pitchShift` in semitones, or cents with a cent unit),
   `waveform` (the plugin's fixed LFO shape: `Sine`, `Triangle`, `Square`,
-  `SawUp`, `SawDown`, or `SineToSquare` morphed by its `lfoShape`) and `primary` (its rank in the rack's
-  knob strip, before the other controls, unless the user arranged them).
+  `SawUp`, `SawDown`, or `SineToSquare` morphed by its `lfoShape`) and
+  `primary` (its rank in the rack's knob strip, before the other controls,
+  unless the user arranged them).
   A stated view or role wins over what the view infers from names; the
   rest is inferred as for any plugin. With ping-pong on, a delay's echoes
   alternate between a left lane (top) and a right lane (bottom); a toggle
@@ -337,10 +338,10 @@ What OpenRig does, in more technical detail than the
 - **Tails (spillover)**: delays and reverbs keep ringing when bypassed,
   when the scene changes and, with Spillover on (Settings), when the preset
   changes, for up to 30 seconds; only they and the blocks after them keep
-  running. LV2 plugins with an
-  `lv2:enabled` port keep running bypassed with that port at 0, and play
-  their own tail. A **Trails** switch in the block's editor turns it off
-  per block (saved in the preset). See [SCENES.md](SCENES.md#tails-spillover).
+  running. LV2 plugins with an `lv2:enabled` port keep running bypassed
+  with that port at 0, and play their own tail. A **Trails** switch in the
+  block's editor turns it off per block (saved in the preset). See
+  [SCENES.md](SCENES.md#tails-spillover).
 - **Session**: the current chain is saved a few seconds after each change (and on exit)
   and restored at startup, so switching the pedalboard off is safe.
 - **Backup and restore**: Settings → Backup writes presets, setlists, rigs,
