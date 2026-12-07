@@ -18,11 +18,83 @@ impl AppState {
         self.mark_dirty();
     }
 
+    /// The CC of the expression pedal (None: no pedal). Moves the pedal
+    /// controls of the chain that followed the previous one, and assigns
+    /// it to the ones following nothing.
+    pub fn set_midi_expression(&self, controller: Option<u8>) -> Result<()> {
+        if let Some(cc) = controller {
+            if cc > 127 || crate::midi::is_global(cc) {
+                return Err(anyhow!("CC {} is a global command", cc));
+            }
+        }
+        let previous = std::mem::replace(&mut self.midi.locked().expression, controller);
+        if let Some(cc) = controller {
+            let pedal = self.pedal_parameters();
+            let mut chain = self.effect_chain.locked();
+            if let Some(previous) = previous.filter(|&p| p != cc) {
+                chain.move_expression(previous, cc, &pedal);
+            }
+            chain.assign_expression(cc, None, &pedal);
+        }
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Position of the pedal control of a plugin, by URI (see
+    /// `PluginInfo::pedal_parameter`)
+    fn pedal_parameters(&self) -> impl Fn(&str) -> Option<usize> {
+        let scanner = self.lv2_host.scanner();
+        move |uri| scanner.find_by_uri(uri)?.pedal_parameter()
+    }
+
+    /// The pedal control of block `instance_id` of `chain`, if its plugin
+    /// has one
+    pub fn pedal_target(&self, chain: &EffectChainState, instance_id: usize) -> Option<MidiTarget> {
+        let Some(ChainNode::Plugin { uri, .. }) = chain.find(instance_id) else {
+            return None;
+        };
+        self.pedal_parameters()(uri).map(MidiTarget::Parameter)
+    }
+
+    /// Assign the expression pedal, when one is set, to the pedal controls
+    /// of `chain` following no controller; `only`: just that block
+    pub(super) fn assign_expression(&self, chain: &mut EffectChainState, only: Option<usize>) {
+        let Some(cc) = self.midi_settings().expression else {
+            return;
+        };
+        let assigned = chain.assign_expression(cc, only, self.pedal_parameters());
+        if !assigned.is_empty() {
+            debug!(cc, blocks = ?assigned, "Expression pedal assigned");
+        }
+    }
+
+    /// Let a block switch itself on when its pedal moves and off once it
+    /// rests heel down, or not
+    pub fn set_auto_engage(&self, instance_id: usize, on: bool) -> Result<()> {
+        let changed = {
+            let mut chain = self.effect_chain.locked();
+            if self.pedal_target(&chain, instance_id).is_none() {
+                return Err(anyhow!("Block {} has no pedal", instance_id));
+            }
+            chain.update_pedal(instance_id, |p| p.auto_engage = on)
+        };
+        if !on {
+            self.auto_engages.locked().forget(instance_id);
+        }
+        if changed {
+            self.mark_dirty();
+        }
+        Ok(())
+    }
+
     /// Make a block target follow `controller`
     pub fn learn_midi(&self, controller: u8, instance_id: usize, target: MidiTarget) -> Result<()> {
-        self.effect_chain
-            .locked()
-            .learn_midi(controller, instance_id, target)?;
+        let mut chain = self.effect_chain.locked();
+        chain.learn_midi(controller, instance_id, target)?;
+        if self.pedal_target(&chain, instance_id) == Some(target) {
+            chain.update_pedal(instance_id, |p| p.unassigned = false);
+        }
+        drop(chain);
         self.mark_dirty();
         Ok(())
     }
@@ -43,8 +115,16 @@ impl AppState {
         }
     }
 
+    /// Forget the controller of a target. Cleared on a block's pedal, the
+    /// expression pedal is no longer assigned to it.
     pub fn clear_midi(&self, instance_id: usize, target: MidiTarget) {
-        if self.effect_chain.locked().clear_midi(instance_id, target) {
+        let mut chain = self.effect_chain.locked();
+        let mut changed = chain.clear_midi(instance_id, target);
+        if self.pedal_target(&chain, instance_id) == Some(target) {
+            changed |= chain.update_pedal(instance_id, |p| p.unassigned = true);
+        }
+        drop(chain);
+        if changed {
             self.mark_dirty();
         }
     }
@@ -52,8 +132,28 @@ impl AppState {
     /// Apply a learned CC to the targets following it; returns the targets
     /// that changed
     pub fn midi_controller(&self, controller: u8, value: u8) -> Vec<(usize, MidiTarget)> {
-        let targets = self.effect_chain.locked().midi_targets(controller);
+        let (targets, engaging) = {
+            let chain = self.effect_chain.locked();
+            let targets = chain.midi_targets(controller);
+            // Blocks with auto on / off whose pedal follows this controller
+            let engaging: Vec<usize> = targets
+                .iter()
+                .filter(|a| {
+                    chain.pedal(a.instance_id).auto_engage
+                        && self.pedal_target(&chain, a.instance_id) == Some(a.target)
+                })
+                .map(|a| a.instance_id)
+                .collect();
+            (targets, engaging)
+        };
         let mut changed = Vec::new();
+        let now = std::time::Instant::now();
+        for instance_id in engaging {
+            let engage = self.auto_engages.locked().moved(instance_id, value, now);
+            if let Some(on) = engage {
+                self.auto_switch(instance_id, on, &mut changed);
+            }
+        }
         for assign in targets {
             let (instance_id, target) = (assign.instance_id, assign.target);
             let position = assign.position(value);
@@ -72,6 +172,32 @@ impl AppState {
             }
         }
         changed
+    }
+
+    /// Switch off the blocks with auto on / off whose pedal has rested heel
+    /// down long enough (polled a few times a second); returns them
+    pub fn pedals_rested(&self, now: std::time::Instant) -> Vec<(usize, MidiTarget)> {
+        let rested = self.auto_engages.locked().rested(now);
+        let mut changed = Vec::new();
+        for instance_id in rested {
+            // Turned off meanwhile: left alone
+            if self.effect_chain.locked().pedal(instance_id).auto_engage {
+                self.auto_switch(instance_id, false, &mut changed);
+            }
+        }
+        changed
+    }
+
+    fn auto_switch(&self, instance_id: usize, on: bool, changed: &mut Vec<(usize, MidiTarget)>) {
+        match self.set_block_enabled(instance_id, on) {
+            Ok(true) => changed.push((instance_id, MidiTarget::Bypass)),
+            Ok(false) => {}
+            Err(e) => warn!(
+                instance_id,
+                error = format_args!("{e:#}"),
+                "Auto on / off not applied"
+            ),
+        }
     }
 
     /// Turn a block on or off; returns whether it changed

@@ -1250,3 +1250,91 @@ fn deleted_presets_leave_their_setlists() {
     assert_eq!(slots[0], None);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_expression_pedal_drives_the_pedal_of_new_and_loaded_blocks() {
+    use crate::plugins::scanner::DEMO_WAH_URI;
+    let pedal = MidiTarget::Parameter(0);
+    let (state, dir) = state();
+    // No expression pedal set: nothing assigned
+    let first = state.add_plugin(DEMO_WAH_URI).unwrap();
+    assert_eq!(state.midi_assign(first, pedal), None);
+    let bare = state.save_preset("Bare".into()).unwrap();
+    assert!(state.set_midi_expression(Some(64)).is_err(), "tap tempo");
+
+    // Set: the block already there gets it, and so does a new one
+    state.set_midi_expression(Some(1)).unwrap();
+    assert_eq!(state.chain().midi_controller(first, pedal), Some(1));
+    let od = state.add_plugin(OD).unwrap();
+    let second = state.add_plugin(DEMO_WAH_URI).unwrap();
+    assert_eq!(state.chain().midi_controller(second, pedal), Some(1));
+    assert!(state.chain().midi.iter().all(|a| a.instance_id != od));
+
+    // A pedal learned on another CC, or cleared, stays as the user left it
+    state.learn_midi(7, second, pedal).unwrap();
+    state.clear_midi(first, pedal);
+    assert!(state.chain().pedal(first).unassigned);
+    let mine = state.save_preset("Mine".into()).unwrap();
+    state.load_preset(&bare).unwrap();
+    // A preset saved with no controller on its pedal gets it, unmodified
+    let wah = state.chain().plugins()[0].instance_id();
+    assert_eq!(state.chain().midi_controller(wah, pedal), Some(1));
+    assert!(!state.edit_status().preset_modified);
+    state.load_preset(&mine).unwrap();
+    assert_eq!(state.chain().midi_controller(first, pedal), None);
+    assert_eq!(state.chain().midi_controller(second, pedal), Some(7));
+    // Learning the cleared pedal again lifts the mark
+    state.learn_midi(2, first, pedal).unwrap();
+    assert!(!state.chain().pedal(first).unassigned);
+
+    // Another expression CC: the pedals that followed the old one move
+    state.clear_midi(first, pedal);
+    state.load_preset(&bare).unwrap();
+    state.set_midi_expression(Some(2)).unwrap();
+    assert_eq!(state.chain().midi_controller(wah, pedal), Some(2));
+    state.set_midi_expression(None).unwrap();
+    assert_eq!(state.midi_settings().expression, None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn auto_engage_switches_the_block_with_its_pedal() {
+    use crate::plugins::scanner::DEMO_WAH_URI;
+    use crate::state::expression::REST;
+    use std::time::Instant;
+    let (state, dir) = state();
+    state.set_midi_expression(Some(1)).unwrap();
+    let wah = state.add_plugin(DEMO_WAH_URI).unwrap();
+    let od = state.add_plugin(OD).unwrap();
+    assert!(state.set_auto_engage(od, true).is_err(), "no pedal");
+    state.toggle_bypass(wah).unwrap();
+
+    // Off: the pedal only moves the control
+    let changed = state.midi_controller(1, 100);
+    assert_eq!(changed, vec![(wah, MidiTarget::Parameter(0))]);
+    assert_eq!(state.chain().is_enabled(wah), Some(false));
+
+    state.set_auto_engage(wah, true).unwrap();
+    let saved = state.chain().to_preset_chain(&Lv2Host::demo());
+    assert!(saved.pedals[&wah].auto_engage);
+    // Off the heel: on
+    let changed = state.midi_controller(1, 90);
+    assert!(changed.contains(&(wah, MidiTarget::Bypass)));
+    assert_eq!(state.chain().is_enabled(wah), Some(true));
+    // Heel down: still on until it rests there
+    state.midi_controller(1, 0);
+    assert!(state.pedals_rested(Instant::now()).is_empty());
+    assert_eq!(state.chain().is_enabled(wah), Some(true));
+    let later = Instant::now() + REST;
+    assert_eq!(state.pedals_rested(later), vec![(wah, MidiTarget::Bypass)]);
+    assert_eq!(state.chain().is_enabled(wah), Some(false));
+
+    // Turned off while resting: the block stays as it is
+    state.midi_controller(1, 90);
+    state.midi_controller(1, 0);
+    state.set_auto_engage(wah, false).unwrap();
+    assert!(state.pedals_rested(Instant::now() + REST).is_empty());
+    assert_eq!(state.chain().is_enabled(wah), Some(true));
+    assert!(state.chain().pedals.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

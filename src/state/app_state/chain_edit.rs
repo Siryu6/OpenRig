@@ -14,7 +14,11 @@ impl AppState {
     /// longer in the chain)
     pub fn insert_plugin(&self, after: Option<usize>, uri: &str) -> Result<usize> {
         let defaults = self.defaults_for(uri)?;
-        let id = self.edit(|c| c.insert_plugin(c.place_after(after), uri, defaults))?;
+        let id = self.edit(|c| {
+            let id = c.insert_plugin(c.place_after(after), uri, defaults)?;
+            self.assign_expression(c, Some(id));
+            Ok(id)
+        })?;
         info!(name = %self.plugin_name(uri), id, "Block added");
         Ok(id)
     }
@@ -31,7 +35,11 @@ impl AppState {
 
     pub fn add_plugin_to_split(&self, split_id: usize, top: bool, uri: &str) -> Result<usize> {
         let defaults = self.defaults_for(uri)?;
-        self.edit(|c| c.add_to_split(split_id, top, uri, defaults))
+        self.edit(|c| {
+            let id = c.add_to_split(split_id, top, uri, defaults)?;
+            self.assign_expression(c, Some(id));
+            Ok(id)
+        })
     }
 
     pub fn remove_node(&self, instance_id: usize) -> Result<()> {

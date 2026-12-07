@@ -74,6 +74,10 @@ export component SettingsView inherits Rectangle {
     in property <bool> midi-activity: false;
     callback midi-channel-changed(int);
     callback midi-clock-changed(bool);
+    in property <int> midi-expression: -1;           // CC of the expression pedal, -1 = none
+    in property <bool> midi-expression-learning: false; // waiting for the pedal to move
+    callback midi-expression-step(int);              // through None and the CCs that can be learned
+    callback midi-expression-learn(bool);
     callback light-theme-changed(bool);
 
     // Scenes: what leaving a scene does with the changes made to it
@@ -811,6 +815,50 @@ export component SettingsView inherits Rectangle {
                     }
 
                     if root.midi-available: HorizontalLayout {
+                        property <bool> focused: root.encoder-what == "midi-expression";
+                        changed focused => {
+                            if (self.focused) {
+                                root.reveal-at(self.absolute-position.y, self.height);
+                            }
+                        }
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: "EXPRESSION PEDAL";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                                font-weight: Theme.weight-bold;
+                                letter-spacing: 0.8px;
+                            }
+                        }
+                        Button {
+                            horizontal-stretch: 0;
+                            width: 110px;
+                            text: root.midi-expression-learning ? "Cancel" : "Learn";
+                            clicked => {
+                                root.midi-expression-learn(!root.midi-expression-learning);
+                            }
+                        }
+                        Stepper {
+                            width: 180px;
+                            text: root.midi-expression-learning ? "Move it…"
+                                : root.midi-expression < 0 ? "None" : "CC " + root.midi-expression;
+                            focused: root.encoder-what == "midi-expression";
+                            adjusting: root.encoder-adjusting;
+                            can-decrement: root.midi-expression >= 0;
+                            can-increment: root.midi-expression < 119;
+                            decrement => {
+                                root.midi-expression-step(-1);
+                            }
+                            increment => {
+                                root.midi-expression-step(1);
+                            }
+                        }
+                    }
+
+                    if root.midi-available: HorizontalLayout {
                         property <bool> focused: root.encoder-what == "midi-clock";
                         changed focused => {
                             if (self.focused) {
@@ -839,7 +887,7 @@ export component SettingsView inherits Rectangle {
                     }
 
                     if root.midi-available: Text {
-                        text: "Helix-style map: PC selects presets (CC0 bank of 128), CC69 scenes, CC64 tap, CC68 tuner, CC49–56 footswitches. Other CCs are learned in the block editor.";
+                        text: "Helix-style map: PC selects presets (CC0 bank of 128), CC69 scenes, CC64 tap, CC68 tuner, CC49–56 footswitches. Other CCs are learned in the block editor. The expression pedal drives the pedal of the blocks that have one (a wah) as soon as they are added.";
                         color: Theme.text-muted;
                         font-size: Theme.font-small;
                         wrap: word-wrap;

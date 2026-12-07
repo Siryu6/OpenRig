@@ -20,6 +20,11 @@ pub enum PortType {
 /// Sample rate plugin ranges are read at until the engine gives its own
 pub const NOMINAL_SAMPLE_RATE: f32 = 48_000.0;
 
+/// `openrig:role`s (local names) of a control an expression pedal drives,
+/// heel down at its minimum and toe down at its maximum (see
+/// `state::expression`)
+pub const PEDAL_ROLES: &[&str] = &["pedalPosition"];
+
 /// A control's (min, max, default) from what the plugin states, made sane:
 /// missing bounds are 0 and 1, reversed ones swapped, the default kept
 /// inside. With `sample_rate`, the bounds were given in fractions of it
@@ -338,6 +343,16 @@ impl PluginInfo {
             return None;
         }
         self.control_inputs().position(|p| p.symbol == symbol)
+    }
+
+    /// Position of the parameter an expression pedal drives: the first
+    /// control stating one of [`PEDAL_ROLES`]
+    pub fn pedal_parameter(&self) -> Option<usize> {
+        self.control_inputs().position(|p| {
+            p.role
+                .as_deref()
+                .is_some_and(|role| PEDAL_ROLES.contains(&role))
+        })
     }
 
     /// Parameter values (in order) by port symbol, as presets save them
@@ -959,6 +974,9 @@ fn demo_plugin(
 /// as a lookahead limiter or a pitch shifter would
 pub const DEMO_LOOKAHEAD_URI: &str = "urn:pedalboard:demo:lookahead";
 
+/// Demo wah, whose pedal an expression pedal drives
+pub const DEMO_WAH_URI: &str = "urn:pedalboard:demo:wah";
+
 fn demo_plugins() -> Vec<PluginInfo> {
     let mut lookahead = demo_plugin(
         DEMO_LOOKAHEAD_URI,
@@ -1008,9 +1026,22 @@ fn demo_plugins() -> Vec<PluginInfo> {
     boost.toggled = true;
     overdrive.ports.push(boost);
     overdrive.num_control_ports += 2;
+    // An expression pedal drives its Pedal control (see `PEDAL_ROLES`)
+    let mut wah = demo_plugin(
+        DEMO_WAH_URI,
+        "Demo Wah",
+        "Pedalboard",
+        PluginCategory::Filter,
+        false,
+        &[("Pedal", 0.0, 1.0, 0.5), ("Level", -12.0, 12.0, 0.0)],
+    );
+    if let Some(pedal) = wah.ports.iter_mut().find(|p| p.symbol == "pedal") {
+        pedal.role = Some(PEDAL_ROLES[0].to_string());
+    }
 
     vec![
         lookahead,
+        wah,
         demo_plugin(
             "urn:pedalboard:demo:compressor",
             "Demo Compressor",

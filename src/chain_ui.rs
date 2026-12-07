@@ -64,6 +64,17 @@ fn blocks(app: &App, state: &Arc<AppState>) {
             refresh_chain(&app, state);
         }
     });
+    on!(
+        app,
+        state,
+        on_set_auto_engage,
+        |app, state, instance_id, on| {
+            if let Some(instance_id) = id(instance_id) {
+                report(&app, state.set_auto_engage(instance_id, on));
+                refresh_chain(&app, state);
+            }
+        }
+    );
     on!(app, state, on_set_color, |app, state, instance_id, name| {
         if let Some(instance_id) = id(instance_id) {
             let name = Some(name.to_string()).filter(|n| views::block_color(n).is_some());
