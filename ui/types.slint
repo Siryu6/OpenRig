@@ -507,6 +507,10 @@ export struct ScopeLive {
     peak: string,
     peak-fill: string,
     peak-text: string,
+    // The level a reverb's swell lets through now, 0 to 1, when it swells
+    // in after each note
+    swell-shown: bool,
+    swell: float,
 }
 
 // The bar of a stutter, slicer or rhythmic gate, as its plugin streams it

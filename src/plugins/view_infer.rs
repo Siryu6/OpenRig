@@ -15,7 +15,7 @@ use super::faceplate::View;
 use super::scanner::{PluginCategory, PluginInfo, PortInfo, PortType, Stream, IR_SPACE_URI};
 use super::scope::{
     note_beats, BandDecay, Cutoff, Cycle, Decay, Division, Drawn, Echoes, Level, Scope, ScopeKind,
-    Shift, ShiftUnit, Sweep, Tone, ToneBand, ToneStack, Wave, Waveform,
+    Shift, ShiftUnit, Sweep, Swell, Tone, ToneBand, ToneStack, Wave, Waveform,
 };
 
 /// LV2 classes drawn as an EQ
@@ -838,12 +838,15 @@ fn cycle(info: &PluginInfo) -> Option<Cycle> {
 }
 
 /// A reverb's decay: its time (RT60) in s or ms, and its pre-delay and the
-/// decay of its low and high bands when it has them. None without a decay
+/// decay of its low and high bands when it has them, and its swell when it
+/// fades in after each note (an `openrig:modulationGain` meter of the
+/// level it lets through, an `openrig:attack` rise). None without a decay
 /// time in a unit (a "Length" from 0 to 1 says nothing of seconds).
 fn decay(info: &PluginInfo) -> Option<Decay> {
     let (mut time, mut pre_delay) = (None, None);
     let (mut low, mut high) = (None, None);
     let (mut low_cross, mut high_cross) = (None, None);
+    let mut rise = None;
     let band = |port: &PortInfo| BandDecay {
         control: port.symbol.clone(),
         seconds: seconds_per_unit(port),
@@ -864,6 +867,7 @@ fn decay(info: &PluginInfo) -> Option<Decay> {
                 "decayHigh" => high = Some(band(port)),
                 "crossoverLow" => low_cross = Some(port.symbol.clone()),
                 "crossoverHigh" => high_cross = Some(port.symbol.clone()),
+                "attack" => rise = seconds_per_unit(port).map(|s| (port.symbol.clone(), s)),
                 _ => {}
             }
             continue;
@@ -903,6 +907,17 @@ fn decay(info: &PluginInfo) -> Option<Decay> {
         pre_delay,
         low: with_cross(low, low_cross),
         high: with_cross(high, high_cross),
+        swell: info
+            .ports
+            .iter()
+            .find(|p| {
+                p.port_type == PortType::ControlOutput
+                    && p.role.as_deref() == Some("modulationGain")
+            })
+            .map(|p| Swell {
+                rise,
+                level: p.symbol.clone(),
+            }),
     })
 }
 
@@ -1665,6 +1680,29 @@ mod tests {
             .expect("OR Plate");
         assert_eq!(d.low.and_then(|b| b.crossover).as_deref(), Some("xo"));
         assert!(d.high.is_some_and(|b| b.seconds.is_none()));
+        assert!(d.swell.is_none());
+        // OR Swell: a rise in ms and a meter of the level it lets through
+        let mut level = ranged("Swell level", "swell_gain", None, 0.0, 1.0);
+        level.port_type = PortType::ControlOutput;
+        let swell = stated(
+            Some(View::DecayCurve),
+            vec![
+                (
+                    ranged("Rise", "rise", Some("ms"), 50.0, 4000.0),
+                    Some("attack"),
+                ),
+                (
+                    ranged("Decay", "decay", Some("s"), 0.5, 20.0),
+                    Some("decay"),
+                ),
+                (level, Some("modulationGain")),
+            ],
+        );
+        let s = scope(&swell)
+            .and_then(|s| s.decay()?.swell.clone())
+            .expect("OR Swell");
+        assert_eq!(s.level, "swell_gain");
+        assert_eq!(s.rise, Some(("rise".into(), 0.001)));
     }
 
     #[test]

@@ -408,6 +408,28 @@ pub struct Decay {
     /// The decay of the low and high bands, when they have their own
     pub low: Option<BandDecay>,
     pub high: Option<BandDecay>,
+    /// A reverb that swells in after each note
+    pub swell: Option<Swell>,
+}
+
+/// The swell of a reverb that fades in after each note picked
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swell {
+    /// Time it takes to rise from silence to full level, and seconds per
+    /// unit of it
+    pub rise: Option<(String, f32)>,
+    /// Meter of the level it lets through now, 0 to 1
+    pub level: String,
+}
+
+/// Level of a swell `t` seconds into a rise of `rise` seconds, 0 to 1:
+/// `sin²(π/2 · t/rise)`, no step at the start and no corner at the top
+pub fn swell_at(t: f32, rise: f32) -> f32 {
+    if rise <= 0.0 {
+        return 1.0;
+    }
+    let p = (t / rise).clamp(0.0, 1.0);
+    (std::f32::consts::FRAC_PI_2 * p).sin().powi(2)
 }
 
 /// The decay of a band, against the middle one
@@ -450,6 +472,14 @@ impl Decay {
     /// Value of the decay control for `seconds`
     pub fn time_value(&self, seconds: f32) -> f32 {
         seconds / self.seconds
+    }
+
+    /// Time the swell takes to rise, seconds (none without a swell or its
+    /// rise)
+    pub fn rise(&self, value: &impl Fn(&str) -> Option<f32>) -> Option<f32> {
+        let (symbol, seconds) = self.swell.as_ref()?.rise.as_ref()?;
+        let t = value(symbol)? * seconds;
+        (t.is_finite() && t >= 0.0).then_some(t)
     }
 }
 
@@ -781,12 +811,33 @@ mod tests {
                 seconds: Some(0.001),
                 crossover: None,
             }),
+            swell: Some(Swell {
+                rise: Some(("rise".into(), 0.001)),
+                level: "swell_gain".into(),
+            }),
         };
-        let v = values(&[("decay", 2.0), ("pre", 20.0), ("low", 1.5), ("high", 800.0)]);
+        let v = values(&[
+            ("decay", 2.0),
+            ("pre", 20.0),
+            ("low", 1.5),
+            ("high", 800.0),
+            ("rise", 600.0),
+        ]);
         assert_eq!(d.rt60(&v), Some(2.0));
         assert!((d.pre_delay(&v) - 0.02).abs() < 1e-6);
         assert_eq!(d.band(d.low.as_ref().unwrap(), &v), Some(3.0));
         assert!((d.band(d.high.as_ref().unwrap(), &v).unwrap() - 0.8).abs() < 1e-6);
+        assert!((d.rise(&v).unwrap() - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_swell_rises_smoothly_to_full_level() {
+        assert_eq!(swell_at(0.0, 0.8), 0.0);
+        assert!((swell_at(0.4, 0.8) - 0.5).abs() < 1e-6);
+        assert_eq!(swell_at(0.8, 0.8), 1.0);
+        assert_eq!(swell_at(2.0, 0.8), 1.0);
+        // No rise: at full level at once
+        assert_eq!(swell_at(0.0, 0.0), 1.0);
     }
 
     #[test]
