@@ -4,9 +4,9 @@ Three levels, as on a Helix or a Quad Cortex:
 
 | Level | What it holds | Switch time |
 |-------|---------------|-------------|
-| **Preset** | The whole chain: blocks, splits, parameters, colours, its scenes and its tempo | 20 ms crossfade |
+| **Preset** | The whole chain: blocks, splits, parameters, colours, its scenes and its tempo | 20 ms crossfade, tails ring on (spillover) |
 | **Scene** (in a preset) | Bypass, parameters and split settings of the blocks of the preset | Instant, no rebuild, tails ring on |
-| **Setlist** | 8 preset slots for a gig, all preloaded in memory | 20 ms crossfade |
+| **Setlist** | 8 preset slots for a gig, all preloaded in memory | 20 ms crossfade, tails ring on (spillover) |
 
 ## Scenes
 
@@ -211,5 +211,20 @@ is the same in every scene, and is sent live (`ChainCommand::SetTrails`)
 without a rebuild. Turned off while a tail is playing, it is taken once the
 block is on again, so the tail playing is not cut.
 Other blocks are bypassed with a 10 ms ramp. Tails survive scene changes and
-footswitch bypasses; a preset change or a structural edit crossfades to a new
-chain, which ends them over 20 ms.
+footswitch bypasses.
+
+A preset change or a structural edit crossfades to a new chain. With
+**Preset change: Spillover** (Settings, Scenes and presets; on by default,
+saved with the session as `live.spillover`), the tails of the old chain ring
+on over the new one: its input fades out over the 20 ms instead of its
+output, then every delay and reverb in it is bypassed, so each rings out
+with its trails, or stops without them. The blocks after a delay or reverb
+keep running and shape its tail as before; the blocks before any of them
+only get silence and stop, so an amp or a drive costs nothing once the
+switch is over. Returns play silence, sends keep sending the tails. The old
+chain is dropped (off the audio thread) once every delay and reverb in it
+is bypassed and silent, or faded out after 30 seconds. A chain with no
+delay or reverb playing, with their trails off, or with **Cut** chosen,
+crossfades out in 20 ms as before. At most two old chains play at once: a
+third switch fades the oldest out in 10 ms. See `ChainSwitcher` and
+`EffectChain::spill`.

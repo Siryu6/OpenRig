@@ -123,7 +123,7 @@ export component App inherits Window {
     private property <int> display-start: root.system-start
         + (root.system-available ? root.system-settings.length + (root.system-changed ? 2 : 0) : 0);
     private property <int> scenes-start: root.display-start + 1;
-    private property <int> midi-start: root.scenes-start + 1;
+    private property <int> midi-start: root.scenes-start + 2;
     private property <int> netmidi-start: root.midi-start + (root.midi-available ? 2 : 0);
     private property <int> netmidi-session-start: root.netmidi-start + 3;
     private property <int> netmidi-device-start: root.netmidi-session-start
@@ -335,6 +335,7 @@ export component App inherits Window {
     in-out property <bool> preset-modified: false;
     in-out property <bool> scene-edited: false;
     in-out property <bool> scene-edits-discard: false;  // leaving a scene drops its edits
+    in-out property <bool> spillover: true;             // a preset change lets the last one ring out
     in-out property <int> footswitch-down-mask: 0;  // bit n: switch n held
     // Settings → Hardware: GPIOs of the switches and encoder (-1: no button)
     in-out property <[int]> hardware-footswitch-pins: [];
@@ -554,6 +555,7 @@ export component App inherits Window {
     callback midi-clock-changed(bool);
     callback light-theme-changed(bool);
     callback scene-edits-changed(bool);         // true: Discard
+    callback spillover-changed(bool);
     // Network MIDI (Settings → MIDI; on the pedalboard OS)
     in property <bool> netmidi-available: false;
     in property <bool> netmidi-enabled: false;
@@ -951,7 +953,7 @@ export component App inherits Window {
             return { what: "display-light", index: 0 };
         }
         if (i < root.midi-start) {
-            return { what: "scene-edits", index: 0 };
+            return { what: i == root.scenes-start ? "scene-edits" : "spillover", index: 0 };
         }
         if (i < root.netmidi-start) {
             return { what: i == root.midi-start ? "midi-channel" : "midi-clock", index: 0 };
@@ -1190,6 +1192,10 @@ export component App inherits Window {
         } else if (s.what == "scene-edits") {
             if (root.scene-edits-discard != (d > 0)) {
                 root.scene-edits-changed(d > 0);
+            }
+        } else if (s.what == "spillover") {
+            if (root.spillover != (d < 0)) {
+                root.spillover-changed(d < 0);
             }
         } else if (s.what == "interface-input") {
             root.interface-input-step(d);
@@ -2050,6 +2056,10 @@ export component App inherits Window {
                 scene-edits-discard: root.scene-edits-discard;
                 scene-edits-changed(discard) => {
                     root.scene-edits-changed(discard);
+                }
+                spillover: root.spillover;
+                spillover-changed(on) => {
+                    root.spillover-changed(on);
                 }
                 netmidi-available: root.netmidi-available;
                 netmidi-enabled: root.netmidi-enabled;

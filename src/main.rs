@@ -1341,6 +1341,11 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
         });
         app.set_scene_edits_discard(discard);
     });
+    app.set_spillover(state.live_settings().spillover);
+    on!(app, state, on_spillover_changed, |app, state, on| {
+        state.set_spillover(on);
+        app.set_spillover(on);
+    });
 
     // === Looper ===
     // (controls run at the current tempo: a recording takes it for its bars)

@@ -152,6 +152,23 @@ impl<'a> ChainIo<'a> {
     }
 }
 
+impl ChainIo<'_> {
+    /// The same sends and part, without the inputs: returns play silence
+    /// (a chain left behind by a preset change, whose tails ring out)
+    pub fn without_inputs(&mut self) -> ChainIo<'_> {
+        ChainIo {
+            inputs: &[],
+            sends: &mut *self.sends,
+            offset: self.offset,
+            gain: self.gain,
+            gain_step: self.gain_step,
+            latency: self.latency,
+            send_mark: self.send_mark,
+            start: self.start,
+        }
+    }
+}
+
 /// No inputs and no sends: returns play silence, sends go nowhere
 pub fn no_io<R>(f: impl FnOnce(&mut ChainIo) -> R) -> R {
     let mut sends: [[Vec<f32>; 2]; 0] = [];
@@ -1216,6 +1233,47 @@ fn for_each_instance(nodes: &mut [ProcNode], f: &mut impl FnMut(&mut PluginInsta
     }
 }
 
+/// True if `f` holds for any plugin instance in `nodes`
+fn any_instance(nodes: &[ProcNode], f: &impl Fn(&PluginInstance) -> bool) -> bool {
+    nodes.iter().any(|node| match node {
+        ProcNode::Plugin(plugin) => f(&plugin.left) || plugin.right.as_deref().is_some_and(f),
+        ProcNode::Split(split) => any_instance(&split.top, f) || any_instance(&split.bottom, f),
+        ProcNode::Route(_) => false,
+    })
+}
+
+/// Set `nodes` to spill over (see [`EffectChain::spill`]), the signal
+/// entering them holding a tail if `ringing`; returns whether the signal
+/// out of them does
+fn spill_nodes(nodes: &mut [ProcNode], mut ringing: bool) -> bool {
+    for node in nodes {
+        match node {
+            ProcNode::Plugin(plugin) => {
+                let tail =
+                    plugin.left.rings_out() && plugin.left.has_trails() && !plugin.left.is_idle();
+                // A delay or reverb rings out (or, its trails off, stops);
+                // a block before any of them only gets silence: off. A
+                // block after one keeps shaping its tail.
+                if plugin.left.rings_out() || !ringing {
+                    for instance in plugin.instances().filter(|i| !i.is_bypassed()) {
+                        instance.set_bypass(true);
+                    }
+                }
+                ringing |= tail;
+            }
+            ProcNode::Split(split) => {
+                let top = spill_nodes(&mut split.top, ringing);
+                let bottom = spill_nodes(&mut split.bottom, ringing);
+                ringing = top || bottom;
+            }
+            // A return brings in its input instead: silence from now on
+            ProcNode::Route(route) if !route.send => ringing = false,
+            ProcNode::Route(_) => {}
+        }
+    }
+    ringing
+}
+
 /// Apply a command to the node it targets; returns true if found
 fn apply_to(nodes: &mut [ProcNode], command: &ChainCommand) -> bool {
     let Some(target) = command.target() else {
@@ -1602,6 +1660,29 @@ impl EffectChain {
     /// The chain feeds a send bus: it must run on the audio thread
     pub fn has_send(&self) -> bool {
         self.has_send
+    }
+
+    /// True if a delay or reverb with its trails on is playing: left
+    /// behind by a preset change, the chain would have a tail to spill
+    /// over
+    pub fn can_spill(&self) -> bool {
+        any_instance(&self.nodes, &|i| {
+            i.rings_out() && i.has_trails() && !i.is_idle()
+        })
+    }
+
+    /// Left behind by a preset change, its input faded out: every delay
+    /// and reverb is bypassed, so it rings out with its trails (or stops
+    /// without them), the blocks after them keep shaping the tails, and
+    /// the blocks before them, which only get silence, stop (audio thread)
+    pub fn spill(&mut self) {
+        spill_nodes(&mut self.nodes, false);
+    }
+
+    /// True once every delay and reverb is bypassed and silent: what the
+    /// chain spilled over is over
+    pub fn tails_over(&self) -> bool {
+        !any_instance(&self.nodes, &|i| i.rings_out() && !i.tail_over())
     }
 
     /// Cores to run a period of `len` samples on: one more for each
@@ -2292,6 +2373,49 @@ mod tests {
         assert!(plugin_proc(&mut chain, ID)
             .instances()
             .all(|i| i.is_bypassed()));
+    }
+
+    fn space(id: usize) -> ChainNode {
+        ChainNode::Plugin {
+            instance_id: id,
+            uri: scanner::IR_SPACE_URI.to_string(),
+            enabled: true,
+            num_inputs: 1,
+            num_outputs: 1,
+        }
+    }
+
+    fn bypassed(chain: &mut EffectChain, id: usize) -> bool {
+        plugin_proc(chain, id).instances().all(|i| i.is_bypassed())
+    }
+
+    #[test]
+    fn a_spilling_chain_keeps_only_its_tails_and_what_follows_them() {
+        let host = Lv2Host::demo();
+        let spec = |trails: HashMap<usize, bool>| ChainSpec {
+            nodes: vec![cab(0), space(1), cab(2)],
+            trails,
+            ..Default::default()
+        };
+        let (mut chain, errors) = EffectChain::build(&spec(HashMap::new()), &host, 48000.0, 64);
+        assert!(errors.is_empty());
+        assert!(chain.can_spill());
+        chain.spill();
+        // Before the space: silence only, off; the space rings out; the
+        // cabinet after it keeps shaping its tail
+        assert!(bypassed(&mut chain, 0));
+        assert!(bypassed(&mut chain, 1));
+        assert!(!bypassed(&mut chain, 2));
+        assert!(!chain.tails_over());
+        // The space has nothing in it: quiet for 0.5 s, it is over
+        for _ in 0..48000 / 2 / 64 + 2 {
+            run(&mut chain, 0.0);
+        }
+        assert!(chain.tails_over());
+
+        // Its trails off, it has no tail to spill
+        let (chain, _) = EffectChain::build(&spec(HashMap::from([(1, false)])), &host, 48000.0, 64);
+        assert!(!chain.can_spill());
     }
 
     #[test]

@@ -79,6 +79,8 @@ export component SettingsView inherits Rectangle {
     // Scenes: what leaving a scene does with the changes made to it
     in property <bool> scene-edits-discard: false;
     callback scene-edits-changed(bool);              // true: Discard
+    in property <bool> spillover: true;
+    callback spillover-changed(bool);                // true: the last preset's tails ring out
 
     // Network MIDI (RTP-MIDI, on the pedalboard OS only)
     in property <bool> netmidi-available: false;
@@ -635,7 +637,7 @@ export component SettingsView inherits Rectangle {
                             alignment: center;
                             spacing: 2px;
                             Text {
-                                text: "Scenes";
+                                text: "Scenes and presets";
                                 color: Theme.text-primary;
                                 font-size: Theme.font-title;
                                 font-weight: Theme.weight-semibold;
@@ -678,6 +680,46 @@ export component SettingsView inherits Rectangle {
                             adjusting: root.encoder-adjusting;
                             activated(i) => {
                                 root.scene-edits-changed(i == 1);
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        property <bool> focused: root.encoder-what == "spillover";
+                        changed focused => {
+                            if (self.focused) {
+                                root.reveal-at(self.absolute-position.y, self.height);
+                            }
+                        }
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text {
+                                text: "PRESET CHANGE";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                                font-weight: Theme.weight-bold;
+                                letter-spacing: 0.8px;
+                            }
+                            Text {
+                                text: root.spillover
+                                    ? "Delays and reverbs of the last preset ring out."
+                                    : "The last preset stops at once.";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-small;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Segmented {
+                            width: 220px;
+                            options: ["Spillover", "Cut"];
+                            current-index: root.spillover ? 0 : 1;
+                            focused: root.encoder-what == "spillover";
+                            adjusting: root.encoder-adjusting;
+                            activated(i) => {
+                                root.spillover-changed(i == 0);
                             }
                         }
                     }

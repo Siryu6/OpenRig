@@ -323,8 +323,10 @@ What OpenRig does, in more technical detail than the
   the tempo and, held, opens the tuner. The tempo drives the BPM ports of
   LV2 plugins and the bar position of the plugins that follow the
   transport: a tap lands on a beat, a MIDI Start on the first beat.
-- **Tails (spillover)**: delays and reverbs keep ringing when bypassed or
-  when the scene changes, for up to 30 seconds. LV2 plugins with an
+- **Tails (spillover)**: delays and reverbs keep ringing when bypassed,
+  when the scene changes and, with Spillover on (Settings), when the preset
+  changes, for up to 30 seconds; only they and the blocks after them keep
+  running. LV2 plugins with an
   `lv2:enabled` port keep running bypassed with that port at 0, and play
   their own tail. A **Trails** switch in the block's editor turns it off
   per block (saved in the preset). See [SCENES.md](SCENES.md#tails-spillover).

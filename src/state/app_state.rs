@@ -1039,6 +1039,9 @@ pub struct LiveSettings {
     /// What leaving a scene does with the changes made while playing it
     #[serde(default)]
     pub scene_edits: SceneEdits,
+    /// Changing preset lets the delays and reverbs of the last one ring out
+    #[serde(default = "yes")]
+    pub spillover: bool,
 }
 
 impl Default for LiveSettings {
@@ -1047,6 +1050,7 @@ impl Default for LiveSettings {
             mode: FootswitchMode::default(),
             tap_switch: true,
             scene_edits: SceneEdits::default(),
+            spillover: true,
         }
     }
 }
@@ -1362,6 +1366,7 @@ impl AppState {
         }
         let session: Session = serde_json::from_str(&std::fs::read_to_string(path)?)?;
         *self.live.locked() = session.live;
+        self.send_spillover();
         self.light_theme
             .store(session.light_theme, Ordering::Relaxed);
         self.dsp_cores.store(session.dsp_cores, Ordering::Relaxed);
@@ -1413,8 +1418,17 @@ impl AppState {
     /// Connect to the audio engine and send it the current chain
     pub fn set_audio_control(&self, control: ChainControl) {
         self.audio.locked().control = Some(control);
+        self.send_spillover();
         let chain = self.effect_chain.locked();
         self.send_spec(&chain);
+    }
+
+    /// Tell the audio engine whether a preset change spills over
+    fn send_spillover(&self) {
+        let on = self.live_settings().spillover;
+        if let Some(control) = &self.audio.locked().control {
+            control.spillover.store(on, Ordering::Relaxed);
+        }
     }
 
     /// Next error reported by the audio side (plugin failing to load...)
@@ -2270,6 +2284,14 @@ impl AppState {
         self.mark_dirty();
     }
 
+    /// Let the delays and reverbs of a preset ring out when another one
+    /// is loaded, or cut them
+    pub fn set_spillover(&self, on: bool) {
+        self.live.locked().spillover = on;
+        self.send_spillover();
+        self.mark_dirty();
+    }
+
     /// Block toggled by stomp switch `slot`: the one assigned to it, else
     /// the n-th block not assigned to another switch
     pub fn stomp_target(&self, slot: usize) -> Option<usize> {
@@ -2907,6 +2929,28 @@ mod tests {
     }
 
     #[test]
+    fn spillover_is_on_by_default_and_reaches_the_audio_engine() {
+        // Sessions from before the setting keep spilling over
+        let live: LiveSettings = serde_json::from_str("{}").unwrap();
+        assert!(live.spillover);
+
+        let (state, _dir) = state();
+        let spillover = Arc::new(AtomicBool::new(false));
+        state.set_audio_control(ChainControl {
+            spec_tx: crossbeam_channel::unbounded().0,
+            command_tx: crossbeam_channel::unbounded().0,
+            midi_tx: crossbeam_channel::unbounded().0,
+            error_rx: crossbeam_channel::unbounded().1,
+            probe_tx: crossbeam_channel::unbounded().0,
+            spillover: spillover.clone(),
+        });
+        assert!(spillover.load(Ordering::Relaxed));
+        state.set_spillover(false);
+        assert!(!spillover.load(Ordering::Relaxed));
+        assert!(!state.live_settings().spillover);
+    }
+
+    #[test]
     fn audio_receives_specs_and_commands() {
         let (state, dir) = state();
         let (spec_tx, spec_rx) = crossbeam_channel::unbounded();
@@ -2919,6 +2963,7 @@ mod tests {
             midi_tx,
             error_rx,
             probe_tx: crossbeam_channel::unbounded().0,
+            spillover: Default::default(),
         });
         assert_eq!(spec_rx.try_recv().unwrap().generation, 1);
 
