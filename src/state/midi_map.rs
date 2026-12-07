@@ -5,7 +5,7 @@
 
 use anyhow::{anyhow, Result};
 
-use super::app_state::EffectChainState;
+use super::chain_state::EffectChainState;
 use crate::audio::split_chain::walk;
 use crate::midi::{is_global, MidiAssign, MidiTarget, TOE};
 

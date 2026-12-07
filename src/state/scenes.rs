@@ -13,7 +13,7 @@
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
-use super::app_state::find_in_mut;
+use super::chain_state::find_in_mut;
 use super::stomp::{Stomp, StompMode};
 use super::EffectChainState;
 use crate::audio::split_chain::walk;
