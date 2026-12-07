@@ -107,6 +107,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             bc bison build-essential bzip2 cmake cpio file flex libncurses-dev \
             rsync unzip wget xz-utils
+      - name: System fingerprint
+        id: os
+        # A release whose system did not change (same OS_ID, os/os-id.sh)
+        # builds the app alone on the output of the last full build. Also
+        # keyed on os/Makefile (Buildroot's Rust) and the app's recipe
+        # (its libraries, the files it installs).
+        run: |
+          os_id=$(os/os-id.sh "$BOARD")
+          echo "OS_ID $os_id"
+          echo "output=os-out-$BOARD-$os_id-${{ hashFiles('os/Makefile', 'os/package/pedalboard/pedalboard.mk') }}" >>"$GITHUB_OUTPUT"
       # Buildroot, the sources it downloads and the vendored crates
       - id: downloads
         uses: actions/cache/restore@v6
@@ -114,6 +124,14 @@ jobs:
           path: os/.cache
           key: os-dl-${{ matrix.board }}-${{ hashFiles('os/Makefile', 'os/configs/**', 'os/package/**', 'Cargo.lock') }}
           restore-keys: os-dl-${{ matrix.board }}-
+      # The host tools, target tree and images of the last full build of
+      # this system, package sources pruned (os/prune-output.sh)
+      - id: output
+        uses: actions/cache/restore@v6
+        with:
+          path: os/output/${{ matrix.board }}
+          key: ${{ steps.os.outputs.output }}
+      # Restored for both builds, saved by a full build only
       - uses: actions/cache/restore@v6
         with:
           path: ${{ env.BR2_CCACHE_DIR }}
@@ -139,27 +157,51 @@ jobs:
           make -C os "$BOARD-olddefconfig"
           printf 'BR2_CCACHE=y\nBR2_CCACHE_INITIAL_SETUP="--max-size=4G"\n' >>"os/output/$BOARD/.config"
           make -C os "$BOARD-olddefconfig"
-      - name: Build
+      - name: Build the app on the cached system
+        id: app
+        if: steps.output.outputs.cache-hit == 'true'
+        # On failure the next step builds everything
+        continue-on-error: true
         env:
           PEDALBOARD_OS_VERSION: ${{ env.TAG }}
         run: |
           export PEDALBOARD_OS_VERSION=${PEDALBOARD_OS_VERSION#v}
+          # The app from a clean copy of the checkout, then the root
+          # filesystem, post-build (version, OS_ID) and the images
+          make -C os "$BOARD-pedalboard-dirclean"
+          timeout 90m make -C os "$BOARD" \
+            LINUX_VERSION_PROBED="$(cat "os/output/$BOARD/kernel.release")"
+      - name: Build
+        id: full
+        if: steps.app.outcome != 'success'
+        env:
+          PEDALBOARD_OS_VERSION: ${{ env.TAG }}
+          APP_ONLY: ${{ steps.app.outcome }}
+        run: |
+          export PEDALBOARD_OS_VERSION=${PEDALBOARD_OS_VERSION#v}
+          limit=315m
+          if [ "$APP_ONLY" = failure ]; then
+            echo "::warning::The app did not build on the cached system: building everything"
+            make -C os "$BOARD-clean" # keeps .config
+            limit=220m
+          fi
           # Stop early enough to save the compiler cache within the job limit
           status=0
-          timeout 315m make -C os "$BOARD" || status=$?
+          timeout "$limit" make -C os "$BOARD" || status=$?
           if [ "$status" = 124 ]; then
             echo "::error::Out of time: run the failed jobs again, they resume from the compiler cache saved now"
           fi
           exit "$status"
       - name: Compiler cache statistics
         if: always()
-        run: os/output/$BOARD/host/bin/ccache -s || true
+        run: '"os/output/$BOARD/host/bin/ccache" -s || true'
       - name: Remove the signing key
         if: always()
         run: rm -f os/keys/key.pem
       - name: Save the compiler cache
-        id: save-ccache
-        if: always()
+        # After a full build only, even a failed one: running the job again
+        # resumes from it
+        if: always() && steps.full.outcome != 'skipped'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.BR2_CCACHE_DIR }}
@@ -170,16 +212,6 @@ jobs:
         with:
           path: os/.cache
           key: ${{ steps.downloads.outputs.cache-primary-key }}
-      - name: Prune old caches
-        # Only the latest compiler cache of the board is used: keep the
-        # repository under its cache quota
-        if: always() && steps.save-ccache.outcome == 'success'
-        run: |
-          # Only once the new one is saved
-          [ -n "$(gh cache list -R "$GITHUB_REPOSITORY" --key "$CCACHE_KEY" --json id -q '.[].id')" ] || exit 0
-          gh cache list -R "$GITHUB_REPOSITORY" --key "os-ccache-$BOARD-" --limit 100 --json id,key \
-            -q ".[] | select(.key != \"$CCACHE_KEY\") | .id" |
-            xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY"
       - name: Package
         # Image, system and app updates, and the .json "Check for updates"
         # reads (docs/OS.md, "Updates")
@@ -190,3 +222,45 @@ jobs:
           gh release upload "$TAG" assets/"$name".img.xz assets/"$name".raucb \
             assets/"$name"-app.raucb assets/"$name".sha256 --clobber
           gh release upload "$TAG" assets/"$name".json --clobber
+      - name: Prune the system for the next releases
+        id: prune-output
+        # After a full build, once the images are out: the next releases
+        # with the same system build the app alone on it
+        if: steps.full.outcome == 'success'
+        # The release is out: a cache that cannot be made is no failure
+        continue-on-error: true
+        env:
+          OUTPUT_KEY: ${{ steps.os.outputs.output }}
+          APP_ONLY: ${{ steps.app.outcome }}
+        run: |
+          os/prune-output.sh "$BOARD"
+          du -sh "os/output/$BOARD"
+          # A cached system the app did not build on is replaced
+          if [ "$APP_ONLY" = failure ]; then
+            gh cache delete -R "$GITHUB_REPOSITORY" "$OUTPUT_KEY"
+          fi
+      - name: Save the system
+        if: steps.prune-output.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: os/output/${{ matrix.board }}
+          key: ${{ steps.os.outputs.output }}
+      - name: Prune old caches
+        # Only the latest of each cache of the board is used: keep the
+        # repository under its cache quota
+        if: always()
+        env:
+          KEEP: >-
+            os-ccache-${{ matrix.board }}-=${{ env.CCACHE_KEY }}
+            os-dl-${{ matrix.board }}-=${{ steps.downloads.outputs.cache-primary-key }}
+            os-out-${{ matrix.board }}-=${{ steps.os.outputs.output }}
+        run: |
+          for pair in $KEEP; do
+            prefix=${pair%%=*} keep=${pair#*=}
+            # Only once the one to keep is saved
+            [ -n "$keep" ] || continue
+            [ -n "$(gh cache list -R "$GITHUB_REPOSITORY" --key "$keep" --json key -q ".[] | select(.key == \"$keep\") | .key")" ] || continue
+            gh cache list -R "$GITHUB_REPOSITORY" --key "$prefix" --limit 100 --json id,key \
+              -q ".[] | select(.key != \"$keep\") | .id" |
+              xargs -r -n1 gh cache delete -R "$GITHUB_REPOSITORY"
+          done
