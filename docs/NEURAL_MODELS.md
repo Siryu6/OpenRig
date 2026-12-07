@@ -146,20 +146,27 @@ input"):
   the `in_gain` value is used, as NeuralAudio does.
 
 The level of your interface is a global setting: **Settings → Audio
-interface → Input level**, from -20 to +30 dBu in 0.5 dB steps, +12 dBu by
-default. It applies at once to every neural block playing and is saved
-with the session. To find it, look in the interface's spec sheet for the
-**maximum input level** of the input you plug the guitar into (instrument
-/ Hi-Z input, usually given in dBu, sometimes "dBu, minimum gain"). Some
-examples: an input rated "+12 dBu max" is +12; a sheet giving "+9 dBV" is
-about +11 dBu (add 2.2 dB). The value holds with the input gain knob at
-its minimum: turning the gain up lowers it by as much, so keep that knob
-where you measured it, or recalibrate. If the sheet does not say, leave
-+12 dBu: that is what OpenRig used before the setting existed.
+interface → Input level**, from -20 to +30 dBu in 0.5 dB steps, or **Not
+set** (the default, and what Clear goes back to). Not set, neural blocks
+assume +12 dBu, what OpenRig used before the setting existed. The level
+applies at once to every block playing and is saved with the session. To
+find it, look in the interface's spec sheet for the **maximum input level**
+of the input you plug the guitar into (instrument / Hi-Z input, usually
+given in dBu, sometimes "dBu, minimum gain"). Some examples: an input rated
+"+12 dBu max" is +12; a sheet giving "+9 dBV" is about +11 dBu (add
+2.2 dB). The value holds with the input gain knob at its minimum: turning
+the gain up lowers it by as much, so keep that knob where you measured it,
+or recalibrate.
+
+The same level drives the circuit pedals of OpenRig FX (see
+[FEATURES.md](FEATURES.md), "Interface input level"). Sessions saved before
+it could be cleared always held +12 dBu: they load as Not set, so the
+circuit pedals keep sounding as they did; any other level they held is
+kept.
 
 Presets saved before Calibrate existed had one Normalize switch doing
 both: they load with Calibrate set as their Normalize, so they sound the
-same, and at the default +12 dBu nothing changes.
+same, and with the level not set nothing changes.
 
 ### Quality
 

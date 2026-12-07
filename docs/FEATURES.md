@@ -172,6 +172,17 @@ What OpenRig does, in more technical detail than the
   Calibrate (input level from the capture's `input_level_dbu` and the
   interface level set in Settings → Audio interface) are separate switches,
   as in the NAM plugin. Saved in presets. See [NEURAL_MODELS.md](NEURAL_MODELS.md).
+- **Interface input level**: Settings → Audio interface → Input level, the
+  dBu at which the interface input reaches 0 dBFS (its "maximum input
+  level"), or Not set. Neural blocks with Calibrate on use it (+12 dBu when
+  not set), and so do plugins with a control whose `openrig:role` is
+  `openrig:inputCalibration` (the circuit pedals of OpenRig FX: Green
+  Drive, Black Dist, Drive): the host sets that control to the level, in
+  its range, before every run, so a change applies at once, and hides it
+  (no knob, not in presets, views or MIDI learn, like `lv2:enabled`). Not
+  set, the control keeps its default: the pedal's factory voicing. Same
+  convention on both sides (dBu of a full-scale sine), no conversion. See
+  `src/plugins/interface_level.rs`.
 - **Cabinet and Space blocks**: impulse response loaders (`.wav`) for
   cabinets and rooms, with level, dry/wet mix (35 % by default on Space),
   loudness normalization (unity gain over the guitar band, 80 Hz – 5 kHz) and low / high cut. Zero latency; the tail of long room responses is

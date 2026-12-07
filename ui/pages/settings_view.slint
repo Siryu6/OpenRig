@@ -101,12 +101,14 @@ export component SettingsView inherits Rectangle {
     callback netmidi-forget(string, string);
 
     // Audio processing
-    // Level at which the audio interface input reaches 0 dBFS (dBu)
+    // Level at which the audio interface input reaches 0 dBFS (dBu), if set
+    in property <bool> interface-input-set: false;
     in property <float> interface-input-dbu: 12;
-    in property <string> interface-input-label: "+12.0 dBu";
+    in property <string> interface-input-label: "Not set";
     in property <float> interface-input-min: -20;
     in property <float> interface-input-max: 30;
     callback interface-input-step(int);
+    callback interface-input-clear();
     in property <int> dsp-cores: 0;                  // 0 = Auto
     in property <int> dsp-max-cores: 1;              // cores the effect chain can use
     callback dsp-cores-changed(int);
@@ -1658,7 +1660,7 @@ export component SettingsView inherits Rectangle {
             }
 
             // ------------------------------------------ Audio interface
-            if Features.nam: Card {
+            Card {
                 VerticalLayout {
                     padding: Theme.space-lg;
                     spacing: Theme.space-md;
@@ -1683,7 +1685,7 @@ export component SettingsView inherits Rectangle {
                                 font-weight: Theme.weight-semibold;
                             }
                             Text {
-                                text: "Neural amps with Calibrate on get hit as hard as the gear they captured";
+                                text: "Circuit pedals and neural amps (Calibrate on) get hit as hard as the real gear";
                                 color: Theme.text-secondary;
                                 font-size: Theme.font-small;
                                 wrap: word-wrap;
@@ -1715,8 +1717,8 @@ export component SettingsView inherits Rectangle {
                             text: root.interface-input-label;
                             focused: root.encoder-what == "interface-input";
                             adjusting: root.encoder-adjusting;
-                            can-decrement: root.interface-input-dbu > root.interface-input-min;
-                            can-increment: root.interface-input-dbu < root.interface-input-max;
+                            can-decrement: !root.interface-input-set || root.interface-input-dbu > root.interface-input-min;
+                            can-increment: !root.interface-input-set || root.interface-input-dbu < root.interface-input-max;
                             decrement => {
                                 root.interface-input-step(-1);
                             }
@@ -1724,10 +1726,19 @@ export component SettingsView inherits Rectangle {
                                 root.interface-input-step(1);
                             }
                         }
+                        if root.interface-input-set: Button {
+                            text: "Clear";
+                            horizontal-stretch: 0;
+                            variant: "ghost";
+                            focused: root.encoder-what == "interface-input-clear";
+                            clicked => {
+                                root.interface-input-clear();
+                            }
+                        }
                     }
 
                     Text {
-                        text: "The level at which the input reaches 0 dBFS: \"maximum input level\" in your interface's specs, for the input and gain you play through. +12 dBu if unsure.";
+                        text: "The level at which the input reaches 0 dBFS: \"maximum input level\" in your interface's specs, for the input you play through. Specs give it with the gain knob all the way down: keep it there, or take off what you turn it up. Not set, neural amps assume +12 dBu and circuit pedals keep their factory voicing.";
                         color: Theme.text-secondary;
                         font-size: Theme.font-small;
                         wrap: word-wrap;

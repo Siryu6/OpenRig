@@ -3,7 +3,6 @@
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{anyhow, Result};
 
@@ -31,23 +30,6 @@ extern "C" {
 /// Quality values of the block's Quality control
 pub const QUALITY_FULL: f32 = 1.0;
 pub const QUALITY_LIGHT: f32 = 0.0;
-
-/// The interface input level (see [`super::interface_level`]), as f32
-/// bits: read by every neural block on the audio thread, so a change
-/// applies to the blocks playing
-static INTERFACE_INPUT_DBU: AtomicU32 = AtomicU32::new(0x4140_0000); // 12.0
-
-/// Level (dBu) at which the audio interface input reaches 0 dBFS
-pub fn interface_input_dbu() -> f32 {
-    f32::from_bits(INTERFACE_INPUT_DBU.load(Ordering::Relaxed))
-}
-
-/// Set the interface input level (dBu), kept in range. The blocks playing
-/// follow it from their next run. Real-time safe.
-pub fn set_interface_input_dbu(dbu: f32) {
-    let dbu = super::interface_level::clamp(dbu);
-    INTERFACE_INPUT_DBU.store(dbu.to_bits(), Ordering::Relaxed);
-}
 
 /// A loaded model, ready to process audio
 pub struct NamModel {
@@ -309,15 +291,6 @@ mod tests {
         let unknown = NamModel::load(&example("slimmable_container.nam"), 48000.0, 128).unwrap();
         assert_eq!(unknown.input_level_dbu(), None);
         assert_eq!(unknown.input_adjustment_db(4.0), 0.0);
-    }
-
-    #[test]
-    fn starts_at_the_default_interface_level() {
-        // Tests run in parallel: the shared level is only read
-        assert_eq!(
-            interface_input_dbu(),
-            super::super::interface_level::DEFAULT
-        );
     }
 
     #[test]
