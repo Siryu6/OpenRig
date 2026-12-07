@@ -9,15 +9,15 @@ pub(super) struct RouteProc {
     /// Send bus or input (0 = the first)
     pub(super) port: usize,
     /// Port chosen while the old one fades out
-    pub(super) next_port: Option<usize>,
+    next_port: Option<usize>,
     pub(super) enabled: bool,
     /// Level (linear) and return mix (0..1), with their ramped values
-    pub(super) level: f32,
+    level: f32,
     pub(super) mix: f32,
-    pub(super) level_now: f32,
-    pub(super) mix_now: f32,
-    pub(super) step: f32,
-    pub(super) stereo: bool,
+    level_now: f32,
+    mix_now: f32,
+    step: f32,
+    stereo: bool,
     /// Return: delay of the input, to meet the signal at its place, when
     /// a block of the chain can be late
     pub(super) delay: Option<Box<DelayLine>>,
@@ -78,7 +78,7 @@ impl RouteProc {
     /// Ramp targets of the level and of the return mix: a bypassed send
     /// stops adding to its bus, a bypassed return lets the signal through,
     /// and both fade out before changing port
-    pub(super) fn targets(&self) -> (f32, f32) {
+    fn targets(&self) -> (f32, f32) {
         let on = self.enabled && self.next_port.is_none();
         let mix = if on { self.mix } else { 0.0 };
         let level = if self.send && !on { 0.0 } else { self.level };
@@ -88,7 +88,7 @@ impl RouteProc {
     /// Frames a return delays its input by: the signal at its place is as
     /// late as the blocks before it, or, after a send (an effect loop), as
     /// the blocks since that send
-    pub(super) fn input_delay(io: &ChainIo) -> usize {
+    fn input_delay(io: &ChainIo) -> usize {
         io.latency.saturating_sub(io.send_mark.unwrap_or(0))
     }
 

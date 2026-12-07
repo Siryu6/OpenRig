@@ -18,6 +18,7 @@ mod block_sound;
 mod browser_ui;
 #[cfg(feature = "store")]
 mod catalog_ui;
+mod chain_ui;
 mod drives_ui;
 mod dynamics_ui;
 mod eq_ui;
@@ -38,6 +39,7 @@ mod models_ui;
 mod network_midi_ui;
 mod plates;
 mod plugin_view;
+mod presets_ui;
 mod rack_ui;
 #[cfg(feature = "remote")]
 mod remote_ui;
@@ -93,7 +95,7 @@ mod generated {
 }
 use generated::*;
 
-use models_ui::{pack_choice, show_model_choices};
+pub(crate) use presets_ui::{load_preset, refresh_presets, refresh_setlists, setlist_slot};
 use rack_ui::{arrange, drop_slots, node, param_symbol, refresh_editor, select_block, update_node};
 pub(crate) use rack_ui::{
     block_name, block_tint, block_uri, refresh_chain, rgb, show_bypass, show_controlled,
@@ -118,16 +120,6 @@ pub(crate) fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
 
 pub(crate) fn id(value: i32) -> Option<usize> {
     usize::try_from(value).ok()
-}
-
-/// Split type from its UI name
-fn split_type(kind: &str) -> Result<SplitType> {
-    match kind {
-        "ab" => Ok(SplitType::Ab),
-        "mix" => Ok(SplitType::Mix),
-        "lr" => Ok(SplitType::Lr),
-        other => Err(anyhow::anyhow!("Unknown split type: {}", other)),
-    }
 }
 
 /// Show an error in the status toast (and the log)
@@ -295,58 +287,6 @@ thread_local! {
     static PINNED: std::cell::RefCell<Option<Pinned>> = const { std::cell::RefCell::new(None) };
 }
 
-pub(crate) fn refresh_presets(app: &App, state: &AppState) {
-    let presets: Vec<PresetInfo> = views::preset_views(state)
-        .into_iter()
-        .map(|p| PresetInfo {
-            id: p.id.into(),
-            name: p.name.into(),
-            description: p.description.into(),
-            plugin_count: p.plugin_count as i32,
-            modified_date: p.modified.into(),
-        })
-        .collect();
-    app.set_presets(model(presets));
-    app.set_current_preset_name(state.current_preset_name().into());
-    app.set_current_preset_id(state.current_preset_id().unwrap_or_default().into());
-}
-
-pub(crate) fn refresh_setlists(app: &App, state: &AppState) {
-    let scenes: Vec<SceneInfo> = views::setlist_views(state)
-        .into_iter()
-        .map(|s| SceneInfo {
-            id: s.id.into(),
-            name: s.name.into(),
-            description: s.description.into(),
-            preset_count: s.preset_count as i32,
-        })
-        .collect();
-    let slots: Vec<SceneSlotInfo> = views::setlist_slot_views(state)
-        .into_iter()
-        .map(|s| SceneSlotInfo {
-            slot_number: s.slot as i32,
-            preset_id: s.preset_id.into(),
-            preset_name: s.preset_name.into(),
-            is_empty: s.is_empty,
-            active: s.active,
-        })
-        .collect();
-    let current = state
-        .current_setlist_id()
-        .and_then(|id| {
-            state
-                .setlist_refs()
-                .into_iter()
-                .find(|(scene, _)| *scene == id)
-        })
-        .map(|(_, name)| name)
-        .unwrap_or_else(|| "No setlist".to_string());
-    app.set_scenes(model(scenes));
-    app.set_scene_slots(model(slots));
-    app.set_current_scene_name(current.into());
-    live_ui::refresh(app, state);
-}
-
 fn refresh_all(app: &App, state: &AppState) {
     refresh_chain(app, state);
     refresh_presets(app, state);
@@ -354,253 +294,63 @@ fn refresh_all(app: &App, state: &AppState) {
 }
 
 fn setup_callbacks(app: &App, state: &Arc<AppState>) {
-    // === Chain editing ===
-    app.set_block_colors(model(
-        views::BLOCK_COLORS
-            .iter()
-            .map(|(name, label, value)| ColorChoice {
-                name: (*name).into(),
-                label: (*label).into(),
-                color: rgb(*value),
-            })
-            .collect(),
-    ));
-    on!(app, state, on_drag_started, |app, state, instance_id| {
-        let slots = id(instance_id).map_or_else(Vec::new, |i| drop_slots(state, i));
-        app.set_drop_slots(model(
-            slots
-                .into_iter()
-                .map(|s| DropSlotView { x: s.x, y: s.y })
-                .collect(),
-        ));
-    });
-    on!(
-        app,
-        state,
-        on_node_dropped,
-        |app, state, instance_id, x, y| {
-            let Some(instance_id) = id(instance_id) else {
-                return;
-            };
-            let slots = drop_slots(state, instance_id);
-            let Some(slot) = chain_layout::slot_at(&slots, x, y) else {
-                return;
-            };
-            if report(&app, state.move_node_to(instance_id, slot.place)).is_some() {
-                // Keep the moved block selected
-                select_block(&app, state, instance_id);
-            }
-        }
-    );
-    on!(app, state, on_set_trails, |app, state, instance_id, on| {
-        if let Some(instance_id) = id(instance_id) {
-            report(&app, state.set_trails(instance_id, on));
-            refresh_chain(&app, state);
-        }
-    });
-    on!(app, state, on_set_color, |app, state, instance_id, name| {
-        if let Some(instance_id) = id(instance_id) {
-            let name = Some(name.to_string()).filter(|n| views::block_color(n).is_some());
-            state.set_color(instance_id, name);
-            refresh_chain(&app, state);
-        }
-    });
-    // New blocks go right after the selected one (-1: at the end) and
-    // become the selected block
-    on!(
-        app,
-        state,
-        on_add_plugin_to_chain,
-        |app, state, after, uri| {
-            if let Some(added) = report(&app, state.insert_plugin(id(after), &uri)) {
-                select_block(&app, state, added);
-                warn_if_loaded(&app);
-            }
-        }
-    );
-    on!(app, state, on_add_split, |app, state, kind, after| {
-        let result = split_type(&kind).and_then(|kind| state.insert_split(id(after), kind));
-        if let Some(added) = report(&app, result) {
-            select_block(&app, state, added);
-        }
-    });
-    on!(app, state, on_set_split_type, |app, state, split, kind| {
-        let result = id(split)
-            .ok_or_else(|| anyhow::anyhow!("No split selected"))
-            .and_then(|split| state.set_split_type(split, split_type(&kind)?));
-        if report(&app, result).is_some() {
-            refresh_chain(&app, state);
-        }
-    });
-    on!(
-        app,
-        state,
-        on_add_plugin_to_split,
-        |app, state, split, top, uri| {
-            let result = id(split)
-                .ok_or_else(|| anyhow::anyhow!("No split selected"))
-                .and_then(|split| state.add_plugin_to_split(split, top, &uri));
-            if let Some(added) = report(&app, result) {
-                select_block(&app, state, added);
-                warn_if_loaded(&app);
-            }
-        }
-    );
-    on!(
-        app,
-        state,
-        on_remove_node_by_id,
-        |app, state, instance_id| {
-            if let Some(instance_id) = id(instance_id) {
-                if report(&app, state.remove_node(instance_id)).is_some() {
-                    refresh_chain(&app, state);
-                    show_status_action(&app, "Block removed".into(), "Undo");
-                }
-            }
-        }
-    );
-
-    // The toast's action: undo the last removal
-    on!(app, state, on_status_action_clicked, |app, state| {
-        app.set_status_message(SharedString::new());
-        match report(&app, state.undo_remove()) {
-            Some(true) => refresh_chain(&app, state),
-            Some(false) => show_status(&app, "Nothing to undo".into()),
-            None => {}
-        }
-    });
-
-    // === Bypass, splits and parameters (live, no chain rebuild) ===
-    on!(
-        app,
-        state,
-        on_toggle_node_bypass,
-        |app, state, instance_id| {
-            let Some(target) = id(instance_id) else {
-                return;
-            };
-            if let Some(bypassed) = report(&app, state.toggle_bypass(target)) {
-                show_bypass(&app, instance_id, bypassed);
-            }
-        }
-    );
-    on!(app, state, on_toggle_split_ab, |app, state, split| {
-        let Some(target) = id(split) else { return };
-        if let Some(select_a) = report(&app, state.toggle_split_ab(target)) {
-            update_node(&app, split, |n| n.ab_select_a = select_a);
-        }
-    });
-    on!(
-        app,
-        state,
-        on_set_split_mix_ratio,
-        |app, state, split, ratio| {
-            let Some(target) = id(split) else { return };
-            if let Some(ratio) = report(&app, state.set_split_mix(target, ratio)) {
-                update_node(&app, split, |n| n.mix_ratio = ratio);
-            }
-        }
-    );
-    on!(app, state, on_set_split_pan, |app, state, split, a, b| {
-        let Some(target) = id(split) else { return };
-        // Panned hard to opposite sides, a final Mix is drawn as an L/R split
-        let hard = |pan: [f32; 2]| pan[0].abs() == 1.0 && pan[1] == -pan[0];
-        let was_hard = node(&app, split).is_some_and(|n| hard([n.pan_a, n.pan_b]));
-        if let Some((pan, rebuilt)) = report(&app, state.set_split_pan(target, [a, b])) {
-            if rebuilt || hard(pan) != was_hard {
-                // The split now outputs mono or stereo: redraw the lines
-                refresh_chain(&app, state);
-            } else {
-                update_node(&app, split, |n| [n.pan_a, n.pan_b] = pan);
-            }
-        }
-    });
-    on!(app, state, on_refresh_models, |app, state| {
-        let uri = id(app.get_selected_instance_id()).and_then(|i| state.plugin_uri(i));
-        let current = app.get_selected_file();
-        let packs = uri
-            .map(|uri| state.list_packs(&uri))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|pack| {
-                let presets = match pack.files.len() {
-                    1 => "1 preset".to_string(),
-                    n => format!("{n} presets"),
-                };
-                let subtitle = match &pack.creator {
-                    Some(creator) => format!("by @{creator} · {presets}"),
-                    None => presets,
-                };
-                let current = pack.files.iter().any(|f| *f == current.as_str());
-                // A tone loads its first preset; the others are in the editor
-                let file = pack.files.first().map_or("", String::as_str);
-                pack_choice(
-                    &pack,
-                    file,
-                    pack.title.as_str().into(),
-                    subtitle.into(),
-                    current,
-                )
-            })
-            .collect();
-        show_model_choices(&app, state, packs);
-    });
-    on!(app, state, on_refresh_slot_files, |app, state, param| {
-        let Some(instance_id) = id(app.get_selected_instance_id()) else {
-            return;
-        };
-        let chain = state.chain();
-        let Some(ChainNode::Plugin { uri, .. }) = chain.find(instance_id) else {
-            return;
-        };
-        let current = chain
-            .param_files
-            .get(&instance_id)
-            .and_then(|f| f.get(param.as_str()))
-            .cloned()
-            .unwrap_or_default();
-        // One choice per file: a slot loads a file, not a tone
-        let choices = state
-            .list_param_packs(uri, &param)
-            .into_iter()
-            .flat_map(|pack| {
-                pack.files
-                    .iter()
-                    .zip(pack.preset_labels())
-                    .map(|(file, label)| {
-                        let subtitle = pack.title.as_str().into();
-                        pack_choice(&pack, file, label.into(), subtitle, *file == current)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        show_model_choices(&app, state, choices);
-    });
-    on!(
-        app,
-        state,
-        on_set_param_file,
-        |app, state, instance_id, param, file| {
-            let Some(target) = id(instance_id) else {
-                return;
-            };
-            let file = (!file.is_empty()).then(|| file.to_string());
-            if report(&app, state.set_param_file(target, &param, file)).is_some() {
-                refresh_chain(&app, state);
-            }
-        }
-    );
+    chain_ui::setup(app, state);
     block_settings_ui::setup(app, state);
-    on!(app, state, on_set_model, |app, state, instance_id, file| {
-        let Some(target) = id(instance_id) else {
-            return;
-        };
-        let file = (!file.is_empty()).then(|| file.to_string());
-        if report(&app, state.set_plugin_file(target, file)).is_some() {
-            refresh_chain(&app, state);
-            warn_if_loaded(&app);
+    plugin_view::setup(app, state);
+    models_ui::setup(app, state);
+    presets_ui::setup(app, state);
+    setup_tuner(app, state);
+    setup_settings(app, state);
+    setup_power(app);
+    setup_globals(app);
+}
+
+/// The tuner's mute and reference pitch
+fn setup_tuner(app: &App, state: &Arc<AppState>) {
+    {
+        let tuner = state.tuner.locked();
+        app.set_tuner_mute_enabled(tuner.is_muted());
+        app.set_tuner_reference_pitch(tuner.reference_pitch());
+    }
+    let tuner = state.tuner.clone();
+    app.on_tuner_mute_toggled(move |enabled| tuner.locked().set_mute(enabled));
+    let tuner = state.tuner.clone();
+    app.on_tuner_reference_pitch_changed(move |hz| tuner.locked().set_reference_pitch(hz));
+}
+
+/// Settings: theme, audio interface input level and DSP cores
+fn setup_settings(app: &App, state: &Arc<AppState>) {
+    use pedalboard::plugins::interface_level::{stepped, MAX, MIN};
+    app.global::<Theme>().set_light(state.light_theme());
+    let st = state.clone();
+    app.on_light_theme_changed(move |on| st.set_light_theme(on));
+
+    show_interface_input(app, state);
+    app.set_interface_input_min(MIN);
+    app.set_interface_input_max(MAX);
+    let (weak, st) = (app.as_weak(), state.clone());
+    app.on_interface_input_step(move |delta| {
+        st.set_interface_input_level(Some(stepped(st.interface_input_level(), delta.signum())));
+        if let Some(app) = weak.upgrade() {
+            show_interface_input(&app, &st);
         }
     });
+    let (weak, st) = (app.as_weak(), state.clone());
+    app.on_interface_input_clear(move || {
+        st.set_interface_input_level(None);
+        if let Some(app) = weak.upgrade() {
+            show_interface_input(&app, &st);
+        }
+    });
+
+    app.set_dsp_cores(state.dsp_cores() as i32);
+    app.set_dsp_max_cores(pedalboard::audio::dsp_pool::default_workers() as i32 + 1);
+    let st = state.clone();
+    app.on_dsp_cores_changed(move |cores| st.set_dsp_cores(cores.max(0) as usize));
+}
+
+/// Power off and restart on the OS image, quit elsewhere
+fn setup_power(app: &App) {
     let power_request = std::env::var_os(POWER_REQUEST).map(std::path::PathBuf::from);
     app.global::<Features>().set_power(power_request.is_some());
     let weak = app.as_weak();
@@ -624,207 +374,11 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
         info!("Quitting from the menu");
         let _ = slint::quit_event_loop();
     });
-    on!(app, state, on_t3k_add_model, |app, state, uri, file| {
-        let added = state.add_plugin(&uri).and_then(|id| {
-            state.set_plugin_file(id, Some(file.to_string()))?;
-            Ok(id)
-        });
-        if let Some(id) = report(&app, added) {
-            select_block(&app, state, id);
-            warn_if_loaded(&app);
-        }
-    });
-    plugin_view::setup(app, state);
-    on!(app, state, on_select_node, |app, state, instance_id| {
-        app.set_selected_instance_id(instance_id);
-        refresh_editor(&app, state, &state.chain());
-    });
-    on!(
-        app,
-        state,
-        on_set_parameter,
-        |app, state, instance_id, index, value| {
-            let (Some(target), Ok(index)) = (id(instance_id), usize::try_from(index)) else {
-                return;
-            };
-            let Some(applied) = report(&app, state.set_parameter(target, index, value)) else {
-                return;
-            };
-            #[cfg(feature = "remote")]
-            remote_ui::touched(instance_id, index as i32);
-            // Keep the editor model in sync (the value may have been clamped).
-            // The row is updated in place so the control being dragged stays.
-            if app.get_selected_instance_id() == instance_id {
-                let params = app.get_selected_parameters();
-                // Rows are in the arranged order
-                let row = params.iter().position(|p| p.index as usize == index);
-                if let Some((row, mut param)) = row.and_then(|r| Some((r, params.row_data(r)?))) {
-                    if param.value != applied {
-                        param.value = applied;
-                        params.set_row_data(row, param);
-                    }
-                }
-                plugin_view::refresh(&app, state);
-            }
-        }
-    );
-    // Arrange (pedalboard::state::param_layout): every instance of the plugin
-    on!(
-        app,
-        state,
-        on_arrange_parameter,
-        |app, state, instance_id, index, places| {
-            arrange(&app, state, instance_id, |view, layout| {
-                let shown: Vec<&str> = view.parameters.iter().map(|p| p.symbol.as_str()).collect();
-                layout.moved(&shown, &param_symbol(view, index), places)
-            });
-        }
-    );
-    on!(
-        app,
-        state,
-        on_toggle_parameter_strip,
-        |app, state, instance_id, index| {
-            arrange(&app, state, instance_id, |view, layout| {
-                layout.toggled(&param_symbol(view, index))
-            });
-        }
-    );
-    on!(
-        app,
-        state,
-        on_reset_parameter_layout,
-        |app, state, instance_id| {
-            arrange(&app, state, instance_id, |_, _| Layout::default());
-        }
-    );
-    on!(app, state, on_set_stereo_mode, |app, state, stereo| {
-        state.set_stereo_mode(stereo);
-        // Lines are drawn single or double after the signal
-        refresh_chain(&app, state);
-    });
+}
 
-    // === Presets ===
-    on!(app, state, on_save_preset, |app, state, name| {
-        let name = name.trim();
-        let name = if name.is_empty() { "Untitled" } else { name };
-        if report(&app, state.save_preset(name.to_string())).is_some() {
-            show_status(&app, format!("Preset \"{}\" saved", name).into());
-            refresh_presets(&app, state);
-        }
-    });
-    on!(app, state, on_update_preset, |app, state| {
-        if report(&app, state.update_preset()).is_some() {
-            show_status(
-                &app,
-                format!("Preset \"{}\" saved", state.current_preset_name()).into(),
-            );
-            refresh_presets(&app, state);
-        }
-    });
-    on!(app, state, on_load_preset, |app, state, preset_id| {
-        load_preset(&app, state, &preset_id);
-    });
-    on!(app, state, on_delete_preset, |app, state, preset_id| {
-        report(&app, state.delete_preset(&preset_id));
-        refresh_presets(&app, state);
-        refresh_setlists(&app, state);
-    });
-
-    // === Scenes ===
-    on!(app, state, on_create_scene, |app, state, name| {
-        let name = name.trim();
-        let name = if name.is_empty() { "Untitled" } else { name };
-        if let Some(scene_id) = report(&app, state.create_setlist(name.to_string())) {
-            report(&app, state.load_setlist(&scene_id));
-        }
-        refresh_setlists(&app, state);
-    });
-    on!(app, state, on_load_scene, |app, state, scene_id| {
-        report(&app, state.load_setlist(&scene_id));
-        refresh_setlists(&app, state);
-    });
-    on!(app, state, on_delete_scene, |app, state, scene_id| {
-        report(&app, state.delete_setlist(&scene_id));
-        refresh_setlists(&app, state);
-    });
-    on!(
-        app,
-        state,
-        on_scene_slot_assign,
-        |app, state, slot, preset_id| {
-            report(
-                &app,
-                state.set_current_setlist_slot(slot as usize, Some(preset_id.to_string())),
-            );
-            refresh_setlists(&app, state);
-        }
-    );
-    on!(app, state, on_scene_slot_clear, |app, state, slot| {
-        report(&app, state.set_current_setlist_slot(slot as usize, None));
-        refresh_setlists(&app, state);
-    });
-    on!(app, state, on_footswitch_pressed, |app, state, slot| {
-        setlist_slot(&app, state, slot as usize);
-    });
-    on!(app, state, on_tap_switch_changed, |app, state, on| {
-        state.set_tap_switch(on);
-        live_ui::refresh(&app, state);
-    });
-    app.set_scene_edits_discard(state.live_settings().scene_edits == SceneEdits::Discard);
-    on!(app, state, on_scene_edits_changed, |app, state, discard| {
-        state.set_scene_edits(if discard {
-            SceneEdits::Discard
-        } else {
-            SceneEdits::Keep
-        });
-        app.set_scene_edits_discard(discard);
-    });
-    app.set_spillover(state.live_settings().spillover);
-    on!(app, state, on_spillover_changed, |app, state, on| {
-        state.set_spillover(on);
-        app.set_spillover(on);
-    });
-
-    // === Looper ===
-    // (controls run at the current tempo: a recording takes it for its bars)
-    let with_looper = |f: fn(&mut pedalboard::audio::Looper)| {
-        let state = state.clone();
-        move || state.looper_control(f)
-    };
-    app.on_looper_record(with_looper(|l| l.record()));
-    app.on_looper_play(with_looper(|l| l.play()));
-    app.on_looper_stop(with_looper(|l| l.stop()));
-    app.on_looper_overdub(with_looper(|l| l.overdub()));
-    app.on_looper_undo(with_looper(|l| l.undo()));
-    app.on_looper_clear(with_looper(|l| l.clear()));
-    let looper = state.looper.clone();
-    app.on_looper_level_changed(move |level| {
-        pedalboard::audio::Looper::control(&looper, |l| l.set_level(level))
-    });
-    on!(
-        app,
-        state,
-        on_looper_settings_changed,
-        |app, state, beats, count_in, quantize, click, click_level, length| {
-            state.set_looper_settings(pedalboard::audio::LooperSettings {
-                beats_per_bar: beats.clamp(0, u8::MAX as i32) as u8,
-                count_in,
-                quantize,
-                click,
-                click_level,
-                length_bars: length.clamp(0, u8::MAX as i32) as u8,
-            });
-            show_looper_settings(&app, state);
-        }
-    );
-
-    // === Tuner ===
-    let tuner = state.tuner.clone();
-    app.on_tuner_mute_toggled(move |enabled| tuner.locked().set_mute(enabled));
-    let tuner = state.tuner.clone();
-    app.on_tuner_reference_pitch_changed(move |hz| tuner.locked().set_reference_pitch(hz));
-
+/// What the .slint side asks Rust for: text edits, value formats and
+/// encoder steps
+fn setup_globals(app: &App) {
     let edit = |(text, cursor): (String, usize)| TextEdit {
         text: text.into(),
         cursor: cursor as i32,
@@ -834,91 +388,12 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
         edit(text_edit::replace(&text, start, end, &insert))
     });
     editing.on_erase(move |text, start, end| edit(text_edit::erase(&text, start, end)));
-
-    // Folders of the model lists (pedalboard::ui::folders)
-    let locations = |choices: &ModelRc<ModelChoice>| -> Vec<SharedString> {
-        choices.iter().map(|c| c.location).collect()
-    };
-    app.global::<ChoiceSearch>()
-        .on_browse(move |choices, folder| {
-            let all: Vec<ModelChoice> = choices.iter().collect();
-            let level = folders::level(&locations(&choices), &folder);
-            let entries = level.folders.into_iter().map(|(name, count)| ModelChoice {
-                file: folders::join(&folder, &name).into(),
-                title: name.into(),
-                subtitle: match count {
-                    1 => "1 item".into(),
-                    n => format!("{n} items").into(),
-                },
-                folder: true,
-                ..Default::default()
-            });
-            model(
-                entries
-                    .chain(level.items.into_iter().map(|i| all[i].clone()))
-                    .collect(),
-            )
-        });
-    app.global::<ChoiceSearch>()
-        .on_enter(move |choices, folder| folders::enter(&locations(&choices), &folder).into());
-    app.global::<ChoiceSearch>()
-        .on_up(move |choices, folder| folders::up(&locations(&choices), &folder).into());
-    // Where a list opens: at its current choice
-    app.global::<ChoiceSearch>().on_start(move |choices| {
-        let locations = locations(&choices);
-        let start = choices
-            .iter()
-            .find(|c| c.current)
-            .map(|c| c.location)
-            .unwrap_or_default();
-        folders::enter(&locations, &start).into()
-    });
     app.global::<ParamFormat>()
         .on_format(|value, kind, unit| param_format::format(value, &kind, &unit).into());
     app.global::<Encoder>().on_step(|p, steps| {
         let options: Vec<f32> = p.option_values.iter().collect();
         encoder::step(&p.kind, p.min, p.max, p.value, &options, steps)
     });
-    app.global::<ChoiceSearch>().on_filter(|choices, query| {
-        model(
-            choices
-                .iter()
-                .filter(|c| {
-                    search::matches(
-                        &search::fold(&format!("{} {}", c.title, c.subtitle)),
-                        &query,
-                    )
-                })
-                .collect(),
-        )
-    });
-}
-
-/// Load a preset of the preset list
-pub(crate) fn load_preset(app: &App, state: &AppState, preset_id: &str) {
-    if report(app, state.load_preset(preset_id)).is_some() {
-        app.set_selected_instance_id(-1);
-        refresh_chain(app, state);
-        refresh_presets(app, state);
-    }
-}
-
-/// Load the preset of slot `slot` of the current setlist
-pub(crate) fn setlist_slot(app: &App, state: &AppState, slot: usize) {
-    if state.current_setlist_id().is_none() {
-        show_status(app, "No setlist loaded".into());
-        return;
-    }
-    match report(app, state.switch_to_setlist_slot(slot)) {
-        Some(true) => {
-            app.set_selected_instance_id(-1);
-            refresh_chain(app, state);
-            refresh_presets(app, state);
-            refresh_setlists(app, state);
-        }
-        Some(false) => show_status(app, format!("Slot {} is empty", slot + 1).into()),
-        None => {}
-    }
 }
 
 /// Settings → Audio interface: the input level and its label
@@ -928,17 +403,6 @@ fn show_interface_input(app: &App, state: &AppState) {
     app.set_interface_input_set(level.is_some());
     app.set_interface_input_dbu(level.unwrap_or(DEFAULT));
     app.set_interface_input_label(label(level).into());
-}
-
-/// Show the count-in, quantization, click and length settings of the looper
-fn show_looper_settings(app: &App, state: &AppState) {
-    let settings = state.looper_settings();
-    app.set_looper_beats_per_bar(settings.beats_per_bar as i32);
-    app.set_looper_count_in(settings.count_in);
-    app.set_looper_quantize(settings.quantize);
-    app.set_looper_click(settings.click);
-    app.set_looper_click_level(settings.click_level);
-    app.set_looper_length_bars(settings.length_bars as i32);
 }
 
 /// Logs to the terminal on a desktop; on the OS image, stdout goes to
@@ -1113,46 +577,6 @@ fn main() -> Result<()> {
     if engine.is_none() {
         show_status(&app, "Audio disabled: JACK is not running".into());
     }
-    {
-        let tuner = state.tuner.locked();
-        app.set_tuner_mute_enabled(tuner.is_muted());
-        app.set_tuner_reference_pitch(tuner.reference_pitch());
-    }
-    app.set_looper_level(state.looper.locked().level());
-    show_looper_settings(&app, &state);
-
-    app.global::<Theme>().set_light(state.light_theme());
-    {
-        let st = state.clone();
-        app.on_light_theme_changed(move |on| st.set_light_theme(on));
-    }
-    show_interface_input(&app, &state);
-    {
-        use pedalboard::plugins::interface_level::{stepped, MAX, MIN};
-        app.global::<Features>().set_nam(cfg!(feature = "nam"));
-        app.set_interface_input_min(MIN);
-        app.set_interface_input_max(MAX);
-        let (weak, st) = (app.as_weak(), state.clone());
-        app.on_interface_input_step(move |delta| {
-            st.set_interface_input_level(Some(stepped(st.interface_input_level(), delta.signum())));
-            if let Some(app) = weak.upgrade() {
-                show_interface_input(&app, &st);
-            }
-        });
-        let (weak, st) = (app.as_weak(), state.clone());
-        app.on_interface_input_clear(move || {
-            st.set_interface_input_level(None);
-            if let Some(app) = weak.upgrade() {
-                show_interface_input(&app, &st);
-            }
-        });
-    }
-    app.set_dsp_cores(state.dsp_cores() as i32);
-    app.set_dsp_max_cores(pedalboard::audio::dsp_pool::default_workers() as i32 + 1);
-    {
-        let st = state.clone();
-        app.on_dsp_cores_changed(move |cores| st.set_dsp_cores(cores.max(0) as usize));
-    }
 
     setup_callbacks(&app, &state);
     #[cfg(feature = "tone3000")]
@@ -1174,6 +598,7 @@ fn main() -> Result<()> {
     #[cfg(not(feature = "midi"))]
     let network_midi = None;
     midi_ui::setup(&app, &state, network_midi);
+    app.global::<Features>().set_nam(cfg!(feature = "nam"));
     // Drawn in memory for the remote: rounded gradients drawn flat
     app.global::<Features>().set_flat(headless);
     #[cfg(feature = "remote")]

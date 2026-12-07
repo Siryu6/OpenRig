@@ -4,33 +4,43 @@ use super::*;
 
 pub(super) struct SplitProc {
     pub(super) instance_id: usize,
-    pub(super) split_type: SplitType,
+    split_type: SplitType,
     pub(super) enabled: bool,
     pub(super) select_a: bool,
     pub(super) mix: f32,
     /// Position of the top and bottom branches, and its ramped value
     pub(super) pan: [f32; 2],
-    pub(super) pan_now: [f32; 2],
+    pan_now: [f32; 2],
     /// Current weight of the top branch, ramped towards `target()`
-    pub(super) top_gain: f32,
-    pub(super) step: f32,
+    top_gain: f32,
+    step: f32,
     pub(super) top: Vec<ProcNode>,
     pub(super) bottom: Vec<ProcNode>,
     /// Stereo-ness of the input, of each branch output and of the output
-    pub(super) stereo_in: bool,
-    pub(super) top_stereo: bool,
-    pub(super) bottom_stereo: bool,
-    pub(super) stereo_out: bool,
+    stereo_in: bool,
+    top_stereo: bool,
+    bottom_stereo: bool,
+    stereo_out: bool,
     /// Branch buffers (left, right)
-    pub(super) top_buf: [Box<[f32]>; 2],
-    pub(super) bottom_buf: [Box<[f32]>; 2],
+    top_buf: [Box<[f32]>; 2],
+    bottom_buf: [Box<[f32]>; 2],
     /// The branch that may run on another core (see `Offload`)
-    pub(super) offload: Offload,
+    offload: Offload,
     /// Delay of the top and bottom branches (left, right), when a block
     /// in either can be late: the earlier branch waits for the later one
     pub(super) compensation: Option<Box<[[DelayLine; 2]; 2]>>,
     /// Branches that ran last period: one that did not has stale delays
-    pub(super) ran: [bool; 2],
+    ran: [bool; 2],
+}
+
+/// What the chain spec sets on a split
+pub(super) struct SplitSettings {
+    pub(super) instance_id: usize,
+    pub(super) split_type: SplitType,
+    pub(super) enabled: bool,
+    pub(super) select_a: bool,
+    pub(super) mix: f32,
+    pub(super) pan: [f32; 2],
 }
 
 /// Frames a run of blocks is late by
@@ -84,14 +94,14 @@ fn compensate(
 /// the other one: one with plugins and without sends (the send buses are
 /// the audio thread's), when the other branch has plugins too
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Offload {
+enum Offload {
     None,
     Top,
     Bottom,
 }
 
 impl Offload {
-    pub(super) fn choose(top: &[ProcNode], bottom: &[ProcNode]) -> Self {
+    fn choose(top: &[ProcNode], bottom: &[ProcNode]) -> Self {
         if !has_plugin(top) || !has_plugin(bottom) {
             Offload::None
         } else if !has_send(bottom) {
@@ -157,6 +167,49 @@ fn process_branches(
 }
 
 impl SplitProc {
+    /// A split of the `top` and `bottom` branches (their blocks, and true
+    /// when the branch ends in stereo), its ramps already at their targets
+    pub(super) fn new(
+        settings: SplitSettings,
+        (top, top_stereo): (Vec<ProcNode>, bool),
+        (bottom, bottom_stereo): (Vec<ProcNode>, bool),
+        stereo_in: bool,
+        stereo_out: bool,
+        max_block: usize,
+        sample_rate: f32,
+    ) -> Self {
+        let buffer = || vec![0.0; max_block].into_boxed_slice();
+        let compensation = (may_be_late(&top) || may_be_late(&bottom)).then(|| {
+            let line = || DelayLine::new(sample_rate);
+            Box::new([[line(), line()], [line(), line()]])
+        });
+        let mut split = Self {
+            instance_id: settings.instance_id,
+            split_type: settings.split_type,
+            enabled: settings.enabled,
+            select_a: settings.select_a,
+            mix: settings.mix.clamp(0.0, 1.0),
+            pan: settings.pan.map(|p| p.clamp(-1.0, 1.0)),
+            pan_now: [0.0; 2],
+            top_gain: 0.0,
+            step: 1.0 / (sample_rate * SPLIT_RAMP_SECONDS).max(1.0),
+            offload: Offload::choose(&top, &bottom),
+            top,
+            bottom,
+            stereo_in,
+            top_stereo,
+            bottom_stereo,
+            stereo_out,
+            top_buf: [buffer(), buffer()],
+            bottom_buf: [buffer(), buffer()],
+            compensation,
+            ran: [true; 2],
+        };
+        split.top_gain = split.target();
+        split.pan_now = split.pan_target();
+        split
+    }
+
     pub(super) fn target(&self) -> f32 {
         match self.split_type {
             SplitType::Ab => {
@@ -183,7 +236,7 @@ impl SplitProc {
     }
 
     /// True when the branches go to separate sides
-    pub(super) fn sides(&self) -> bool {
+    fn sides(&self) -> bool {
         self.split_type == SplitType::Lr && self.stereo_out
     }
 
