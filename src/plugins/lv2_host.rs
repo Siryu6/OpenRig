@@ -501,6 +501,7 @@ mod discovery {
             tagline: text("tagline"),
             view: resource("view"),
             dynamics: resource("dynamics"),
+            waveform: resource("waveform"),
         }
     }
 

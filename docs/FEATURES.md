@@ -49,8 +49,16 @@ What OpenRig does, in more technical detail than the
   backup). A favorite whose plugin is no longer installed is not shown,
   and comes back if the plugin is installed again.
 - **Plugin views**: above an LV2 block's controls, the editor draws an EQ's
-  response, a compressor's level curve or a delay's echoes (each with its
-  fading tail, over the beats of the tempo), with points to drag, over the sound measured in and out of that block (spectrum, levels).
+  response, a compressor's level curve, a delay's echoes (each with its
+  fading tail, over the beats of the tempo), a modulation's LFO cycle
+  (tremolo, chorus, phaser, flanger, auto-pan: its waveform over one bar of
+  the tempo, the rate and depth to drag, the right channel in grey when its
+  phase differs, a cursor on the live phase when the plugin reports it) or
+  a reverb's decay (a line from the pre-delay down to -60 dB at the RT60,
+  and one per band when the low and high decays are set apart, the decay
+  and pre-delay to drag), over the sound measured in and out of that block
+  (spectrum, levels). A plugin with two LFOs, or a rate without a unit,
+  keeps its plain scope.
   A drive shows its tone: its small-signal frequency response, measured
   on an instance of its own at the current settings (a quiet click after a
   short silence, on the chain builder thread) and drawn again when a
@@ -66,13 +74,17 @@ What OpenRig does, in more technical detail than the
   characters at most), `plateStyle` (`Silkscreen`, the default, or
   `Glitch`), `tagline` (48 at most), `view` (`EqView`,
   `DynamicsView` with `dynamics` `Compressor`, `Limiter` or `Gate`,
-  `EchoTimelineView`, `StepGridView`; a view the app does not draw leaves
+  `EchoTimelineView`, `LfoView`, `DecayCurveView`, `StepGridView`; a view the app does not draw leaves
   it to inference)
   and, per control, `order` (the face order: controls the user has not
   arranged follow it, then the port order), `role` (what the control means
   to the view: `threshold`, `ratio`, `knee`, `makeup`, `inputGain`, `range`,
   `gainReduction`, `delayTime`, `feedback`, `mix`, `wetLevel`,
-  `delayTempoDivision`, `pingPong`) and `primary` (its rank in the rack's
+  `delayTempoDivision`, `pingPong`, `lfoRate`, `lfoDepth`, `lfoShape`,
+  `lfoWaveform`, `lfoTempoDivision`, `lfoPhase`, `stereoPhase`, `decay`,
+  `decayLow`, `decayHigh`, `crossoverLow`, `crossoverHigh`, `preDelay`),
+  `waveform` (the plugin's fixed LFO shape: `Sine`, `Triangle`, `Square`,
+  `SawUp`, `SawDown`, or `SineToSquare` morphed by its `lfoShape`) and `primary` (its rank in the rack's
   knob strip, before the other controls, unless the user arranged them).
   A stated view or role wins over what the view infers from names; the
   rest is inferred as for any plugin. With ping-pong on, a delay's echoes

@@ -616,6 +616,7 @@ mod tests {
                 short_name: "GREEN".into(),
                 tagline: String::new(),
                 view: None,
+                waveform: None,
             }),
             ..PluginInfo::default()
         };

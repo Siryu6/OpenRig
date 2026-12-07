@@ -108,7 +108,7 @@ pub(crate) fn start(app: &App, state: &Arc<AppState>) -> slint::Timer {
                 watch.dynamics.frame(&app, &state, tap, recent, elapsed);
             }
             if scope.shown {
-                watch.scope.frame(&app, recent, elapsed);
+                watch.scope.frame(&app, &state, tap, recent, elapsed);
             }
             if step_shown {
                 watch.step.frame(&app, tap);

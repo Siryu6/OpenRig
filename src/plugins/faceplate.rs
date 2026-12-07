@@ -166,6 +166,10 @@ pub struct Faceplate {
     /// `openrig:view`: the view drawn above the controls; `None`: inferred
     #[serde(default)]
     pub view: Option<View>,
+    /// `openrig:waveform`: the LFO waveform of an LFO view, by its local
+    /// name ("Sine", "SineToSquare"…)
+    #[serde(default)]
+    pub waveform: Option<String>,
 }
 
 impl Faceplate {
@@ -203,6 +207,7 @@ pub struct Terms {
     pub tagline: Option<String>,
     pub view: Option<String>,
     pub dynamics: Option<String>,
+    pub waveform: Option<String>,
 }
 
 impl Terms {
@@ -285,6 +290,7 @@ impl Terms {
             short_name,
             tagline,
             view,
+            waveform: self.waveform.clone(),
         })
     }
 }

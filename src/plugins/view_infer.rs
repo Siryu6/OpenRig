@@ -13,7 +13,10 @@ use super::dynamics::{Dynamics, Kind};
 use super::eq_curve::{Band, Display, QUnit, Shape, ShapeChoice, Value};
 use super::faceplate::View;
 use super::scanner::{PluginCategory, PluginInfo, PortInfo, PortType, Stream};
-use super::scope::{Echoes, Level, Scope, ScopeKind};
+use super::scope::{
+    note_beats, BandDecay, Cycle, Decay, Division, Drawn, Echoes, Level, Scope, ScopeKind, Wave,
+    Waveform,
+};
 
 /// LV2 classes drawn as an EQ
 const EQ_CLASSES: [&str; 7] = [
@@ -464,18 +467,31 @@ pub fn infer(info: &PluginInfo) -> Option<PluginView> {
 }
 
 /// The view of a delay, reverb, drive, modulation or cabinet block, from its
-/// class, else its category (and for simulators, its name and controls)
+/// class, else its category (and for simulators, its name and controls); a
+/// panner or other spatial plugin moved by an LFO is drawn as a modulation
 pub fn scope(info: &PluginInfo) -> Option<Scope> {
-    let kind = match stated_view(info) {
+    let stated = stated_view(info);
+    let kind = match stated {
         Some(View::EchoTimeline) => ScopeKind::Delay,
-        // Until they have views of their own
         Some(View::Lfo | View::Sweep) => ScopeKind::Modulation,
         Some(View::DecayCurve) => ScopeKind::Reverb,
         Some(_) => return None,
-        None => scope_kind(info)?,
+        None => match scope_kind(info) {
+            Some(kind) => kind,
+            None if info.class == "SpatialPlugin" && cycle(info).is_some() => ScopeKind::Modulation,
+            None => return None,
+        },
     };
-    let echoes = (kind == ScopeKind::Delay).then(|| echoes(info)).flatten();
-    Some(Scope { kind, echoes })
+    let drawn = match kind {
+        ScopeKind::Delay => echoes(info).map(Drawn::Echoes),
+        // A filter sweep is no LFO cycle (until it has a view of its own)
+        ScopeKind::Modulation if stated != Some(View::Sweep) => {
+            cycle(info).map(|c| Drawn::Cycle(Box::new(c)))
+        }
+        ScopeKind::Reverb => decay(info).map(|d| Drawn::Decay(Box::new(d))),
+        _ => None,
+    };
+    Some(Scope { kind, drawn })
 }
 
 /// The rows of a step grid frame: level, source, speed
@@ -613,6 +629,218 @@ fn echoes(info: &PluginInfo) -> Option<Echoes> {
         crossfade,
         sync,
         ping_pong,
+    })
+}
+
+/// Words of an LFO's speed
+const RATE_WORDS: [&str; 7] = ["rate", "speed", "frequency", "freq", "lfo", "tempo", "spin"];
+/// Fastest LFO read as one, Hz: faster is a frequency of the sound
+const FASTEST_LFO: f32 = 40.0;
+
+/// Seconds per unit of a time control ("ms", "s"), if it is one
+fn seconds_per_unit(port: &PortInfo) -> Option<f32> {
+    match unit(port).as_str() {
+        "ms" => Some(0.001),
+        "s" => Some(1.0),
+        _ => None,
+    }
+}
+
+/// A 0 to 1 amount read from a control on its range
+fn level(port: &PortInfo) -> Level {
+    Level {
+        symbol: port.symbol.clone(),
+        min: port.min,
+        max: port.max,
+        db: unit(port) == "db",
+    }
+}
+
+/// The waveforms of a list of them, if at least two are known (unknown
+/// ones, as "Fractal", are not drawn)
+fn waveform_choices(port: &PortInfo) -> Option<Vec<(f32, Option<Waveform>)>> {
+    let options: Vec<_> = port
+        .scale_points
+        .iter()
+        .map(|(label, value)| (*value, Waveform::named(label)))
+        .collect();
+    (options.iter().filter(|o| o.1.is_some()).count() >= 2).then_some(options)
+}
+
+/// The note values of a sync list, if at least two are ("Off": not synced)
+fn division(port: &PortInfo) -> Option<Division> {
+    let beats: Vec<_> = port
+        .scale_points
+        .iter()
+        .filter_map(|(label, value)| Some((*value, note_beats(label)?)))
+        .collect();
+    (beats.len() >= 2).then(|| Division {
+        control: port.symbol.clone(),
+        beats,
+    })
+}
+
+/// A modulation's LFO: its rate in Hz, and what else is understood (depth,
+/// waveform, sync, stereo phase, phase meter). None without a single rate in
+/// Hz slow enough to be an LFO: two LFOs (a rotary's horn and rotor) or a
+/// rate without a unit are not drawn.
+fn cycle(info: &PluginInfo) -> Option<Cycle> {
+    let (mut rate, mut depth, mut shape, mut choice) = (None, None, None, None);
+    let (mut sync, mut stereo, mut phase) = (None, None, None);
+    let mut rates: Vec<&PortInfo> = Vec::new();
+    let mut width = None;
+    for port in info.control_inputs() {
+        let w = words(&port.name);
+        let has = |names: &[&str]| has_any(&w, names);
+        if let Some(role) = port.role.as_deref() {
+            match role {
+                "lfoRate" => rate = Some(port),
+                "lfoDepth" => depth = Some(level(port)),
+                "lfoShape" => shape = Some(level(port)),
+                "lfoWaveform" => {
+                    choice = waveform_choices(port).map(|options| Wave::Choice {
+                        control: port.symbol.clone(),
+                        options,
+                    })
+                }
+                "lfoTempoDivision" => sync = division(port),
+                "stereoPhase" if unit(port).starts_with("deg") => {
+                    stereo = Some(port.symbol.clone())
+                }
+                _ => {}
+            }
+            continue;
+        }
+        // A list of waveforms, marked as a list or not
+        let waveforms = has(&["lfo", "wave", "waveform", "shape"])
+            .then(|| waveform_choices(port))
+            .flatten();
+        if let Some(options) = waveforms {
+            choice.get_or_insert(Wave::Choice {
+                control: port.symbol.clone(),
+                options,
+            });
+        } else if port.enumeration {
+            if sync.is_none() {
+                sync = division(port);
+            }
+        } else if port.toggled {
+            continue;
+        } else if unit(port).starts_with("deg") && has(&["phase", "stereo", "spread"]) {
+            stereo.get_or_insert(port.symbol.clone());
+        } else if has(&RATE_WORDS) {
+            rates.push(port);
+        } else if has(&["depth", "intensity", "amount"]) {
+            depth.get_or_insert_with(|| level(port));
+        } else if has(&["width"]) {
+            width.get_or_insert_with(|| level(port));
+        }
+    }
+    for port in info.ports.iter() {
+        let lfo_phase = port.role.as_deref() == Some("lfoPhase")
+            || (port.role.is_none() && words(&port.name) == ["lfo", "phase"]);
+        if port.port_type == PortType::ControlOutput && lfo_phase {
+            phase = Some(port.symbol.clone());
+        }
+    }
+    // The one named a rate or after the LFO, else the only one
+    let rate = rate.or_else(|| {
+        let named: Vec<&PortInfo> = rates
+            .iter()
+            .copied()
+            .filter(|p| has_any(&words(&p.name), &["rate", "lfo"]))
+            .collect();
+        match (named.as_slice(), rates.as_slice()) {
+            ([one], _) | ([], [one]) => Some(*one),
+            _ => None,
+        }
+    })?;
+    if unit(rate) != "hz" || !(rate.max > 0.0 && rate.max <= FASTEST_LFO) {
+        return None;
+    }
+    let stated = info.faceplate.as_ref().and_then(|f| f.waveform.as_deref());
+    let wave = match (choice, stated, shape) {
+        (Some(choice), _, _) => choice,
+        (None, Some("SineToSquare"), Some(shape)) => Wave::Morph(shape),
+        (None, Some(name), _) => Wave::Fixed(Waveform::named(name).unwrap_or(Waveform::Sine)),
+        (None, None, _) => Wave::Fixed(Waveform::Sine),
+    };
+    Some(Cycle {
+        rate: rate.symbol.clone(),
+        depth: depth.or(width),
+        wave,
+        division: sync,
+        stereo,
+        phase,
+    })
+}
+
+/// A reverb's decay: its time (RT60) in s or ms, and its pre-delay and the
+/// decay of its low and high bands when it has them. None without a decay
+/// time in a unit (a "Length" from 0 to 1 says nothing of seconds).
+fn decay(info: &PluginInfo) -> Option<Decay> {
+    let (mut time, mut pre_delay) = (None, None);
+    let (mut low, mut high) = (None, None);
+    let (mut low_cross, mut high_cross) = (None, None);
+    let band = |port: &PortInfo| BandDecay {
+        control: port.symbol.clone(),
+        seconds: seconds_per_unit(port),
+        crossover: None,
+    };
+    for port in info
+        .control_inputs()
+        .filter(|p| !p.toggled && !p.enumeration)
+    {
+        let w = words(&port.name);
+        let has = |names: &[&str]| has_any(&w, names);
+        let hz = unit(port) == "hz";
+        if let Some(role) = port.role.as_deref() {
+            match role {
+                "decay" => time = seconds_per_unit(port).map(|s| (port.symbol.clone(), s)),
+                "preDelay" => pre_delay = seconds_per_unit(port).map(|s| (port.symbol.clone(), s)),
+                "decayLow" => low = Some(band(port)),
+                "decayHigh" => high = Some(band(port)),
+                "crossoverLow" => low_cross = Some(port.symbol.clone()),
+                "crossoverHigh" => high_cross = Some(port.symbol.clone()),
+                _ => {}
+            }
+            continue;
+        }
+        let pre = has(&["predelay", "predly"]) || (has(&["pre"]) && has(&["delay"]));
+        // "Low Mult" and "High Mult" (Dragonfly) multiply the decay
+        let multiplier = unit(port) == "x" || has(&["mult", "multiplier"]);
+        let decays = has(&["decay", "rt", "rt60"]) || multiplier;
+        if pre {
+            if let Some(s) = seconds_per_unit(port) {
+                pre_delay.get_or_insert((port.symbol.clone(), s));
+            }
+        } else if hz && has(&["cross", "crossover", "xover"]) && has(&["low", "lo"]) {
+            low_cross.get_or_insert(port.symbol.clone());
+        } else if hz && has(&["cross", "crossover", "xover"]) && has(&["high", "hi"]) {
+            high_cross.get_or_insert(port.symbol.clone());
+        } else if decays && has(&["low", "lo"]) {
+            low.get_or_insert_with(|| band(port));
+        } else if decays && has(&["high", "hi"]) {
+            high.get_or_insert_with(|| band(port));
+        } else if has(&["decay", "rt60"]) && !multiplier {
+            if let Some(s) = seconds_per_unit(port) {
+                time.get_or_insert((port.symbol.clone(), s));
+            }
+        }
+    }
+    let (time, seconds) = time?;
+    let with_cross = |band: Option<BandDecay>, cross: Option<String>| {
+        band.map(|b| BandDecay {
+            crossover: cross,
+            ..b
+        })
+    };
+    Some(Decay {
+        time,
+        seconds,
+        pre_delay,
+        low: with_cross(low, low_cross),
+        high: with_cross(high, high_cross),
     })
 }
 
@@ -856,7 +1084,7 @@ mod tests {
     fn a_delay_with_a_time_in_ms_gets_its_echoes() {
         let find = |id: &str| &catalog::entries().iter().find(|e| e.id == id).unwrap().info;
         let delay = scope(find("zam-delay")).expect("ZamDelay");
-        let echoes = delay.echoes.expect("echoes");
+        let echoes = delay.echoes().cloned().expect("echoes");
         assert_eq!(
             (
                 echoes.time.as_str(),
@@ -916,18 +1144,205 @@ mod tests {
                 short_name: "Test".into(),
                 tagline: String::new(),
                 view,
+                waveform: None,
             }),
             ..plugin("", ports)
         }
     }
 
     #[test]
-    fn stated_views_without_a_drawing_yet_get_the_nearest_scope() {
+    fn stated_views_get_their_scope() {
         let kind = |view| scope(&stated(Some(view), Vec::new())).map(|s| s.kind);
         assert_eq!(kind(View::Lfo), Some(ScopeKind::Modulation));
         assert_eq!(kind(View::Sweep), Some(ScopeKind::Modulation));
         assert_eq!(kind(View::DecayCurve), Some(ScopeKind::Reverb));
         assert_eq!(kind(View::Pitch), None);
+    }
+
+    /// A control with its range
+    fn ranged(name: &str, symbol: &str, unit: Option<&str>, min: f32, max: f32) -> PortInfo {
+        PortInfo {
+            min,
+            max,
+            ..control(name, symbol, unit)
+        }
+    }
+
+    #[test]
+    fn lfos_are_read_from_a_single_rate_in_hz() {
+        // TAP Tremolo
+        let tremolo = plugin(
+            "ModulatorPlugin",
+            vec![
+                ranged("Frequency", "freq", Some("hz"), 0.0, 20.0),
+                ranged("Depth", "depth", Some("pc"), 0.0, 100.0),
+                ranged("Gain", "gain", Some("db"), -70.0, 20.0),
+            ],
+        );
+        let c = scope(&tremolo)
+            .and_then(|s| s.cycle().cloned())
+            .expect("TAP Tremolo");
+        assert_eq!(c.rate, "freq");
+        assert_eq!(c.depth.map(|d| d.symbol).as_deref(), Some("depth"));
+        assert_eq!(c.wave, Wave::Fixed(Waveform::Sine));
+
+        // CS Phaser: the sweep's "Frequency" has no unit, the LFO's is in
+        // Hz, and its waveforms are listed without lv2:enumeration
+        let mut waveform = ranged("LFO waveform", "wave", None, -1.0, 1.0);
+        waveform.scale_points = vec![
+            ("Falling Saw".into(), -1.0),
+            ("Triangle".into(), 0.0),
+            ("Rising Saw".into(), 1.0),
+        ];
+        let phaser = plugin(
+            "PhaserPlugin",
+            vec![
+                ranged("Frequency", "freq", None, -6.0, 6.0),
+                ranged("LFO frequency", "lfo", Some("hz"), 0.01, 30.0),
+                waveform,
+                ranged("Modulation gain", "mod", None, 0.0, 10.0),
+            ],
+        );
+        let c = scope(&phaser)
+            .and_then(|s| s.cycle().cloned())
+            .expect("CS Phaser");
+        assert_eq!(c.rate, "lfo");
+        assert!(matches!(c.wave, Wave::Choice { ref control, .. } if control == "wave"));
+
+        // TAP AutoPanner: a spatial plugin moved by an LFO
+        let autopan = plugin(
+            "SpatialPlugin",
+            vec![
+                ranged("Frequency", "freq", Some("hz"), 0.0, 20.0),
+                ranged("Depth", "depth", Some("pc"), 0.0, 100.0),
+            ],
+        );
+        assert!(scope(&autopan).is_some_and(|s| s.cycle().is_some()));
+        let width = plugin(
+            "SpatialPlugin",
+            vec![ranged("Width", "w", Some("pc"), 0.0, 100.0)],
+        );
+        assert_eq!(scope(&width), None);
+    }
+
+    #[test]
+    fn two_lfos_or_a_rate_without_unit_draw_no_cycle() {
+        // TAP Rotary Speaker: a horn and a rotor
+        let rotary = plugin(
+            "ModulatorPlugin",
+            vec![
+                ranged("Horn Frequency", "horn", Some("hz"), 0.0, 30.0),
+                ranged("Rotor Frequency", "rotor", Some("hz"), 0.0, 30.0),
+            ],
+        );
+        let s = scope(&rotary).expect("a modulation");
+        assert_eq!(s.cycle(), None);
+        // CAPS PhaserII: a rate from 0 to 1
+        let find = |id: &str| &catalog::entries().iter().find(|e| e.id == id).unwrap().info;
+        assert!(scope(find("caps-phaser2")).is_some_and(|s| s.cycle().is_none()));
+        // A frequency of the sound is no LFO
+        let filter = plugin(
+            "ModulatorPlugin",
+            vec![ranged("Frequency", "f", Some("hz"), 20.0, 20000.0)],
+        );
+        assert!(scope(&filter).is_some_and(|s| s.cycle().is_none()));
+    }
+
+    #[test]
+    fn reverbs_are_read_from_a_decay_in_seconds() {
+        // Dragonfly Hall: multipliers of the decay for the low and high
+        // bands, with their crossovers
+        let hall = plugin(
+            "ReverbPlugin",
+            vec![
+                ranged("Size", "size", Some("m"), 10.0, 60.0),
+                ranged("Predelay", "delay", Some("ms"), 0.0, 100.0),
+                ranged("Low Cross", "low_xo", Some("hz"), 200.0, 1200.0),
+                ranged("Low Mult", "low_mult", Some("X"), 0.5, 2.5),
+                ranged("High Cross", "high_xo", Some("hz"), 1000.0, 16000.0),
+                ranged("High Mult", "high_mult", Some("X"), 0.2, 1.2),
+                ranged("Spin", "spin", Some("hz"), 0.0, 10.0),
+                ranged("Decay", "decay", Some("s"), 0.1, 10.0),
+            ],
+        );
+        let d = scope(&hall)
+            .and_then(|s| s.decay().cloned())
+            .expect("Dragonfly Hall");
+        assert_eq!((d.time.as_str(), d.seconds), ("decay", 1.0));
+        assert_eq!(d.pre_delay, Some(("delay".into(), 0.001)));
+        let low = d.low.expect("low band");
+        assert_eq!(
+            (low.control.as_str(), low.seconds, low.crossover.as_deref()),
+            ("low_mult", None, Some("low_xo"))
+        );
+        assert_eq!(d.high.map(|h| h.control).as_deref(), Some("high_mult"));
+
+        // TAP Reverberator: a decay in ms, nothing else
+        let tap = plugin(
+            "ReverbPlugin",
+            vec![
+                ranged("Decay", "decay", Some("ms"), 0.0, 10000.0),
+                ranged("Dry Level", "dry", Some("db"), -70.0, 10.0),
+            ],
+        );
+        let d = scope(&tap)
+            .and_then(|s| s.decay().cloned())
+            .expect("TAP Reverberator");
+        assert_eq!((d.seconds, d.pre_delay, d.low), (0.001, None, None));
+
+        // MVerb: a decay in percent says nothing of seconds
+        let mverb = plugin(
+            "ReverbPlugin",
+            vec![ranged("Decay", "decay", Some("pc"), 0.0, 100.0)],
+        );
+        assert!(scope(&mverb).is_some_and(|s| s.decay().is_none()));
+    }
+
+    #[test]
+    fn or_fx_state_their_lfo_and_decay_by_roles() {
+        // OR Tremolo: a sine morphed to a square by its shape
+        let mut tremolo = stated(
+            Some(View::Lfo),
+            vec![
+                (
+                    ranged("Speed", "rate", Some("hz"), 0.1, 20.0),
+                    Some("lfoRate"),
+                ),
+                (
+                    ranged("Amount", "depth", Some("pc"), 0.0, 100.0),
+                    Some("lfoDepth"),
+                ),
+                (
+                    ranged("Shape", "shape", Some("pc"), 0.0, 100.0),
+                    Some("lfoShape"),
+                ),
+            ],
+        );
+        if let Some(face) = tremolo.faceplate.as_mut() {
+            face.waveform = Some("SineToSquare".into());
+        }
+        let c = scope(&tremolo)
+            .and_then(|s| s.cycle().cloned())
+            .expect("OR Tremolo");
+        assert!(matches!(c.wave, Wave::Morph(ref l) if l.symbol == "shape"));
+        // OR Plate: band decays multiplying the decay
+        let plate = stated(
+            Some(View::DecayCurve),
+            vec![
+                (ranged("Time", "decay", Some("s"), 0.3, 20.0), Some("decay")),
+                (ranged("Lows", "low", None, 0.25, 2.0), Some("decayLow")),
+                (ranged("Highs", "high", None, 0.1, 1.0), Some("decayHigh")),
+                (
+                    ranged("Split", "xo", Some("hz"), 50.0, 1000.0),
+                    Some("crossoverLow"),
+                ),
+            ],
+        );
+        let d = scope(&plate)
+            .and_then(|s| s.decay().cloned())
+            .expect("OR Plate");
+        assert_eq!(d.low.and_then(|b| b.crossover).as_deref(), Some("xo"));
+        assert!(d.high.is_some_and(|b| b.seconds.is_none()));
     }
 
     #[test]
@@ -1005,7 +1420,9 @@ mod tests {
                 (toggle("Wide", "wide"), Some("pingPong")),
             ],
         );
-        let echoes = scope(&echo).and_then(|s| s.echoes).expect("echoes");
+        let echoes = scope(&echo)
+            .and_then(|s| s.echoes().cloned())
+            .expect("echoes");
         assert_eq!(echoes.mix.map(|m| m.symbol).as_deref(), Some("level"));
         assert!(!echoes.crossfade);
         assert_eq!(echoes.ping_pong.as_deref(), Some("wide"));
@@ -1031,7 +1448,9 @@ mod tests {
                 toggle("Ping-Pong", "pp"),
             ],
         );
-        let echoes = scope(&delay).and_then(|s| s.echoes).expect("echoes");
+        let echoes = scope(&delay)
+            .and_then(|s| s.echoes().cloned())
+            .expect("echoes");
         assert_eq!(echoes.ping_pong.as_deref(), Some("pp"));
     }
 
@@ -1128,7 +1547,11 @@ mod tests {
             let view = match infer(&e.info) {
                 Some(PluginView::Eq(d)) => format!("EQ, {} bands", d.bands.len()),
                 Some(PluginView::Dynamics(d)) => format!("{:?}", d.kind),
-                Some(PluginView::Scope(s)) if s.echoes.is_some() => format!("{:?}, echoes", s.kind),
+                Some(PluginView::Scope(s)) if s.echoes().is_some() => {
+                    format!("{:?}, echoes", s.kind)
+                }
+                Some(PluginView::Scope(s)) if s.cycle().is_some() => format!("{:?}, LFO", s.kind),
+                Some(PluginView::Scope(s)) if s.decay().is_some() => format!("{:?}, decay", s.kind),
                 Some(PluginView::Scope(s)) => format!("{:?}", s.kind),
                 Some(PluginView::StepGrid(_)) => "step grid".into(),
                 None => "knobs".into(),

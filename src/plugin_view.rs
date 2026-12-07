@@ -199,7 +199,9 @@ pub(crate) fn drag(app: &App, state: &AppState, handle: &str, x: f32, y: f32) {
             }
         }
         Some(PluginView::Dynamics(d)) => dynamics_ui::drag(app, &controls, d, handle, x, y),
-        Some(PluginView::Scope(scope)) => scope_ui::drag(app, &controls, scope, handle, x, y),
+        Some(PluginView::Scope(scope)) => {
+            scope_ui::drag(app, state, &controls, scope, handle, x, y)
+        }
         Some(PluginView::StepGrid(_)) | None => {}
     }
 }

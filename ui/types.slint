@@ -436,10 +436,22 @@ export struct EchoTap {
     height: float,
 }
 
-// A beat of the tempo across a delay's echoes (`bar`: the first of a bar)
-export struct EchoBeat {
+// A beat of the tempo across a time plot (`bar`: the first of a bar)
+export struct PlotBeat {
     x: float,
     bar: bool,
+}
+
+// A line across the wide plot of a scope (path commands): an LFO's cycle
+// (`label` "R" for the right channel's), a reverb's decay or one of its
+// bands', named at (`x`, `y`), 0..1 from the plot's bottom left; `main`: in
+// the block's colour, else grey
+export struct ScopeCurve {
+    path: string,
+    label: string,
+    x: float,
+    y: float,
+    main: bool,
 }
 
 // What a delay, reverb, drive, modulation or cabinet block does to the sound
@@ -451,18 +463,23 @@ export struct ScopeView {
     summary: string,        // "250 ms · 6 echoes"
     // Square on the left: "history" or ""
     left: string,
-    // Wide plot: "history" (levels over the last seconds), "spectrum" or
-    // "echoes"
+    // Wide plot: "history" (levels over the last seconds), "spectrum",
+    // "echoes" (a delay's), "cycle" (an LFO's) or "decay" (a reverb's)
     right: string,
     // Over the spectrum: the block's response at its settings (path)
     response: string,
     // The dry sound and the echoes, as lines up from the bottom
     echo-taps: [EchoTap],
-    echo-span: string,      // time across the box, "1.2 s"
-    echo-time: PlotHandle,  // the first echo
-    echo-feedback: PlotHandle, // the second
-    echo-beats: [EchoBeat],    // the tempo's beats behind them
     echo-lanes: bool,          // ping-pong: left echoes up, right ones down
+    // The LFO's cycles or the reverb's decay
+    curves: [ScopeCurve],
+    span: string,              // time across the plot, "1.2 s"
+    beats: [PlotBeat],         // the tempo's beats behind the echoes or cycles
+    // What the controls set, dragged: the first echo (time), an LFO's
+    // first cycle (rate), a reverb's decay…
+    handle-a: PlotHandle,
+    // …and the second echo (feedback), an LFO's depth, a reverb's pre-delay
+    handle-b: PlotHandle,
 }
 
 // What it does right now
@@ -470,6 +487,10 @@ export struct ScopeLive {
     // Last seconds, path commands
     history-in: string,
     history-out: string,
+    // Where the LFO is in its first cycle drawn, 0..1 across, when the
+    // plugin tells
+    cursor-shown: bool,
+    cursor: float,
 }
 
 // The bar of a stutter, slicer or rhythmic gate, as its plugin streams it

@@ -1,7 +1,8 @@
 //! What to show above the parameters of a delay, reverb, drive, modulation or
 //! cabinet block (see view_infer): mostly what the block does to the sound,
 //! measured (its level over the last seconds, its spectrum, its waves in and
-//! out), and the echoes of a delay whose time is known.
+//! out), and from its controls when they are understood: the echoes of a
+//! delay, the cycle of a modulation's LFO, the decay of a reverb.
 
 /// Kind of block, and so what is shown of it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,11 +20,44 @@ pub enum ScopeKind {
     Cabinet,
 }
 
-/// How to draw a block: its kind, and its echoes if it is a delay
+/// How to draw a block: its kind, and what its controls say of it when they
+/// are understood
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scope {
     pub kind: ScopeKind,
-    pub echoes: Option<Echoes>,
+    pub drawn: Option<Drawn>,
+}
+
+/// What a block's controls draw: the echoes of a delay, the LFO cycle of a
+/// modulation, the decay of a reverb
+#[derive(Debug, Clone, PartialEq)]
+pub enum Drawn {
+    Echoes(Echoes),
+    Cycle(Box<Cycle>),
+    Decay(Box<Decay>),
+}
+
+impl Scope {
+    pub fn echoes(&self) -> Option<&Echoes> {
+        match &self.drawn {
+            Some(Drawn::Echoes(e)) => Some(e),
+            _ => None,
+        }
+    }
+
+    pub fn cycle(&self) -> Option<&Cycle> {
+        match &self.drawn {
+            Some(Drawn::Cycle(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub fn decay(&self) -> Option<&Decay> {
+        match &self.drawn {
+            Some(Drawn::Decay(d)) => Some(d),
+            _ => None,
+        }
+    }
 }
 
 /// A delay's controls, by symbol, as far as they are understood
@@ -68,7 +102,8 @@ impl Level {
         }
     }
 
-    fn read(&self, value: &impl Fn(&str) -> Option<f32>) -> Option<f32> {
+    /// The amount the control is at, 0 to 1
+    pub fn read(&self, value: &impl Fn(&str) -> Option<f32>) -> Option<f32> {
         let v = value(&self.symbol)?;
         Some(if self.db {
             10f32.powf(v / 20.0)
@@ -145,6 +180,240 @@ impl Echoes {
     }
 }
 
+/// A modulation's LFO, by symbol, as far as it is understood
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cycle {
+    /// Speed, Hz
+    pub rate: String,
+    /// How deep it goes (none: all the way)
+    pub depth: Option<Level>,
+    pub wave: Wave,
+    /// Note value it follows instead of the rate, when synced to the tempo
+    pub division: Option<Division>,
+    /// Phase of the right channel's LFO against the left, degrees
+    pub stereo: Option<String>,
+    /// Meter of the LFO's phase now, in turns (0 to 1)
+    pub phase: Option<String>,
+}
+
+/// The shape of an LFO: known, morphed by a control, or chosen by one
+#[derive(Debug, Clone, PartialEq)]
+pub enum Wave {
+    Fixed(Waveform),
+    /// `openrig:SineToSquare` morphed by a control on its range
+    Morph(Level),
+    /// A list of waveforms (unknown names: not drawn)
+    Choice {
+        control: String,
+        options: Vec<(f32, Option<Waveform>)>,
+    },
+}
+
+/// LFO waveforms (`openrig:Waveform`): values -1 to 1 over a phase 0 to 1
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waveform {
+    Sine,
+    Triangle,
+    Square,
+    SawUp,
+    SawDown,
+}
+
+impl Waveform {
+    /// The waveform a label names ("Sine", "Rising Saw", "Ramp down"…)
+    pub fn named(label: &str) -> Option<Self> {
+        let label = label.to_lowercase();
+        let words: Vec<&str> = label
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let has = |names: &[&str]| words.iter().any(|w| names.contains(w));
+        let saw = has(&["saw", "sawtooth", "ramp"]);
+        if has(&["sine", "sin", "sinus"]) {
+            Some(Self::Sine)
+        } else if has(&["triangle", "tri"]) {
+            Some(Self::Triangle)
+        } else if has(&["square", "sqr", "pulse"]) {
+            Some(Self::Square)
+        } else if saw && has(&["down", "falling", "fall"]) {
+            Some(Self::SawDown)
+        } else if saw {
+            Some(Self::SawUp)
+        } else {
+            None
+        }
+    }
+
+    /// Value at `phase` (turns)
+    pub fn at(self, phase: f32) -> f32 {
+        let p = phase.rem_euclid(1.0);
+        match self {
+            Self::Sine => (std::f32::consts::TAU * p).sin(),
+            Self::Triangle => match p {
+                p if p < 0.25 => 4.0 * p,
+                p if p < 0.75 => 2.0 - 4.0 * p,
+                p => 4.0 * p - 4.0,
+            },
+            Self::Square if p < 0.5 => 1.0,
+            Self::Square => -1.0,
+            Self::SawUp => 2.0 * p - 1.0,
+            Self::SawDown => 1.0 - 2.0 * p,
+        }
+    }
+}
+
+/// `openrig:SineToSquare` at `phase` for a morph `s` from 0 (a sine) to 1:
+/// tanh(k sin(2 pi phase)) / tanh(k), k = 16 s^2
+pub fn sine_to_square(phase: f32, s: f32) -> f32 {
+    let sine = Waveform::Sine.at(phase);
+    let k = 16.0 * s * s;
+    if k < 1e-3 {
+        sine
+    } else {
+        (k * sine).tanh() / k.tanh()
+    }
+}
+
+/// A control choosing a note value; its other values are not synced
+#[derive(Debug, Clone, PartialEq)]
+pub struct Division {
+    pub control: String,
+    /// Value of the control and beats of the note value (a quarter note is
+    /// a beat)
+    pub beats: Vec<(f32, f32)>,
+}
+
+/// Beats of a note value as a label writes it ("1/4", "1/8.", "1/16T",
+/// "2/1"): a quarter note is a beat
+pub fn note_beats(label: &str) -> Option<f32> {
+    let label = label.trim();
+    let (fraction, factor) = if let Some(f) = label.strip_suffix('.') {
+        (f, 1.5)
+    } else if let Some(f) = label.strip_suffix(['T', 't']) {
+        (f, 2.0 / 3.0)
+    } else {
+        (label, 1.0)
+    };
+    let (a, b) = fraction.split_once('/')?;
+    let (a, b): (f32, f32) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+    (a > 0.0 && b > 0.0).then(|| 4.0 * a / b * factor)
+}
+
+impl Cycle {
+    /// Beats of the note value the LFO follows, if synced
+    pub fn synced_beats(&self, value: &impl Fn(&str) -> Option<f32>) -> Option<f32> {
+        let division = self.division.as_ref()?;
+        let v = value(&division.control)?;
+        division
+            .beats
+            .iter()
+            .find(|(at, _)| (at - v).abs() < 0.5)
+            .map(|b| b.1)
+    }
+
+    /// Seconds per cycle: from the note value at `bpm` when synced, else
+    /// from the rate (none when stopped)
+    pub fn period(&self, value: &impl Fn(&str) -> Option<f32>, bpm: f32) -> Option<f32> {
+        let period = match self.synced_beats(value) {
+            Some(beats) => beats * 60.0 / bpm,
+            None => 1.0 / value(&self.rate)?,
+        };
+        (period.is_finite() && period > 0.0).then_some(period)
+    }
+
+    /// Depth, 0 to 1
+    pub fn depth(&self, value: &impl Fn(&str) -> Option<f32>) -> f32 {
+        self.depth
+            .as_ref()
+            .map_or(Some(1.0), |d| d.read(value))
+            .unwrap_or(1.0)
+    }
+
+    /// The LFO at `phase` (turns), -1 to 1; none for a waveform the app
+    /// does not know
+    pub fn wave(&self, value: &impl Fn(&str) -> Option<f32>, phase: f32) -> Option<f32> {
+        match &self.wave {
+            Wave::Fixed(w) => Some(w.at(phase)),
+            Wave::Morph(shape) => Some(sine_to_square(phase, shape.read(value).unwrap_or(0.0))),
+            Wave::Choice { control, options } => {
+                let v = value(control)?;
+                let (_, w) = options.iter().find(|(at, _)| (at - v).abs() < 0.5)?;
+                w.map(|w| w.at(phase))
+            }
+        }
+    }
+
+    /// How much the modulation applies at `phase`, 0 to 1: all of it at the
+    /// top of the wave, less by the depth at its bottom
+    pub fn amount(&self, value: &impl Fn(&str) -> Option<f32>, phase: f32) -> Option<f32> {
+        let depth = self.depth(value);
+        Some(1.0 - depth * (1.0 - self.wave(value, phase)?) / 2.0)
+    }
+
+    /// Phase of the right channel against the left, turns
+    pub fn stereo(&self, value: &impl Fn(&str) -> Option<f32>) -> Option<f32> {
+        let degrees = value(self.stereo.as_deref()?)?;
+        (degrees.abs() > 0.5).then_some(degrees / 360.0)
+    }
+}
+
+/// A reverb's decay, by symbol, as far as it is understood
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decay {
+    /// Decay time (RT60) at middle frequencies
+    pub time: String,
+    /// Seconds per unit of it (0.001 for ms)
+    pub seconds: f32,
+    /// Time before the reverb starts, and seconds per unit of it
+    pub pre_delay: Option<(String, f32)>,
+    /// The decay of the low and high bands, when they have their own
+    pub low: Option<BandDecay>,
+    pub high: Option<BandDecay>,
+}
+
+/// The decay of a band, against the middle one
+#[derive(Debug, Clone, PartialEq)]
+pub struct BandDecay {
+    pub control: String,
+    /// Seconds per unit of its value; none: it multiplies the middle decay
+    pub seconds: Option<f32>,
+    /// Frequency between it and the middle band, Hz
+    pub crossover: Option<String>,
+}
+
+impl Decay {
+    /// Decay time at middle frequencies, seconds
+    pub fn rt60(&self, value: &impl Fn(&str) -> Option<f32>) -> Option<f32> {
+        let t = value(&self.time)? * self.seconds;
+        (t.is_finite() && t > 0.0).then_some(t)
+    }
+
+    /// Time before the reverb, seconds
+    pub fn pre_delay(&self, value: &impl Fn(&str) -> Option<f32>) -> f32 {
+        self.pre_delay
+            .as_ref()
+            .and_then(|(symbol, seconds)| Some(value(symbol)? * seconds))
+            .filter(|t| t.is_finite())
+            .unwrap_or(0.0)
+            .max(0.0)
+    }
+
+    /// Decay time of a band, seconds
+    pub fn band(&self, band: &BandDecay, value: &impl Fn(&str) -> Option<f32>) -> Option<f32> {
+        let v = value(&band.control)?;
+        let t = match band.seconds {
+            Some(seconds) => v * seconds,
+            None => v * self.rt60(value)?,
+        };
+        (t.is_finite() && t > 0.0).then_some(t)
+    }
+
+    /// Value of the decay control for `seconds`
+    pub fn time_value(&self, seconds: f32) -> f32 {
+        seconds / self.seconds
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +479,93 @@ mod tests {
             ..feedback
         };
         assert!((db.value(0.5) + 6.02).abs() < 0.01);
+    }
+
+    fn cycle(wave: Wave) -> Cycle {
+        Cycle {
+            rate: "rate".into(),
+            depth: Some(Level {
+                symbol: "depth".into(),
+                min: 0.0,
+                max: 100.0,
+                db: false,
+            }),
+            wave,
+            division: Some(Division {
+                control: "sync".into(),
+                beats: vec![(1.0, 4.0), (2.0, 1.0)],
+            }),
+            stereo: Some("spread".into()),
+            phase: None,
+        }
+    }
+
+    #[test]
+    fn an_lfo_cycles_at_its_rate_or_on_the_tempo() {
+        let c = cycle(Wave::Fixed(Waveform::Sine));
+        let free = values(&[("rate", 4.0), ("sync", 0.0), ("depth", 50.0)]);
+        assert_eq!(c.period(&free, 120.0), Some(0.25));
+        // A quarter note at 120 BPM
+        let synced = values(&[("rate", 4.0), ("sync", 2.0)]);
+        assert_eq!(c.period(&synced, 120.0), Some(0.5));
+        // Half depth: from all of it down to half
+        assert!((c.amount(&free, 0.25).unwrap() - 1.0).abs() < 1e-6);
+        assert!((c.amount(&free, 0.75).unwrap() - 0.5).abs() < 1e-6);
+        let stopped = values(&[("rate", 0.0)]);
+        assert_eq!(c.period(&stopped, 120.0), None);
+    }
+
+    #[test]
+    fn waveforms_follow_their_definitions() {
+        assert!((Waveform::Triangle.at(0.25) - 1.0).abs() < 1e-6);
+        assert!((Waveform::Triangle.at(0.75) + 1.0).abs() < 1e-6);
+        assert_eq!(Waveform::Square.at(0.2), 1.0);
+        assert_eq!(Waveform::SawDown.at(0.0), 1.0);
+        // A pure sine at 0, nearly square at 1
+        assert!((sine_to_square(0.1, 0.0) - Waveform::Sine.at(0.1)).abs() < 1e-6);
+        assert!(sine_to_square(0.1, 1.0) > 0.99);
+        assert_eq!(Waveform::named("Rising Saw"), Some(Waveform::SawUp));
+        assert_eq!(Waveform::named("Falling Saw"), Some(Waveform::SawDown));
+        assert_eq!(Waveform::named("Fractal"), None);
+        assert_eq!(Waveform::named("Sine"), Some(Waveform::Sine));
+        let choice = cycle(Wave::Choice {
+            control: "wave".into(),
+            options: vec![(0.0, Some(Waveform::Square)), (1.0, None)],
+        });
+        assert_eq!(choice.wave(&values(&[("wave", 0.0)]), 0.6), Some(-1.0));
+        assert_eq!(choice.wave(&values(&[("wave", 1.0)]), 0.6), None);
+    }
+
+    #[test]
+    fn note_values_are_read_in_beats() {
+        assert_eq!(note_beats("1/4"), Some(1.0));
+        assert_eq!(note_beats("1/1"), Some(4.0));
+        assert_eq!(note_beats("1/8."), Some(0.75));
+        assert!((note_beats("1/8T").unwrap() - 1.0 / 3.0).abs() < 1e-6);
+        assert_eq!(note_beats("Off"), None);
+    }
+
+    #[test]
+    fn bands_decay_in_seconds_or_against_the_middle() {
+        let d = Decay {
+            time: "decay".into(),
+            seconds: 1.0,
+            pre_delay: Some(("pre".into(), 0.001)),
+            low: Some(BandDecay {
+                control: "low".into(),
+                seconds: None,
+                crossover: None,
+            }),
+            high: Some(BandDecay {
+                control: "high".into(),
+                seconds: Some(0.001),
+                crossover: None,
+            }),
+        };
+        let v = values(&[("decay", 2.0), ("pre", 20.0), ("low", 1.5), ("high", 800.0)]);
+        assert_eq!(d.rt60(&v), Some(2.0));
+        assert!((d.pre_delay(&v) - 0.02).abs() < 1e-6);
+        assert_eq!(d.band(d.low.as_ref().unwrap(), &v), Some(3.0));
+        assert!((d.band(d.high.as_ref().unwrap(), &v).unwrap() - 0.8).abs() < 1e-6);
     }
 }
