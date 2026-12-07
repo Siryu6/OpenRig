@@ -1,16 +1,20 @@
-//! What a delay, reverb, drive, modulation or cabinet block does to the sound
-//! (see plugins::scope), above its parameters: from its controls (dragged to
-//! set them) a delay's echoes, a modulation's LFO cycles on the tempo, a
-//! reverb's decay; a drive's response at its settings (plugins::response,
-//! measured on an instance of its own); and measured on what goes through
-//! (block_sound), the level in and out over the last seconds or the
-//! spectrum.
+//! What a delay, reverb, drive, modulation, cabinet, filter or pitch block
+//! does to the sound (see plugins::scope), above its parameters: from its
+//! controls (dragged to set them) a delay's echoes, a modulation's LFO cycles
+//! on the tempo, a reverb's decay, a filter's cutoff, the strings a pitch
+//! shifter retunes; a drive's or a filter's response at its settings
+//! (plugins::response, measured on an instance of its own); and measured on
+//! what goes through (block_sound), the level in and out over the last
+//! seconds or the spectrum.
 
 use std::cell::{Cell, RefCell};
 
 use pedalboard::audio::spectrum::BlockTap;
 use pedalboard::plugins::response::{self, Probe};
-use pedalboard::plugins::scope::{Cycle, Decay, Drawn as Lines, Echoes, Scope, ScopeKind};
+use pedalboard::plugins::scope::{
+    note_name, shift_name, Cutoff, Cycle, Decay, Drawn as Lines, Echoes, Scope, ScopeKind, Shift,
+    STANDARD_TUNING,
+};
 use pedalboard::plugins::view_infer::PluginView;
 use pedalboard::state::AppState;
 use slint::ComponentHandle;
@@ -174,7 +178,7 @@ fn view(app: &App, state: &AppState, controls: &Controls, scope: &Scope) -> Draw
     };
     match scope.kind {
         ScopeKind::Delay | ScopeKind::Reverb => view.right = "history".into(),
-        ScopeKind::Drive => {
+        ScopeKind::Drive | ScopeKind::Filter => {
             view.right = "spectrum".into();
             if let Some((path, summary)) = drawn_response(app, state, controls) {
                 view.response = path.into();
@@ -182,12 +186,15 @@ fn view(app: &App, state: &AppState, controls: &Controls, scope: &Scope) -> Draw
             }
         }
         ScopeKind::Modulation | ScopeKind::Cabinet => view.right = "spectrum".into(),
+        ScopeKind::Pitch => view.right = "pitch".into(),
     }
     CYCLE_SHARE.set(None);
     match &scope.drawn {
         Some(Lines::Echoes(echoes)) => echoes_view(view, state, echoes, &value),
         Some(Lines::Cycle(cycle)) => cycle_view(view, controls, state, cycle, &value),
         Some(Lines::Decay(decay)) => decay_view(view, controls, decay, &value),
+        Some(Lines::Cutoff(cutoff)) => cutoff_view(view, controls, cutoff, &value),
+        Some(Lines::Shift(shift)) => shift_view(view, controls, shift, &value),
         None => Drawn {
             view,
             ..Default::default()
@@ -486,6 +493,144 @@ fn decay_view(
     }
 }
 
+/// Height of a filter's cutoff handle for an amount of resonance, 0 to 1
+/// from the bottom, and back
+fn resonance_y(amount: f32) -> f32 {
+    0.15 + 0.7 * amount
+}
+
+fn resonance_at(y: f32) -> f32 {
+    ((y - 0.15) / 0.7).clamp(0.0, 1.0)
+}
+
+/// A filter's cutoff over its response: across at its frequency, up with
+/// its resonance
+fn cutoff_view(
+    mut view: ScopeView,
+    controls: &Controls,
+    cutoff: &Cutoff,
+    value: &impl Fn(&str) -> Option<f32>,
+) -> Drawn {
+    if let Some(freq) = value(&cutoff.frequency).filter(|f| f.is_finite() && *f > 0.0) {
+        let resonance = cutoff.resonance.as_ref().and_then(|r| r.read(value));
+        view.handle_a = PlotHandle {
+            shown: true,
+            name: "cutoff".into(),
+            label: "F".into(),
+            on: true,
+            x: freq::x(freq),
+            y: resonance_y(resonance.unwrap_or(0.5)),
+        };
+        let mut summary = hertz(freq);
+        if let (Some(amount), true) = (
+            resonance,
+            controls.has(cutoff.resonance.as_ref().map(|r| r.symbol.as_str())),
+        ) {
+            summary += &format!(" · resonance {:.0} %", amount * 100.0);
+        }
+        view.summary = summary.into();
+    }
+    Drawn {
+        view,
+        ..Default::default()
+    }
+}
+
+/// Height of each string, low E first, and of the shift's handle, 0 to 1
+/// from the bottom
+const STRINGS: [f32; 6] = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+const SHIFT_HANDLE: f32 = 0.12;
+/// Widest shift drawn either way, semitones
+const SHIFT_SPAN: f32 = 36.0;
+
+/// The semitones across the neck: the control's range, at least an octave
+/// either way, at most three
+fn shift_range(controls: &Controls, shift: &Shift) -> (f32, f32) {
+    let (min, max) = controls.range(Some(&shift.control));
+    let ends = [min, max].map(|v| shift.semitones_of(v).unwrap_or(0.0));
+    let low = ends[0].min(ends[1]).clamp(-SHIFT_SPAN, -12.0).floor();
+    let high = ends[0].max(ends[1]).clamp(12.0, SHIFT_SPAN).ceil();
+    (low, high)
+}
+
+/// The strings of a guitar as the shift retunes them: a fret per semitone,
+/// the nut at no shift, each string's open note on the left and the note it
+/// plays now where the shift is
+fn shift_view(
+    mut view: ScopeView,
+    controls: &Controls,
+    shift: &Shift,
+    value: &impl Fn(&str) -> Option<f32>,
+) -> Drawn {
+    let Some(semitones) = shift.semitones(value) else {
+        return Drawn {
+            view,
+            ..Default::default()
+        };
+    };
+    let (low, high) = shift_range(controls, shift);
+    let span = high - low;
+    let across = |st: f32| x(st.clamp(low, high) - low, span);
+    let beats = (low as i32..=high as i32)
+        .map(|st| PlotBeat {
+            x: across(st as f32),
+            bar: st % 12 == 0,
+        })
+        .collect();
+    let width = VIEW * plugin_view::aspect();
+    let at = across(semitones);
+    let whole = semitones.round();
+    let mut curves = Vec::new();
+    // Only the low string is named: it names the tuning, and six names
+    // stacked a few pixels apart would cover each other
+    for (string, (&open, &height)) in STANDARD_TUNING.iter().zip(&STRINGS).enumerate() {
+        let y = (1.0 - height) * VIEW;
+        let named = |note: i32| match string {
+            0 => note_name(note).into(),
+            _ => Default::default(),
+        };
+        curves.push(ScopeCurve {
+            path: line([(0.0, y), (width, y)]).into(),
+            label: named(open),
+            x: 0.0,
+            y: height,
+            main: false,
+        });
+        // The note it plays now, as a fret held
+        curves.push(ScopeCurve {
+            path: line([(at * width, y - 30.0), (at * width, y + 30.0)]).into(),
+            label: named(open + whole as i32),
+            x: at,
+            y: height,
+            main: true,
+        });
+    }
+    view.handle_a = PlotHandle {
+        shown: true,
+        name: "shift".into(),
+        label: format!("{whole:+}").into(),
+        on: true,
+        x: at,
+        y: SHIFT_HANDLE,
+    };
+    view.summary = if (semitones - whole).abs() < 0.005 {
+        let name = shift_name(whole as i32);
+        match whole == 0.0 {
+            true => name,
+            false => format!("{whole:+} st · {name}"),
+        }
+    } else {
+        format!("{semitones:+.2} st")
+    }
+    .into();
+    Drawn {
+        view,
+        beats,
+        curves,
+        ..Default::default()
+    }
+}
+
 /// The response of the selected block at its settings, as a line across the
 /// wide plot (the loudest gain near the top) and what it says ("+18 dB at
 /// 720 Hz"); measured first if not yet, then drawn when it comes
@@ -556,7 +701,11 @@ fn ask(app: &App, state: &AppState, setting: Setting, values: Vec<(usize, f32)>)
                 let mut view = app.get_selected_scope();
                 if let (true, Some((path, summary))) = (shown && view.shown, drawn) {
                     view.response = path.into();
-                    view.summary = summary.into();
+                    // As in view(): a view with a handle says what it is
+                    // set to, the measure only draws under it
+                    if !view.handle_a.shown {
+                        view.summary = summary.into();
+                    }
                     app.set_selected_scope(view);
                 }
             });
@@ -570,7 +719,9 @@ fn ask(app: &App, state: &AppState, setting: Setting, values: Vec<(usize, f32)>)
 /// A handle of the view dragged to (`x`, `y`): a delay's first echo across
 /// (its time) or its second up and down (the feedback, against the first);
 /// an LFO's first cycle across (its rate) or its trough up and down (the
-/// depth); a reverb's slope across (its decay) or its start (the pre-delay)
+/// depth); a reverb's slope across (its decay) or its start (the pre-delay);
+/// a filter's cutoff across (its frequency) and up (its resonance); a pitch
+/// shifter's shift across, fret by fret
 pub(crate) fn drag(
     app: &App,
     state: &AppState,
@@ -636,6 +787,22 @@ pub(crate) fn drag(
             } else if let Some((symbol, seconds)) = &decay.pre_delay {
                 controls.set(app, Some(symbol), at.max(0.0) / seconds);
             }
+        }
+        Some(Lines::Cutoff(cutoff)) => {
+            controls.set(app, Some(&cutoff.frequency), freq::at(x));
+            if let Some(resonance) = &cutoff.resonance {
+                controls.set(
+                    app,
+                    Some(&resonance.symbol),
+                    resonance.value(resonance_at(y)),
+                );
+            }
+        }
+        Some(Lines::Shift(shift)) => {
+            // Whole semitones, as frets
+            let (low, high) = shift_range(controls, shift);
+            let semitones = (low + seconds_at(x, high - low)).round().clamp(low, high);
+            controls.set(app, Some(&shift.control), shift.value(semitones));
         }
         None => {}
     }

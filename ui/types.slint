@@ -454,8 +454,8 @@ export struct ScopeCurve {
     main: bool,
 }
 
-// What a delay, reverb, drive, modulation or cabinet block does to the sound
-// (see plugins::scope)
+// What a delay, reverb, drive, modulation, cabinet, filter or pitch block does
+// to the sound (see plugins::scope)
 
 export struct ScopeView {
     shown: bool,
@@ -464,19 +464,21 @@ export struct ScopeView {
     // Square on the left: "history" or ""
     left: string,
     // Wide plot: "history" (levels over the last seconds), "spectrum",
-    // "echoes" (a delay's), "cycle" (an LFO's) or "decay" (a reverb's)
+    // "echoes" (a delay's), "cycle" (an LFO's), "decay" (a reverb's) or
+    // "pitch" (the strings a pitch shifter retunes)
     right: string,
     // Over the spectrum: the block's response at its settings (path)
     response: string,
     // The dry sound and the echoes, as lines up from the bottom
     echo-taps: [EchoTap],
     echo-lanes: bool,          // ping-pong: left echoes up, right ones down
-    // The LFO's cycles or the reverb's decay
+    // The LFO's cycles, the reverb's decay, or the strings a pitch shifter
+    // retunes
     curves: [ScopeCurve],
     span: string,              // time across the plot, "1.2 s"
-    beats: [PlotBeat],         // the tempo's beats behind the echoes or cycles
+    beats: [PlotBeat],         // the tempo's beats behind the echoes or cycles, or frets
     // What the controls set, dragged: the first echo (time), an LFO's
-    // first cycle (rate), a reverb's decay…
+    // first cycle (rate), a reverb's decay, a filter's cutoff, a shift…
     handle-a: PlotHandle,
     // …and the second echo (feedback), an LFO's depth, a reverb's pre-delay
     handle-b: PlotHandle,

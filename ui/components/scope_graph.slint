@@ -3,10 +3,12 @@ import { Features } from "../features.slint";
 import { Spectrum, ScopeView, ScopeLive } from "../types.slint";
 import { BlockHandle, BlockPlot, Caption, DbLabels, FreqGrid, InOut, Plot, PlotPath, Tag } from "plot.slint";
 
-// What a delay, reverb, drive, modulation or cabinet block does to the sound:
-// a delay's echoes across, which drag (time, feedback), a modulation's LFO
-// cycles on the tempo (rate, depth), a reverb's decay (time, pre-delay), a
-// drive's response at its settings, and measured on what goes through, in
+// What a delay, reverb, drive, modulation, cabinet, filter or pitch block does
+// to the sound: a delay's echoes across, which drag (time, feedback), a
+// modulation's LFO cycles on the tempo (rate, depth), a reverb's decay (time,
+// pre-delay), a filter's cutoff (frequency, resonance) on its response, the
+// strings a pitch shifter retunes (shift), a drive's response at its
+// settings, and measured on what goes through, in
 // (grey) and out (block colour): its level over the last seconds or its
 // spectrum.
 export component ScopeGraph inherits Rectangle {
@@ -79,7 +81,8 @@ export component ScopeGraph inherits Rectangle {
             accent: root.line;
             colors: root.colors;
         }
-        // The tempo's beats, bars stronger
+        // The tempo's beats, bars stronger; a pitch shifter's frets, octaves
+        // stronger
         for beat in root.scope.beats: Rectangle {
             x: beat.x * wide.width;
             width: 1px;
@@ -151,11 +154,13 @@ export component ScopeGraph inherits Rectangle {
         Caption {
             // Top right where echoes and decays fall away; an LFO peaks all
             // along the top, so its caption goes under the troughs
-            private property <bool> timed: root.scope.right == "echoes" || root.scope.right == "decay";
+            private property <bool> timed: root.scope.right == "echoes" || root.scope.right == "decay"
+                || root.scope.right == "pitch";
             x: self.timed ? wide.width - self.width - 6px : 6px;
             y: self.timed ? 6px : wide.height - self.height - 6px;
             text: root.scope.kind + (root.scope.summary == "" ? "" : "  ·  " + root.scope.summary);
-            input: root.scope.right == "" || root.scope.right == "cycle" || root.scope.right == "decay" ? ""
+            input: root.scope.right == "" || root.scope.right == "cycle" || root.scope.right == "decay"
+                || root.scope.right == "pitch" ? ""
                 : root.scope.right == "echoes" ? "dry" : "in";
             output: root.scope.right == "echoes" ? "echoes" : "out";
             accent: root.line;
