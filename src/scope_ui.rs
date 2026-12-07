@@ -1,22 +1,25 @@
 //! What a delay, reverb, drive, modulation or cabinet block does to the sound
-//! (see plugins::scope), above its parameters: a delay's echoes from its
-//! controls (dragged to set them), a drive's response at its settings
-//! (plugins::response, measured on an instance of its own), and measured on
-//! what goes through (block_sound), the level in and out over the last
-//! seconds or the spectrum.
+//! (see plugins::scope), above its parameters: from its controls (dragged to
+//! set them) a delay's echoes, a modulation's LFO cycles on the tempo, a
+//! reverb's decay; a drive's response at its settings (plugins::response,
+//! measured on an instance of its own); and measured on what goes through
+//! (block_sound), the level in and out over the last seconds or the
+//! spectrum.
 
 use std::cell::{Cell, RefCell};
 
+use pedalboard::audio::spectrum::BlockTap;
 use pedalboard::plugins::response::{self, Probe};
-use pedalboard::plugins::scope::{Echoes, Scope, ScopeKind};
+use pedalboard::plugins::scope::{Cycle, Decay, Drawn as Lines, Echoes, Scope, ScopeKind};
+use pedalboard::plugins::view_infer::PluginView;
 use pedalboard::state::AppState;
 use slint::ComponentHandle;
 
 use pedalboard::ui::text::{hertz, seconds};
 
-use crate::level_history::{amplitude_up, down, History};
+use crate::level_history::{amplitude_up, down, up, History, FLOOR};
 use crate::plugin_view::{self, freq, line, Controls, VIEW};
-use crate::{App, EchoBeat, EchoTap, PlotHandle, ScopeLive, ScopeView};
+use crate::{App, EchoTap, PlotBeat, PlotHandle, ScopeCurve, ScopeLive, ScopeView};
 
 /// How fast the shown levels fall back, dB per second: fast, so a reverb's
 /// tail or a delay's echoes show as they are, not as a meter falls
@@ -42,19 +45,33 @@ thread_local! {
     /// `freq::steps(RESPONSE_STEPS)`)
     static ASKED: RefCell<Option<Setting>> = const { RefCell::new(None) };
     static MEASURED: RefCell<Option<(Setting, Vec<f32>)>> = const { RefCell::new(None) };
+    /// The LFO's cycle as drawn, against the time across the plot: where
+    /// its phase cursor goes
+    static CYCLE_SHARE: Cell<Option<f32>> = const { Cell::new(None) };
 }
 
 /// Show what the selected block does, or hide it (`None`)
 pub(crate) fn refresh(app: &App, state: &AppState, shown: Option<(&Controls, &Scope)>) {
     let current = app.get_selected_scope();
-    let (mut view, taps, beats) = shown
+    let drawn = shown
         .map(|(controls, scope)| view(app, state, controls, scope))
         .unwrap_or_default();
-    view.echo_taps = plugin_view::in_place(&current.echo_taps, taps);
-    view.echo_beats = plugin_view::in_place(&current.echo_beats, beats);
+    let mut view = drawn.view;
+    view.echo_taps = plugin_view::in_place(&current.echo_taps, drawn.taps);
+    view.beats = plugin_view::in_place(&current.beats, drawn.beats);
+    view.curves = plugin_view::in_place(&current.curves, drawn.curves);
     if view != current {
         app.set_selected_scope(view);
     }
+}
+
+/// The view, with the rows of its lists
+#[derive(Default)]
+struct Drawn {
+    view: ScopeView,
+    taps: Vec<EchoTap>,
+    beats: Vec<PlotBeat>,
+    curves: Vec<ScopeCurve>,
 }
 
 /// A delay's echoes as drawn: the dry sound and each echo (seconds,
@@ -120,7 +137,7 @@ impl Layout {
 const MOST_BEATS: usize = 48;
 
 /// The tempo's beats across a plot `span` seconds wide (4/4 bars)
-fn beats(bpm: f32, span: f32) -> Vec<EchoBeat> {
+fn beats(bpm: f32, span: f32) -> Vec<PlotBeat> {
     if !bpm.is_finite() || !span.is_finite() || bpm <= 0.0 || span <= 0.0 {
         return Vec::new();
     }
@@ -130,7 +147,7 @@ fn beats(bpm: f32, span: f32) -> Vec<EchoBeat> {
         return Vec::new();
     }
     (1..=count)
-        .map(|k| EchoBeat {
+        .map(|k| PlotBeat {
             x: x(k as f32 * beat, span),
             bar: k % 4 == 0,
         })
@@ -146,13 +163,9 @@ fn seconds_at(x: f32, span: f32) -> f32 {
     (x * VIEW - MARGIN) / (VIEW - 2.0 * MARGIN) * span
 }
 
-/// The view, the dry sound and echoes, and the beats behind them
-fn view(
-    app: &App,
-    state: &AppState,
-    controls: &Controls,
-    scope: &Scope,
-) -> (ScopeView, Vec<EchoTap>, Vec<EchoBeat>) {
+/// The view of a block: what its controls say of it (echoes, LFO cycles,
+/// decay) when they are understood, else what is measured
+fn view(app: &App, state: &AppState, controls: &Controls, scope: &Scope) -> Drawn {
     let value = |symbol: &str| controls.value(symbol);
     let mut view = ScopeView {
         shown: true,
@@ -170,17 +183,36 @@ fn view(
         }
         ScopeKind::Modulation | ScopeKind::Cabinet => view.right = "spectrum".into(),
     }
-    let Some(echoes) = &scope.echoes else {
-        return (view, Vec::new(), Vec::new());
-    };
-    let Some(layout) = Layout::of(echoes, &value) else {
-        view.summary = if echoes.synced(&value) {
+    CYCLE_SHARE.set(None);
+    match &scope.drawn {
+        Some(Lines::Echoes(echoes)) => echoes_view(view, state, echoes, &value),
+        Some(Lines::Cycle(cycle)) => cycle_view(view, controls, state, cycle, &value),
+        Some(Lines::Decay(decay)) => decay_view(view, controls, decay, &value),
+        None => Drawn {
+            view,
+            ..Default::default()
+        },
+    }
+}
+
+/// A delay's dry sound and echoes, and the beats behind them
+fn echoes_view(
+    mut view: ScopeView,
+    state: &AppState,
+    echoes: &Echoes,
+    value: &impl Fn(&str) -> Option<f32>,
+) -> Drawn {
+    let Some(layout) = Layout::of(echoes, value) else {
+        view.summary = if echoes.synced(value) {
             "tempo sync"
         } else {
             "no delay"
         }
         .into();
-        return (view, Vec::new(), Vec::new());
+        return Drawn {
+            view,
+            ..Default::default()
+        };
     };
     let Layout { time, first, .. } = layout;
     view.left = "history".into();
@@ -196,8 +228,8 @@ fn view(
         })
         .collect();
     view.echo_lanes = layout.lanes;
-    view.echo_span = seconds(layout.span).into();
-    view.echo_time = PlotHandle {
+    view.span = seconds(layout.span).into();
+    view.handle_a = PlotHandle {
         shown: true,
         name: "time".into(),
         label: "T".into(),
@@ -205,13 +237,13 @@ fn view(
         x: x(time, layout.span),
         y: layout.height(1, first),
     };
-    view.echo_feedback = PlotHandle {
+    view.handle_b = PlotHandle {
         shown: echoes.feedback.is_some() && first > 1e-3,
         name: "feedback".into(),
         label: "F".into(),
         on: true,
         x: x(2.0 * time, layout.span),
-        y: layout.height(2, first * echoes.feedback(&value)),
+        y: layout.height(2, first * echoes.feedback(value)),
     };
     let count = layout.taps.len().saturating_sub(1);
     view.summary = format!(
@@ -220,7 +252,238 @@ fn view(
         if count == 1 { "" } else { "es" }
     )
     .into();
-    (view, taps, beats(state.tempo(), layout.span))
+    Drawn {
+        view,
+        taps,
+        beats: beats(state.tempo(), layout.span),
+        curves: Vec::new(),
+    }
+}
+
+/// Points along a drawn line, across the plot
+const CURVE_STEPS: usize = 360;
+/// Cycles drawn at most and at least, and the bars they span otherwise
+const MOST_CYCLES: f32 = 16.0;
+const FEWEST_CYCLES: f32 = 2.0;
+
+/// Height of an LFO's amount (0 to 1), 0 to 1 from the bottom: inside the
+/// plot, the dots of its handles whole
+fn cycle_height(amount: f32) -> f32 {
+    0.1 + 0.8 * amount.clamp(0.0, 1.0)
+}
+
+/// Time across the plot of an LFO cycling every `period` seconds: a bar of
+/// the tempo, from two cycles to sixteen
+fn cycle_span(period: f32, bpm: f32) -> f32 {
+    let bar = 4.0 * 60.0 / bpm;
+    let bar = if bar.is_finite() && bar > 0.0 {
+        bar
+    } else {
+        0.0
+    };
+    bar.clamp(FEWEST_CYCLES * period, MOST_CYCLES * period)
+}
+
+/// Phase (turns) where an LFO is lowest in its cycle
+fn trough(cycle: &Cycle, value: &impl Fn(&str) -> Option<f32>) -> f32 {
+    (0..64)
+        .map(|i| i as f32 / 64.0)
+        .filter_map(|p| Some((p, cycle.wave(value, p)?)))
+        .fold(
+            (0.75, f32::INFINITY),
+            |low, (p, w)| {
+                if w < low.1 {
+                    (p, w)
+                } else {
+                    low
+                }
+            },
+        )
+        .0
+}
+
+/// A modulation's LFO: its cycles across a bar of the tempo (the right
+/// channel's too when its phase differs), the first cycle's end dragged
+/// across for the rate, its trough up and down for the depth
+fn cycle_view(
+    mut view: ScopeView,
+    controls: &Controls,
+    state: &AppState,
+    cycle: &Cycle,
+    value: &impl Fn(&str) -> Option<f32>,
+) -> Drawn {
+    let bpm = state.tempo();
+    let Some(period) = cycle.period(value, bpm) else {
+        view.summary = "stopped".into();
+        return Drawn {
+            view,
+            ..Default::default()
+        };
+    };
+    let span = HELD_SPAN.get().unwrap_or_else(|| cycle_span(period, bpm));
+    view.left = "history".into();
+    view.right = "cycle".into();
+    view.span = seconds(span).into();
+    CYCLE_SHARE.set(Some(period / span));
+    let width = VIEW * plugin_view::aspect();
+    let path = |offset: f32| -> Option<String> {
+        let points: Option<Vec<(f32, f32)>> = (0..=CURVE_STEPS)
+            .map(|i| {
+                let t = span * i as f32 / CURVE_STEPS as f32;
+                let amount = cycle.amount(value, t / period + offset)?;
+                Some((x(t, span) * width, (1.0 - cycle_height(amount)) * VIEW))
+            })
+            .collect();
+        points.map(line)
+    };
+    let stereo = cycle.stereo(value);
+    let mut curves = Vec::new();
+    if let Some(right) = stereo.and_then(|offset| path(-offset)) {
+        curves.push(ScopeCurve {
+            path: right.into(),
+            label: "R".into(),
+            x: x(span, span),
+            y: 0.0,
+            main: false,
+        });
+    }
+    let depth = cycle.depth(value);
+    if let Some(left) = path(0.0) {
+        curves.push(ScopeCurve {
+            path: left.into(),
+            label: if stereo.is_some() { "L" } else { "" }.into(),
+            x: x(0.0, span),
+            y: 1.0,
+            main: true,
+        });
+        let top = cycle.amount(value, 0.0).unwrap_or(1.0);
+        view.handle_a = PlotHandle {
+            shown: cycle.synced_beats(value).is_none(),
+            name: "rate".into(),
+            label: "T".into(),
+            on: true,
+            x: x(period, span),
+            y: cycle_height(top),
+        };
+        let low = trough(cycle, value);
+        view.handle_b = PlotHandle {
+            shown: controls.has(cycle.depth.as_ref().map(|d| d.symbol.as_str())),
+            name: "depth".into(),
+            label: "D".into(),
+            on: true,
+            x: x(low * period, span),
+            y: cycle_height(cycle.amount(value, low).unwrap_or(1.0 - depth)),
+        };
+    }
+    let synced = if cycle.synced_beats(value).is_some() {
+        " · sync"
+    } else {
+        ""
+    };
+    view.summary = format!(
+        "{} · {:.0} % deep{synced}",
+        hertz(1.0 / period),
+        depth * 100.0
+    )
+    .into();
+    Drawn {
+        view,
+        beats: beats(bpm, span),
+        curves,
+        ..Default::default()
+    }
+}
+
+/// A reverb's decay: from the end of its pre-delay down to -60 dB at its
+/// decay time (RT60), a line per band when the low and high ones decay
+/// their own way; the middle line dragged across for the decay, its start
+/// for the pre-delay
+fn decay_view(
+    mut view: ScopeView,
+    controls: &Controls,
+    decay: &Decay,
+    value: &impl Fn(&str) -> Option<f32>,
+) -> Drawn {
+    let Some(rt60) = decay.rt60(value) else {
+        return Drawn {
+            view,
+            ..Default::default()
+        };
+    };
+    let pre = decay.pre_delay(value);
+    let bands: Vec<(&str, f32)> = [("lows", &decay.low), ("highs", &decay.high)]
+        .into_iter()
+        .filter_map(|(name, band)| Some((name, decay.band(band.as_ref()?, value)?)))
+        .collect();
+    let longest = bands.iter().map(|b| b.1).fold(rt60, f32::max);
+    let span = HELD_SPAN.get().unwrap_or(pre + 1.1 * longest);
+    view.left = "history".into();
+    view.right = "decay".into();
+    view.span = seconds(span).into();
+    let width = VIEW * plugin_view::aspect();
+    // Straight in dB: from 0 dB at the end of the pre-delay to the floor
+    let slope = |time: f32| {
+        line([0.0, 1.0].map(|share| {
+            let db = FLOOR * share;
+            (x(pre + share * time, span) * width, (1.0 - up(db)) * VIEW)
+        }))
+    };
+    let mut curves: Vec<ScopeCurve> = bands
+        .iter()
+        .map(|&(name, time)| ScopeCurve {
+            path: slope(time).into(),
+            label: format!("{name} {}", seconds(time)).into(),
+            x: x(pre + time, span),
+            y: 0.0,
+            main: false,
+        })
+        .collect();
+    curves.push(ScopeCurve {
+        path: slope(rt60).into(),
+        label: match bands.is_empty() {
+            true => String::new(),
+            false => format!("mids {}", seconds(rt60)),
+        }
+        .into(),
+        x: x(pre + rt60, span),
+        y: 0.0,
+        main: true,
+    });
+    // The middle of the slope, at -30 dB
+    view.handle_a = PlotHandle {
+        shown: true,
+        name: "decay".into(),
+        label: "T".into(),
+        on: true,
+        x: x(pre + rt60 / 2.0, span),
+        y: up(FLOOR / 2.0),
+    };
+    view.handle_b = PlotHandle {
+        shown: controls.has(decay.pre_delay.as_ref().map(|p| p.0.as_str())),
+        name: "pre-delay".into(),
+        label: "P".into(),
+        on: true,
+        x: x(pre, span),
+        y: up(0.0),
+    };
+    let mut summary = format!("RT60 {}", seconds(rt60));
+    if pre > 0.0 {
+        summary += &format!(" · pre {}", seconds(pre));
+    }
+    let crossovers: Vec<String> = [&decay.low, &decay.high]
+        .into_iter()
+        .filter_map(|b| value(b.as_ref()?.crossover.as_deref()?))
+        .map(hertz)
+        .collect();
+    if !crossovers.is_empty() {
+        summary += &format!(" · bands at {}", crossovers.join(" / "));
+    }
+    view.summary = summary.into();
+    Drawn {
+        view,
+        curves,
+        ..Default::default()
+    }
 }
 
 /// The response of the selected block at its settings, as a line across the
@@ -304,28 +567,77 @@ fn ask(app: &App, state: &AppState, setting: Setting, values: Vec<(usize, f32)>)
     }
 }
 
-/// A delay's first echo dragged across to `x` (its time), or its second up
-/// and down to `y` (the feedback, against the first)
-pub(crate) fn drag(app: &App, controls: &Controls, scope: &Scope, handle: &str, x: f32, y: f32) {
-    let Some(echoes) = &scope.echoes else {
-        return;
-    };
+/// A handle of the view dragged to (`x`, `y`): a delay's first echo across
+/// (its time) or its second up and down (the feedback, against the first);
+/// an LFO's first cycle across (its rate) or its trough up and down (the
+/// depth); a reverb's slope across (its decay) or its start (the pre-delay)
+pub(crate) fn drag(
+    app: &App,
+    state: &AppState,
+    controls: &Controls,
+    scope: &Scope,
+    handle: &str,
+    x: f32,
+    y: f32,
+) {
     let value = |symbol: &str| controls.value(symbol);
-    let Some(layout) = Layout::of(echoes, &value) else {
-        return;
-    };
-    if handle == "time" {
-        let span = HELD_SPAN.get().unwrap_or(layout.span);
+    // Dragged against the time across when the drag began: the plot follows
+    // what is dragged
+    let held = |span: f32| {
+        let span = HELD_SPAN.get().unwrap_or(span);
         HELD_SPAN.set(Some(span));
-        let time = seconds_at(x, span).max(0.001);
-        controls.set(app, Some(&echoes.time), echoes.time_value(time));
-    } else if let Some(feedback) = &echoes.feedback {
-        let amount = layout.amplitude(2, y) / layout.first;
-        controls.set(
-            app,
-            Some(&feedback.symbol),
-            feedback.value(amount.clamp(0.0, 0.99)),
-        );
+        span
+    };
+    match &scope.drawn {
+        Some(Lines::Echoes(echoes)) => {
+            let Some(layout) = Layout::of(echoes, &value) else {
+                return;
+            };
+            if handle == "time" {
+                let time = seconds_at(x, held(layout.span)).max(0.001);
+                controls.set(app, Some(&echoes.time), echoes.time_value(time));
+            } else if let Some(feedback) = &echoes.feedback {
+                let amount = layout.amplitude(2, y) / layout.first;
+                controls.set(
+                    app,
+                    Some(&feedback.symbol),
+                    feedback.value(amount.clamp(0.0, 0.99)),
+                );
+            }
+        }
+        Some(Lines::Cycle(cycle)) => {
+            let bpm = state.tempo();
+            let Some(period) = cycle.period(&value, bpm) else {
+                return;
+            };
+            if handle == "rate" {
+                let period = seconds_at(x, held(cycle_span(period, bpm))).max(0.001);
+                controls.set(app, Some(&cycle.rate), 1.0 / period);
+            } else if let Some(depth) = &cycle.depth {
+                // The trough is at 1 - depth
+                let amount = ((y - 0.1) / 0.8).clamp(0.0, 1.0);
+                controls.set(app, Some(&depth.symbol), depth.value(1.0 - amount));
+            }
+        }
+        Some(Lines::Decay(decay)) => {
+            let Some(rt60) = decay.rt60(&value) else {
+                return;
+            };
+            let pre = decay.pre_delay(&value);
+            let longest = [&decay.low, &decay.high]
+                .into_iter()
+                .filter_map(|b| decay.band(b.as_ref()?, &value))
+                .fold(rt60, f32::max);
+            let at = seconds_at(x, held(pre + 1.1 * longest));
+            if handle == "decay" {
+                // The handle is halfway down the slope
+                let time = (2.0 * (at - pre)).max(0.01);
+                controls.set(app, Some(&decay.time), decay.time_value(time));
+            } else if let Some((symbol, seconds)) = &decay.pre_delay {
+                controls.set(app, Some(symbol), at.max(0.0) / seconds);
+            }
+        }
+        None => {}
     }
 }
 
@@ -342,8 +654,15 @@ pub(crate) struct Live {
 
 impl Live {
     /// Show the samples that went in and out since the last frame (`recent`),
-    /// `elapsed` seconds ago
-    pub fn frame(&mut self, app: &App, recent: (&[f32], &[f32]), elapsed: f32) {
+    /// `elapsed` seconds ago, and where the LFO is when the plugin tells
+    pub fn frame(
+        &mut self,
+        app: &App,
+        state: &AppState,
+        tap: &BlockTap,
+        recent: (&[f32], &[f32]),
+        elapsed: f32,
+    ) {
         let view = app.get_selected_scope();
         let mut live = ScopeLive::default();
         if view.right == "history" || view.left == "history" {
@@ -357,10 +676,27 @@ impl Live {
             live.history_in = self.history.area(false, aspect).into();
             live.history_out = self.history.area(true, aspect).into();
         }
+        if let (true, Some(share)) = (view.right == "cycle", CYCLE_SHARE.get()) {
+            if let Some(phase) = lfo_phase(app, state, tap) {
+                live.cursor_shown = true;
+                live.cursor = x(phase.rem_euclid(1.0) * share, 1.0);
+            }
+        }
         if live != app.get_selected_scope_live() {
             app.set_selected_scope_live(live);
         }
     }
+}
+
+/// The phase the selected block's LFO is at, turns, if it has a meter of it
+fn lfo_phase(app: &App, state: &AppState, tap: &BlockTap) -> Option<f32> {
+    let controls = Controls::of_selection(app, state)?;
+    let Some(PluginView::Scope(scope)) = controls.view.as_deref() else {
+        return None;
+    };
+    let symbol = scope.cycle()?.phase.as_deref()?;
+    let port = controls.info()?.ports.iter().find(|p| p.symbol == symbol)?;
+    tap.control(port.index).filter(|p| p.is_finite())
 }
 
 #[cfg(test)]
@@ -384,5 +720,17 @@ mod tests {
         assert!(beats(300.0, 60.0).is_empty());
         assert!(beats(0.0, 2.0).is_empty());
         assert!(beats(f32::NAN, 2.0).is_empty());
+    }
+
+    #[test]
+    fn an_lfo_spans_a_bar_within_its_cycles() {
+        // 2 Hz at 120 BPM: a 2 s bar holds four cycles
+        assert_eq!(cycle_span(0.5, 120.0), 2.0);
+        // Slow: two cycles at least; fast: sixteen at most
+        assert_eq!(cycle_span(4.0, 120.0), 8.0);
+        assert_eq!(cycle_span(0.01, 120.0), 0.16);
+        // No tempo: two cycles
+        assert_eq!(cycle_span(0.5, 0.0), 1.0);
+        assert!(cycle_height(0.0) > 0.0 && cycle_height(1.0) < 1.0);
     }
 }
