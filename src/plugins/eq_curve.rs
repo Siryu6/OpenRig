@@ -88,7 +88,10 @@ pub struct Band {
     pub freq_scale: f32,
     pub gain: Option<String>,
     pub q: Option<Value>,
+    /// Unit of `q` on a bell or a filter
     pub q_unit: QUnit,
+    /// Unit of `q` on a shelf (a bandwidth is a slope there)
+    pub shelf_q_unit: QUnit,
     /// (value, Q) points the `q` control is mapped through
     pub q_map: Vec<(f32, f32)>,
 }
@@ -110,11 +113,6 @@ impl Band {
     /// Its values, `value` giving the value of a control by symbol
     pub fn state(&self, value: &impl Fn(&str) -> Option<f32>) -> BandState {
         let read = |symbol: &Option<String>| symbol.as_deref().and_then(value);
-        let q = self.q.as_ref().and_then(|q| q.read(value));
-        let q = q.unwrap_or(match self.q_unit {
-            QUnit::Octaves => 1.0,
-            QUnit::Q | QUnit::Slope => std::f32::consts::FRAC_1_SQRT_2,
-        });
         // A shape list picks the nearest choice; "off" turns the band off
         let chosen = self.shape_choice.as_ref().map(|c| {
             let v = value(&c.control).unwrap_or(0.0);
@@ -123,8 +121,18 @@ impl Band {
                 .min_by(|a, b| (a.0 - v).abs().total_cmp(&(b.0 - v).abs()))
                 .and_then(|o| o.1)
         });
+        let shape = chosen.flatten().unwrap_or(self.shape);
+        let q_unit = match shape {
+            Shape::Lowshelf | Shape::Highshelf => self.shelf_q_unit,
+            _ => self.q_unit,
+        };
+        let q = self.q.as_ref().and_then(|q| q.read(value));
+        let q = q.unwrap_or(match q_unit {
+            QUnit::Octaves => 1.0,
+            QUnit::Q | QUnit::Slope => std::f32::consts::FRAC_1_SQRT_2,
+        });
         BandState {
-            shape: chosen.flatten().unwrap_or(self.shape),
+            shape,
             on: read(&self.switch).is_none_or(|v| v >= 0.5) && chosen.is_none_or(|s| s.is_some()),
             freq: match &self.freq {
                 Value::Fixed(hz) => *hz,
@@ -135,7 +143,7 @@ impl Band {
             },
             gain: read(&self.gain).unwrap_or(0.0),
             q: interpolate(&self.q_map, q),
-            q_unit: self.q_unit,
+            q_unit,
         }
     }
 }
@@ -299,6 +307,7 @@ mod tests {
             gain: None,
             q: None,
             q_unit: QUnit::Q,
+            shelf_q_unit: QUnit::Q,
             q_map: Vec::new(),
         };
         let at = |t: f32| b.state(&move |s: &str| (s == "type").then_some(t));
