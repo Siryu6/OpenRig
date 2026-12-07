@@ -109,6 +109,14 @@ pub struct Stream {
 }
 
 impl PortInfo {
+    /// A control input the host sets itself, never a parameter shown,
+    /// saved or learned: the bypass (lv2:enabled) and the interface input
+    /// level (see [`super::interface_level`])
+    pub fn host_driven(&self) -> bool {
+        self.port_type == PortType::ControlInput
+            && (self.enabled || super::interface_level::is_calibration_port(self))
+    }
+
     fn audio(index: usize, symbol: &str, port_type: PortType) -> Self {
         Self {
             index,
@@ -245,11 +253,19 @@ pub fn file_type_extensions(types: &str) -> Vec<String> {
 
 impl PluginInfo {
     /// Control input ports, in the order they are exposed as parameters.
-    /// The lv2:enabled port is not one: the bypass drives it.
+    /// The ports the host drives are not ones (see [`PortInfo::host_driven`]).
     pub fn control_inputs(&self) -> impl Iterator<Item = &PortInfo> {
         self.ports
             .iter()
-            .filter(|p| p.port_type == PortType::ControlInput && !p.enabled)
+            .filter(|p| p.port_type == PortType::ControlInput && !p.host_driven())
+    }
+
+    /// The control taking the interface input level, if the plugin has one
+    /// (see [`super::interface_level`])
+    pub fn calibration_port(&self) -> Option<super::interface_level::CalibrationPort> {
+        self.ports
+            .iter()
+            .find_map(super::interface_level::CalibrationPort::of)
     }
 
     /// Port index of the lv2:enabled control input, if the plugin has one
@@ -309,8 +325,9 @@ impl PluginInfo {
     /// Parameter values (in order) from a preset: by symbol when it has
     /// them, else by position as older presets saved them. Ports the
     /// preset does not know take their default; saved symbols the plugin
-    /// no longer has are ignored. Older presets also saved the lv2:enabled
-    /// port: it still counts in their positions, and is skipped.
+    /// no longer has are ignored. Older presets also saved the ports the host
+    /// drives (lv2:enabled): they still count in their positions, and are
+    /// skipped.
     pub fn values_from_saved(
         &self,
         by_position: Option<&[f32]>,
@@ -329,7 +346,7 @@ impl PluginInfo {
         };
         controls
             .iter()
-            .filter(|(_, port)| !port.enabled)
+            .filter(|(_, port)| !port.host_driven())
             .map(|&(index, port)| {
                 saved(index, port)
                     .or_else(|| {
@@ -684,7 +701,7 @@ pub const NAM_QUALITY: &str = "Quality";
 /// Tone stack before (0) or after (1, the default) the model, amp blocks only
 pub const NAM_EQ_POSITION: &str = "EQ position";
 /// Input gain from the capture's level and the interface's (see
-/// `nam::interface_input_dbu`), apart from Normalize (the output loudness)
+/// `interface_level`), apart from Normalize (the output loudness)
 pub const NAM_CALIBRATE: &str = "Calibrate";
 
 /// Metadata kept next to downloaded models, never a model itself

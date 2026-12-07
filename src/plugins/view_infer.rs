@@ -380,8 +380,9 @@ pub fn dynamics(info: &PluginInfo) -> Option<Dynamics> {
         enable: None,
         reduction: None,
     };
-    // The lv2:enabled port is the bypass, not the view's on switch
-    for port in info.ports.iter().filter(|p| !p.enabled) {
+    // The lv2:enabled port is the bypass, not the view's on switch; the
+    // interface level is not the input gain
+    for port in info.ports.iter().filter(|p| !p.host_driven()) {
         let w = words(&port.name);
         let has = |names: &[&str]| has_any(&w, names);
         let db = unit(port) == "db";

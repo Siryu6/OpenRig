@@ -6,6 +6,7 @@ use super::chain::ramp;
 use super::dsp::Cuts;
 #[cfg(feature = "nam")]
 use super::dsp::{NoiseGate, ToneStack};
+use super::interface_level::{self, CalibrationPort};
 use super::scanner::{PluginInfo, PortType, DEMO_LOOKAHEAD_URI};
 use super::view_infer;
 use crate::audio::latency::{self, DelayLine};
@@ -151,7 +152,7 @@ impl NamBlock {
                 output_db += model.output_adjustment_db();
             }
             if self.calibrate_port.is_some_and(|port| control(port) >= 0.5) {
-                input_db += model.input_adjustment_db(super::nam::interface_input_dbu());
+                input_db += model.input_adjustment_db(interface_level::for_neural_blocks());
             }
         }
         let gain = |db: f32| 10f32.powf(db / 20.0);
@@ -234,6 +235,8 @@ pub struct PluginInstance {
     /// The plugin's lv2:enabled port: bypassed, it keeps running with
     /// that port at 0 and plays its own tail, without a crossfade to dry
     enabled_port: Option<usize>,
+    /// The control taking the interface input level, set before each run
+    calibration: Option<CalibrationPort>,
 
     /// Control output the plugin reports its latency on, and that latency
     /// in frames as of its last run
@@ -272,6 +275,10 @@ impl PluginInstance {
         let enabled_port = info.enabled_port();
         if let Some(port) = enabled_port {
             controls[port] = 1.0;
+        }
+        let calibration = info.calibration_port();
+        if let Some(port) = calibration {
+            controls[port.index] = port.value(interface_level::current());
         }
         // A plugin with no audio output has no latency to compensate
         let latency_port = info
@@ -317,6 +324,7 @@ impl PluginInstance {
             ring_limit: (sample_rate * TAIL_LIMIT_SECONDS) as usize,
             tail_gain: 1.0,
             enabled_port,
+            calibration,
             latency_port,
             latency: 0,
             max_latency: latency::max_latency(sample_rate),
@@ -686,6 +694,8 @@ impl PluginInstance {
     }
 
     fn run(&mut self, frames: usize) {
+        // The interface input level may have changed since the last run
+        self.calibrate(interface_level::current());
         self.run_backend(frames);
         if let Some(port) = self.latency_port {
             let reported = self.controls.get(port).copied().unwrap_or(0.0);
@@ -694,6 +704,16 @@ impl PluginInstance {
             } else {
                 0
             };
+        }
+    }
+
+    /// Set the control taking the interface input level, if the plugin
+    /// has one, for `level`
+    fn calibrate(&mut self, level: Option<f32>) {
+        if let Some(port) = self.calibration {
+            if let Some(control) = self.controls.get_mut(port.index) {
+                *control = port.value(level);
+            }
         }
     }
 
@@ -1433,6 +1453,63 @@ mod tests {
             "{levels:?}"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_interface_level_drives_a_hidden_control() {
+        use crate::plugins::interface_level::ROLE;
+        use crate::plugins::scanner::PortInfo;
+        let port = |index, port_type, symbol: &str| PortInfo {
+            index,
+            port_type,
+            name: symbol.into(),
+            symbol: symbol.into(),
+            min: -10.0,
+            max: 24.0,
+            default: -0.79,
+            ..PortInfo::default()
+        };
+        let info = PluginInfo {
+            uri: "urn:test:circuit".into(),
+            name: "Circuit".into(),
+            category: crate::plugins::scanner::PluginCategory::Distortion,
+            ports: vec![
+                port(0, PortType::AudioInput, "in"),
+                port(1, PortType::AudioOutput, "out"),
+                port(2, PortType::ControlInput, "drive"),
+                PortInfo {
+                    role: Some(ROLE.into()),
+                    ..port(3, PortType::ControlInput, "input_level")
+                },
+                port(4, PortType::ControlInput, "level"),
+            ],
+            ..PluginInfo::default()
+        };
+        // Not a parameter: not shown, saved, learned or loaded from a preset
+        let symbols: Vec<_> = info.control_inputs().map(|p| p.symbol.as_str()).collect();
+        assert_eq!(symbols, ["drive", "level"]);
+        let values = info.values_by_symbol(&[0.25, 0.5]);
+        assert!(!values.contains_key("input_level"));
+        let mut saved = values.clone();
+        saved.insert("input_level".into(), 20.0);
+        assert_eq!(info.values_from_saved(None, Some(&saved)), [0.25, 0.5]);
+
+        let mut plugin = PluginInstance::passthrough(info, 1, 48000.0, 64);
+        assert_eq!(plugin.param_ports.len(), 2);
+        // Not set (the level tests start with): the factory voicing
+        let mut buffer = [0.0f32; 64];
+        plugin.process_in_place(&mut buffer);
+        assert_eq!(plugin.controls()[3], -0.79);
+        // Set, as each run does from the shared level, in the control's range
+        plugin.calibrate(Some(8.5));
+        assert_eq!(plugin.controls()[3], 8.5);
+        plugin.calibrate(Some(30.0));
+        assert_eq!(plugin.controls()[3], 24.0);
+        plugin.calibrate(None);
+        assert_eq!(plugin.controls()[3], -0.79);
+        // Parameters still land on their own ports
+        plugin.set_parameter(1, 0.75);
+        assert_eq!(plugin.controls()[4], 0.75);
     }
 
     #[test]

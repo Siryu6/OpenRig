@@ -143,7 +143,8 @@ export component App inherits Window {
         : root.t3k-status == "signed-out" || root.t3k-status == "starting" ? 2
         : root.t3k-status == "waiting" ? 1
         : root.t3k-status == "connected" ? (root.t3k-confirm-disconnect ? 2 : 1) : 0);
-    private property <int> dsp-start: root.interface-start + (Features.nam ? 1 : 0);
+    // The interface input level, and Clear once it is set
+    private property <int> dsp-start: root.interface-start + (root.interface-input-set ? 2 : 1);
     private property <int> hardware-start: root.dsp-start + (root.dsp-max-cores > 1 ? 1 : 0);
     // The control the encoder is on
     private property <EncoderStop> settings-stop: root.settings-stop-at(root.page-focus);
@@ -580,11 +581,13 @@ export component App inherits Window {
     callback netmidi-block(string, string);
     callback netmidi-forget(string, string);
     callback netmidi-later();
+    in property <bool> interface-input-set: false;
     in property <float> interface-input-dbu: 12;
-    in property <string> interface-input-label: "+12.0 dBu";
+    in property <string> interface-input-label: "Not set";
     in property <float> interface-input-min: -20;
     in property <float> interface-input-max: 30;
     callback interface-input-step(int);
+    callback interface-input-clear();
     in-out property <int> dsp-cores: 0;
     in property <int> dsp-max-cores: 1;
     callback dsp-cores-changed(int);
@@ -1008,7 +1011,7 @@ export component App inherits Window {
             };
         }
         if (i < root.dsp-start) {
-            return { what: "interface-input", index: 0 };
+            return { what: i == root.interface-start ? "interface-input" : "interface-input-clear", index: 0 };
         }
         if (i < root.hardware-start) {
             return { what: "dsp-cores", index: 0 };
@@ -1166,6 +1169,10 @@ export component App inherits Window {
             }
         } else if (s.what == "hardware") {
             root.current-view = View.hardware;
+        } else if (s.what == "interface-input-clear") {
+            // Clear goes away with the level: back on the stepper
+            root.page-focus = root.interface-start;
+            root.interface-input-clear();
         } else if (s.what != "") {
             // Steppers and segments: sample rate, MIDI channel, new
             // network MIDI devices, interface input level, DSP cores
@@ -2089,12 +2096,16 @@ export component App inherits Window {
                 netmidi-forget(name, address) => {
                     root.netmidi-forget(name, address);
                 }
+                interface-input-set: root.interface-input-set;
                 interface-input-dbu: root.interface-input-dbu;
                 interface-input-label: root.interface-input-label;
                 interface-input-min: root.interface-input-min;
                 interface-input-max: root.interface-input-max;
                 interface-input-step(d) => {
                     root.interface-input-step(d);
+                }
+                interface-input-clear => {
+                    root.interface-input-clear();
                 }
                 dsp-cores: root.dsp-cores;
                 dsp-max-cores: root.dsp-max-cores;

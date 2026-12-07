@@ -922,10 +922,6 @@ const MAX_PARAMETERS: usize = 1024;
 /// Stomp switches a block can be assigned to (bounds an index from the UI)
 const MAX_STOMP_SWITCHES: usize = 64;
 
-fn default_interface_input_dbu() -> f32 {
-    crate::plugins::interface_level::DEFAULT
-}
-
 fn default_parameters(host: &Lv2Host, uri: &str) -> Vec<f32> {
     host.scanner()
         .find_by_uri(uri)
@@ -984,8 +980,8 @@ pub struct AppState {
     /// Cores the effect chain runs on (0: as many as useful)
     dsp_cores: AtomicUsize,
     /// Level (dBu) at which the audio interface input reaches 0 dBFS, as
-    /// f32 bits: neural blocks calibrate their input from it
-    interface_input_dbu: AtomicU32,
+    /// f32 bits, NaN when not set (see `plugins::interface_level`)
+    interface_input_level: AtomicU32,
     /// Name written as the author of exported rigs
     rig_author: Mutex<String>,
 }
@@ -1086,9 +1082,14 @@ struct Session {
     /// Cores for the effect chain, 0 for all
     #[serde(default)]
     dsp_cores: usize,
-    /// Level (dBu) at which the audio interface input reaches 0 dBFS
-    #[serde(default = "default_interface_input_dbu")]
-    interface_input_dbu: f32,
+    /// Level (dBu) at which the audio interface input reaches 0 dBFS, if
+    /// the user set it
+    #[serde(default)]
+    interface_input_level: Option<f32>,
+    /// What older versions saved instead: always written, +12 dBu when
+    /// never changed. Read once to carry over a level the user chose.
+    #[serde(default, rename = "interface_input_dbu", skip_serializing)]
+    legacy_interface_input_dbu: Option<f32>,
     /// Count-in and bar quantization of the looper
     #[serde(default)]
     looper: LooperSettings,
@@ -1137,7 +1138,7 @@ impl AppState {
             favorites,
             light_theme: AtomicBool::new(false),
             dsp_cores: AtomicUsize::new(0),
-            interface_input_dbu: AtomicU32::new(crate::plugins::interface_level::DEFAULT.to_bits()),
+            interface_input_level: AtomicU32::new(f32::NAN.to_bits()),
             rig_author: Mutex::default(),
         })
     }
@@ -1320,7 +1321,8 @@ impl AppState {
             midi: self.midi_settings(),
             light_theme: self.light_theme(),
             dsp_cores: self.dsp_cores(),
-            interface_input_dbu: self.interface_input_dbu(),
+            interface_input_level: self.interface_input_level(),
+            legacy_interface_input_dbu: None,
             looper: self.looper_settings(),
             rig_author: self.rig_author(),
         };
@@ -1370,10 +1372,12 @@ impl AppState {
         self.light_theme
             .store(session.light_theme, Ordering::Relaxed);
         self.dsp_cores.store(session.dsp_cores, Ordering::Relaxed);
-        self.interface_input_dbu.store(
-            crate::plugins::interface_level::clamp(session.interface_input_dbu).to_bits(),
-            Ordering::Relaxed,
-        );
+        // An older session's +12 dBu is the default it always wrote, not
+        // a level the user set
+        let level = session.interface_input_level.or(session
+            .legacy_interface_input_dbu
+            .filter(|&dbu| dbu != crate::plugins::interface_level::DEFAULT));
+        self.store_interface_input_level(level);
         self.looper.locked().set_settings(session.looper);
         *self.rig_author.locked() = session.rig_author;
         let mut midi = session.midi;
@@ -2249,25 +2253,30 @@ impl AppState {
         self.mark_dirty();
     }
 
-    /// Level (dBu) at which the audio interface input reaches 0 dBFS
-    pub fn interface_input_dbu(&self) -> f32 {
-        f32::from_bits(self.interface_input_dbu.load(Ordering::Relaxed))
+    /// Level (dBu) at which the audio interface input reaches 0 dBFS, if
+    /// set (see `plugins::interface_level`)
+    pub fn interface_input_level(&self) -> Option<f32> {
+        let level = f32::from_bits(self.interface_input_level.load(Ordering::Relaxed));
+        level.is_finite().then_some(level)
     }
 
-    /// Set the interface input level (dBu, kept in range): the neural
-    /// blocks playing calibrate their input from it at once
-    pub fn set_interface_input_dbu(&self, dbu: f32) {
-        let dbu = crate::plugins::interface_level::clamp(dbu);
-        self.interface_input_dbu
-            .store(dbu.to_bits(), Ordering::Relaxed);
-        self.apply_interface_input_dbu();
+    /// Set the interface input level (dBu, kept in range), or clear it: the
+    /// blocks playing follow it at once
+    pub fn set_interface_input_level(&self, level: Option<f32>) {
+        self.store_interface_input_level(level);
+        self.apply_interface_input_level();
         self.mark_dirty();
     }
 
-    /// Hand the saved interface input level to the neural blocks
-    pub fn apply_interface_input_dbu(&self) {
-        #[cfg(feature = "nam")]
-        crate::plugins::nam::set_interface_input_dbu(self.interface_input_dbu());
+    fn store_interface_input_level(&self, level: Option<f32>) {
+        let level = level.map(crate::plugins::interface_level::clamp);
+        self.interface_input_level
+            .store(level.unwrap_or(f32::NAN).to_bits(), Ordering::Relaxed);
+    }
+
+    /// Hand the saved interface input level to the blocks
+    pub fn apply_interface_input_level(&self) {
+        crate::plugins::interface_level::set(self.interface_input_level());
     }
 
     /// Start or resize the DSP workers to the saved core count
@@ -3723,27 +3732,42 @@ mod tests {
     #[test]
     fn session_keeps_the_interface_input_level() {
         let (state, dir) = state();
-        assert_eq!(state.interface_input_dbu(), 12.0);
-        // Older sessions have no level: the default
+        assert_eq!(state.interface_input_level(), None);
         state.save_session().unwrap();
         let path = state.session_path();
         let mut json: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        json.as_object_mut().unwrap().remove("interface_input_dbu");
-        std::fs::write(&path, json.to_string()).unwrap();
+        assert!(json["interface_input_level"].is_null());
+        assert!(json.get("interface_input_dbu").is_none());
         let restored = AppState::with_host(Arc::new(Lv2Host::demo()), dir.clone()).unwrap();
-        assert!(restored.restore_session().unwrap());
-        assert_eq!(restored.interface_input_dbu(), 12.0);
+        let restore = |json: &serde_json::Value| {
+            std::fs::write(&path, json.to_string()).unwrap();
+            assert!(restored.restore_session().unwrap());
+            restored.interface_input_level()
+        };
         // Set through the session file: the setter would change the level
-        // the neural blocks of other tests read
-        json["interface_input_dbu"] = 4.5.into();
-        std::fs::write(&path, json.to_string()).unwrap();
-        assert!(restored.restore_session().unwrap());
-        assert_eq!(restored.interface_input_dbu(), 4.5);
-        json["interface_input_dbu"] = 99.0.into();
-        std::fs::write(&path, json.to_string()).unwrap();
-        assert!(restored.restore_session().unwrap());
-        assert_eq!(restored.interface_input_dbu(), 30.0);
+        // the blocks of other tests read
+        json["interface_input_level"] = 4.5.into();
+        assert_eq!(restore(&json), Some(4.5));
+        json["interface_input_level"] = 99.0.into();
+        assert_eq!(restore(&json), Some(30.0));
+        json["interface_input_level"] = serde_json::Value::Null;
+        assert_eq!(restore(&json), None);
+
+        // Older sessions: their +12 dBu was the default they always wrote,
+        // another level was the user's
+        let object = json.as_object_mut().unwrap();
+        object.remove("interface_input_level");
+        object.insert("interface_input_dbu".into(), 12.0.into());
+        assert_eq!(restore(&json), None);
+        json["interface_input_dbu"] = 8.5.into();
+        assert_eq!(restore(&json), Some(8.5));
+        // Written back in the new form only
+        restored.save_session().unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["interface_input_level"], 8.5);
+        assert!(saved.get("interface_input_dbu").is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 
