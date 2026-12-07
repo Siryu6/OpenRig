@@ -538,7 +538,7 @@ fn a_slow_plugin_is_switched_off_and_can_be_switched_back_on() {
     };
     let (mut chain, errors) = EffectChain::build(&spec, &host, 1000.0, FRAMES);
     assert!(errors.is_empty());
-    plugin_proc(&mut chain, ID).stall = std::time::Duration::from_millis(55);
+    plugin_proc(&mut chain, ID).cost = std::time::Duration::from_millis(55);
     let period = |chain: &mut EffectChain| {
         let (mut l, mut r) = (vec![0.5; FRAMES], vec![0.0; FRAMES]);
         chain.process(&mut l, &mut r);

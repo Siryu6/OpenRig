@@ -66,9 +66,10 @@ What OpenRig does, in more technical detail than the
   tuning, the low one naming its open note and the note it plays now, the
   shift to drag across a neck of frets: "-2 st · D standard", "octave
   down"), over the sound measured in and out of that block (spectrum,
-  levels). Slow rates keep their decimals ("0.25 Hz", "4.5 Hz"). A plugin with two LFOs, or a rate without a unit, keeps its
-  plain scope; a pitch shifter whose shift is not understood (an octaver,
-  a detune in cents of a voice) keeps the knobs alone.
+  levels); a slow LFO rate keeps its decimals ("0.25 Hz", "4.5 Hz"). A
+  plugin with two LFOs, or a rate without a unit, keeps its plain scope;
+  a pitch shifter whose shift is not understood (an octaver, a detune in
+  cents of a voice) keeps the knobs alone.
   The filter classes of LV2 (low-pass, high-pass, band-pass, comb,
   all-pass) count as filters in the browser and the views.
   A drive or a filter shows its tone: its small-signal frequency response, measured
@@ -122,8 +123,8 @@ What OpenRig does, in more technical detail than the
   the pedal (P) stands on the peak, dragged across for the pedal and up
   and down for the resonance; with a meter, the peak where the pedal sets
   it stays in grey under the live one. A high frequency below the low one
-  sweeps downward. Such a block is not measured: its peak moves. With ping-pong on, a delay's echoes
-  alternate between a left lane (top) and a right lane (bottom); a toggle
+  sweeps downward. Such a block is not measured: its peak moves. With
+  ping-pong on, a delay's echoes alternate between a left lane (top) and a right lane (bottom); a toggle
   named "Ping Pong" is read the same way on any delay. A `StepGridView`
   (a stutter, slicer or rhythmic gate) is drawn only from the plugin's
   `openrig:stream` atom output of content `StepGrid` (3 rows: level,
@@ -251,8 +252,8 @@ What OpenRig does, in more technical detail than the
   has no comb filtering (up to 100 ms per path). A change of latency fades
   over 10 ms, without a click, and in step with a plugin that crossfades
   its own change (OR Flanger switching to thru-zero): a split stays aligned
-  through it. A preset loads at its blocks' saved latency. The total is reported to JACK, so a recorder
-  can align what it records. See [ROUTING.md](ROUTING.md#latency).
+  through it. A preset loads at its blocks' saved latency. The total is
+  reported to JACK, so a recorder can align what it records. See [ROUTING.md](ROUTING.md#latency).
 - **Inputs and outputs** (⋮ → Routing & EQ): every input and output of the
   interface (up to 16 each). One input feeds the effects; each output or stereo pair plays
   the main mix, one of 4 sends, or an input passed straight through, with

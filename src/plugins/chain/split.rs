@@ -185,7 +185,18 @@ impl SplitProc {
         sample_rate: f32,
     ) -> Self {
         let buffer = || vec![0.0; max_block].into_boxed_slice();
-        let late = may_be_late(&top) || may_be_late(&bottom);
+        // The blocks are settled: each branch starts at the delay of their
+        // latency, and a change from there fades along with the block's own
+        // (one asked for before the first period included)
+        let compensation = (may_be_late(&top) || may_be_late(&bottom)).then(|| {
+            let delays = branch_delays(&top, &bottom, settings.enabled);
+            let line = |branch: usize| {
+                let mut line = DelayLine::new(sample_rate);
+                line.start_at(delays[branch]);
+                line
+            };
+            Box::new([[line(0), line(0)], [line(1), line(1)]])
+        });
         let mut split = Self {
             instance_id: settings.instance_id,
             split_type: settings.split_type,
@@ -205,21 +216,9 @@ impl SplitProc {
             stereo_out,
             top_buf: [buffer(), buffer()],
             bottom_buf: [buffer(), buffer()],
-            compensation: None,
+            compensation,
             ran: [true; 2],
         };
-        // The blocks are settled: each branch starts at the delay of their
-        // latency, and a change from there fades along with the block's own
-        // (one asked for before the first period included)
-        if late {
-            let delays = split.delays();
-            let line = |branch: usize| {
-                let mut line = DelayLine::new(sample_rate);
-                line.start_at(delays[branch]);
-                line
-            };
-            split.compensation = Some(Box::new([[line(0), line(0)], [line(1), line(1)]]));
-        }
         split.top_gain = split.target();
         split.pan_now = split.pan_target();
         split

@@ -907,17 +907,10 @@ fn decay(info: &PluginInfo) -> Option<Decay> {
         pre_delay,
         low: with_cross(low, low_cross),
         high: with_cross(high, high_cross),
-        swell: info
-            .ports
-            .iter()
-            .find(|p| {
-                p.port_type == PortType::ControlOutput
-                    && p.role.as_deref() == Some("modulationGain")
-            })
-            .map(|p| Swell {
-                rise,
-                level: p.symbol.clone(),
-            }),
+        swell: info.meter("modulationGain").map(|p| Swell {
+            rise,
+            level: p.symbol.clone(),
+        }),
     })
 }
 
@@ -971,18 +964,12 @@ fn sweep(info: &PluginInfo) -> Option<Sweep> {
         match port.role.as_deref() {
             Some("sweepLow") if unit(port) == "hz" => low = Some(port.symbol.clone()),
             Some("sweepHigh") if unit(port) == "hz" => high = Some(port.symbol.clone()),
-            Some("pedalPosition") => pedal = Some(level(port)),
             Some("resonance") => resonance = Some(port.symbol.clone()),
+            _ if port.is_pedal() => pedal = Some(level(port)),
             _ => {}
         }
     }
-    let position = info
-        .ports
-        .iter()
-        .find(|p| {
-            p.port_type == PortType::ControlOutput && p.role.as_deref() == Some("sweepPosition")
-        })
-        .map(|p| p.symbol.clone());
+    let position = info.meter("sweepPosition").map(|p| p.symbol.clone());
     if pedal.is_none() && position.is_none() {
         return None;
     }

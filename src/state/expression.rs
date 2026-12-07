@@ -69,30 +69,38 @@ impl EffectChainState {
         pedal != before
     }
 
+    /// The pedal control of each block whose plugin has one
+    /// (`pedal_parameter`: the position of a plugin's pedal control, by
+    /// URI)
+    pub fn pedal_targets(
+        &self,
+        pedal_parameter: impl Fn(&str) -> Option<usize>,
+    ) -> Vec<(usize, MidiTarget)> {
+        walk(&self.nodes)
+            .filter_map(|node| match node {
+                ChainNode::Plugin {
+                    instance_id, uri, ..
+                } => Some((*instance_id, MidiTarget::Parameter(pedal_parameter(uri)?))),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Assign `controller` to the pedal control of the blocks that have one
-    /// following no controller (`pedal_parameter`: the position of a
-    /// plugin's pedal control, by URI), unless the user cleared it; `only`:
-    /// just that block. Returns the blocks assigned.
+    /// following no controller (see [`Self::pedal_targets`]), unless the
+    /// user cleared it; `only`: just that block. Returns the blocks
+    /// assigned.
     pub fn assign_expression(
         &mut self,
         controller: u8,
         only: Option<usize>,
         pedal_parameter: impl Fn(&str) -> Option<usize>,
     ) -> Vec<usize> {
-        let candidates: Vec<(usize, usize)> = walk(&self.nodes)
-            .filter_map(|node| match node {
-                ChainNode::Plugin {
-                    instance_id, uri, ..
-                } if only.is_none_or(|id| id == *instance_id) => {
-                    Some((*instance_id, pedal_parameter(uri)?))
-                }
-                _ => None,
-            })
-            .collect();
         let mut assigned = Vec::new();
-        for (instance_id, index) in candidates {
-            let target = MidiTarget::Parameter(index);
-            if self.pedal(instance_id).unassigned || self.midi_assign(instance_id, target).is_some()
+        for (instance_id, target) in self.pedal_targets(pedal_parameter) {
+            if only.is_some_and(|id| id != instance_id)
+                || self.pedal(instance_id).unassigned
+                || self.midi_assign(instance_id, target).is_some()
             {
                 continue;
             }
@@ -112,14 +120,7 @@ impl EffectChainState {
         to: u8,
         pedal_parameter: impl Fn(&str) -> Option<usize>,
     ) -> bool {
-        let pedals: Vec<(usize, MidiTarget)> = walk(&self.nodes)
-            .filter_map(|node| match node {
-                ChainNode::Plugin {
-                    instance_id, uri, ..
-                } => Some((*instance_id, MidiTarget::Parameter(pedal_parameter(uri)?))),
-                _ => None,
-            })
-            .collect();
+        let pedals = self.pedal_targets(pedal_parameter);
         let mut moved = false;
         for assign in &mut self.midi {
             if assign.controller == from && pedals.contains(&(assign.instance_id, assign.target)) {

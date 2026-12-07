@@ -1147,7 +1147,8 @@ pub(crate) struct Live {
 
 impl Live {
     /// Show the samples that went in and out since the last frame (`recent`),
-    /// `elapsed` seconds ago, and where the LFO is when the plugin tells
+    /// `elapsed` seconds ago, and what the plugin's meters tell (see
+    /// [`read_meters`])
     pub fn frame(
         &mut self,
         app: &App,
@@ -1169,19 +1170,12 @@ impl Live {
             live.history_in = self.history.area(false, aspect).into();
             live.history_out = self.history.area(true, aspect).into();
         }
-        if let (true, Some(share)) = (view.right == "cycle", CYCLE_SHARE.get()) {
-            if let Some(phase) = lfo_phase(app, state, tap) {
-                live.cursor_shown = true;
-                live.cursor = x(phase.rem_euclid(1.0) * share, 1.0);
-            }
-        }
-        if view.right == "sweep" {
-            sweep_now(app, state, tap, &mut live);
-        }
-        if view.right == "decay" {
-            if let Some(level) = swell_level(app, state, tap) {
-                live.swell_shown = true;
-                live.swell = level.clamp(0.0, 1.0);
+        // Read only for the views that draw what the plugin's meters say
+        if matches!(view.right.as_str(), "cycle" | "sweep" | "decay") {
+            if let Some(controls) = Controls::of_selection(app, state) {
+                if let Some(PluginView::Scope(scope)) = controls.view.as_deref() {
+                    read_meters(&controls, scope, tap, &mut live);
+                }
             }
         }
         if live != app.get_selected_scope_live() {
@@ -1190,55 +1184,37 @@ impl Live {
     }
 }
 
-/// Where the selected block's sweep is now: its meter when it has one,
-/// else its pedal
-fn sweep_now(app: &App, state: &AppState, tap: &BlockTap, live: &mut ScopeLive) -> Option<()> {
-    let controls = Controls::of_selection(app, state)?;
-    let Some(PluginView::Scope(scope)) = controls.view.as_deref() else {
-        return None;
-    };
-    let sweep = scope.sweep()?;
-    let value = |symbol: &str| controls.value(symbol);
-    let metered = sweep.position.as_deref().and_then(|symbol| {
+/// What the selected block's meters say now: where its LFO is in the
+/// first cycle drawn, where its sweep's filter is (else where its pedal
+/// sets it), the level its swell lets through
+fn read_meters(controls: &Controls, scope: &Scope, tap: &BlockTap, live: &mut ScopeLive) {
+    let meter = |symbol: &str| {
         let port = controls.info()?.ports.iter().find(|p| p.symbol == symbol)?;
-        tap.control(port.index).filter(|p| p.is_finite())
-    });
-    let at = metered.or_else(|| sweep.pedal(&value))?;
-    let centre = sweep.frequency(&value, at)?;
-    let (peak, fill) = peak_paths(centre, sweep.q(&value));
-    live.cursor_shown = true;
-    live.cursor = freq::x(centre);
-    live.peak = peak.into();
-    live.peak_fill = fill.into();
-    live.peak_text = hertz(centre).into();
-    Some(())
-}
-
-/// The level the selected reverb's swell lets through now, 0 to 1, if it
-/// swells in
-fn swell_level(app: &App, state: &AppState, tap: &BlockTap) -> Option<f32> {
-    let controls = Controls::of_selection(app, state)?;
-    let Some(PluginView::Scope(scope)) = controls.view.as_deref() else {
-        return None;
+        tap.control(port.index).filter(|v| v.is_finite())
     };
-    let symbol = &scope.decay()?.swell.as_ref()?.level;
-    let port = controls
-        .info()?
-        .ports
-        .iter()
-        .find(|p| &p.symbol == symbol)?;
-    tap.control(port.index).filter(|l| l.is_finite())
-}
-
-/// The phase the selected block's LFO is at, turns, if it has a meter of it
-fn lfo_phase(app: &App, state: &AppState, tap: &BlockTap) -> Option<f32> {
-    let controls = Controls::of_selection(app, state)?;
-    let Some(PluginView::Scope(scope)) = controls.view.as_deref() else {
-        return None;
-    };
-    let symbol = scope.cycle()?.phase.as_deref()?;
-    let port = controls.info()?.ports.iter().find(|p| p.symbol == symbol)?;
-    tap.control(port.index).filter(|p| p.is_finite())
+    let value = |symbol: &str| controls.value(symbol);
+    if let (Some(cycle), Some(share)) = (scope.cycle(), CYCLE_SHARE.get()) {
+        if let Some(phase) = cycle.phase.as_deref().and_then(meter) {
+            live.cursor_shown = true;
+            live.cursor = x(phase.rem_euclid(1.0) * share, 1.0);
+        }
+    }
+    if let Some(sweep) = scope.sweep() {
+        let at = (sweep.position.as_deref().and_then(meter)).or_else(|| sweep.pedal(&value));
+        if let Some(centre) = at.and_then(|at| sweep.frequency(&value, at)) {
+            let (peak, fill) = peak_paths(centre, sweep.q(&value));
+            live.cursor_shown = true;
+            live.cursor = freq::x(centre);
+            live.peak = peak.into();
+            live.peak_fill = fill.into();
+            live.peak_text = hertz(centre).into();
+        }
+    }
+    let swell = scope.decay().and_then(|d| d.swell.as_ref());
+    if let Some(level) = swell.and_then(|s| meter(&s.level)) {
+        live.swell_shown = true;
+        live.swell = level.clamp(0.0, 1.0);
+    }
 }
 
 #[cfg(test)]
