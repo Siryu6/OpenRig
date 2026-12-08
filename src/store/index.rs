@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub use crate::plugins::bundled::valid_bundle;
+use crate::plugins::lv2_dir::valid_bundle;
 
 /// The only index layout this app reads
 pub const SCHEMA: u32 = 1;

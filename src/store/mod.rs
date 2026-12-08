@@ -26,7 +26,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tracing::warn;
 
-use crate::plugins::bundled::{self, Bundled};
+use crate::plugins::bundled::Bundled;
+use crate::version::is_newer;
 use index::{Index, Package, Plugin};
 use install::Installed;
 
@@ -57,10 +58,12 @@ pub fn lv2_dir(data_dir: &Path) -> PathBuf {
 pub enum Status {
     Available,
     Installed,
-    /// Installed from an older version of its package (shipped with the
-    /// app, if `built_in`: a newer version is in the catalog)
+    /// In use from an older version of its package: installed by the
+    /// store, or shipped with the app (`built_in`, the copy in use is the
+    /// app's)
     Update {
         installed: String,
+        built_in: bool,
     },
     /// Shipped with the app, at least as new as the catalog's
     BuiltIn,
@@ -112,7 +115,7 @@ pub fn version_in_use(
         .map(|r| r.version.as_str());
     let app = built_in(package, plugin, bundled).map(|b| b.version.as_str());
     match (store, app) {
-        (Some(store), Some(app)) if !bundled::is_newer(store, app) => Some(app),
+        (Some(store), Some(app)) if !is_newer(store, app) => Some(app),
         (store, app) => store.or(app),
     }
     .map(str::to_string)
@@ -128,11 +131,12 @@ pub fn status(
     bundled: &[Bundled],
     loaded: bool,
 ) -> Status {
-    if built_in(package, plugin, bundled).is_some() {
+    if let Some(app) = built_in(package, plugin, bundled) {
         return match version_in_use(package, plugin, installed, bundled) {
-            Some(current) if bundled::is_newer(&package.version, &current) => {
-                Status::Update { installed: current }
-            }
+            Some(current) if is_newer(&package.version, &current) => Status::Update {
+                built_in: current == app.version,
+                installed: current,
+            },
             _ => Status::BuiltIn,
         };
     }
@@ -141,6 +145,7 @@ pub fn status(
             Some(r) if r.package == package.id && r.version == package.version => Status::Installed,
             Some(r) if r.package == package.id => Status::Update {
                 installed: r.version.clone(),
+                built_in: false,
             },
             _ => Status::Manual,
         };
@@ -396,7 +401,8 @@ mod tests {
         assert_eq!(
             status(package, plugin, &installed(Some(receipt("4.4"))), &[], true),
             Status::Update {
-                installed: "4.4".into()
+                installed: "4.4".into(),
+                built_in: false,
             }
         );
         assert_eq!(
@@ -444,7 +450,16 @@ mod tests {
         assert_eq!(
             status(package, plugin, &[], &app("4.4"), true),
             Status::Update {
-                installed: "4.4".into()
+                installed: "4.4".into(),
+                built_in: true,
+            }
+        );
+        // A store copy newer than the app's but older than the catalog's
+        assert_eq!(
+            status(package, plugin, &store("4.4.5"), &app("4.4"), true),
+            Status::Update {
+                installed: "4.4.5".into(),
+                built_in: false,
             }
         );
         // An older store copy is ignored, a newer one counts

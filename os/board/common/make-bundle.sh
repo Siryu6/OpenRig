@@ -6,8 +6,9 @@
 #   make-bundle.sh <compatible> <image>=<slot class>...
 #
 # update.raucb holds the whole system (the images given), app.raucb only the
-# app and its bundled plugins: pedalboard-update installs it on the data partition, for a system
-# with the same OS_ID (/etc/pedalboard-release, docs/OS.md "Updates").
+# app and its bundled plugins: pedalboard-update installs it on the data
+# partition, for a system with the same OS_ID (/etc/pedalboard-release,
+# docs/OS.md "Updates").
 
 set -eu
 

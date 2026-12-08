@@ -247,6 +247,7 @@ src/
 ├── wifi.rs              Wi-Fi through NetworkManager (nmcli): scan, join, forget
 ├── wifi_ui.rs           Settings → Wi-Fi (worker thread running nmcli)
 ├── update.rs            Updates: latest GitHub release, app or system, download, request to the OS updater
+├── version.rs           Version numbers compared the same way for app releases and catalog packages
 ├── update_ui.rs         ⋮ → Updates (worker thread: check, download, install)
 ├── download.rs          Downloads of a known size and SHA-256 (store archives, update bundles)
 ├── menu_ui.rs           The ⋮ menu: its items, from what the build and the system offer
@@ -266,6 +267,7 @@ src/
 ├── plugins/
 │   ├── lv2_host.rs      lilv discovery (rescanned live) and instantiation
 │   ├── bundled.rs       LV2 plugins shipped with the app (OpenRig FX on the image)
+│   ├── lv2_dir.rs       An LV2 folder: bundle names, store receipts (scan, store, backups)
 │   ├── lv2_features.rs  URID map/unmap, options
 │   ├── lv2_worker.rs    LV2 Worker: slow plugin jobs on a thread of their own
 │   ├── atom.rs          Atom input events: transport (time:Position) and MIDI

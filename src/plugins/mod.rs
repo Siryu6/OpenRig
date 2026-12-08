@@ -10,6 +10,7 @@ pub mod guard;
 pub mod instance;
 pub mod interface_level;
 pub mod ir;
+pub mod lv2_dir;
 #[cfg(feature = "lv2")]
 pub mod lv2_features;
 pub mod lv2_host;

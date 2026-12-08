@@ -355,20 +355,11 @@ fn load_data_bundles(world: &lilv::World, dir: &Path, path: Option<&str>) {
         path.split(separator)
             .any(|p| Path::new(p).canonicalize().ok() == dir.canonicalize().ok())
     });
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
     if listed {
         return;
     }
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !path.is_dir() || !name.ends_with(".lv2") || name.starts_with('.') {
-            continue;
-        }
-        load_bundle(world, &path);
+    for bundle in super::lv2_dir::bundles(dir) {
+        load_bundle(world, &dir.join(bundle));
     }
 }
 
