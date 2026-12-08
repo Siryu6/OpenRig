@@ -3,6 +3,6 @@
 # the release's SHA256SUMS, as in openrig-catalog's packages/openrig-fx.yaml).
 # Read by openrig-fx.sh. A new release is a change of these lines only: an
 # app update, the system's OS_ID stays (os-id.sh does not read this file).
-VERSION=0.3.0
-SHA256_aarch64=39293e78f8cf8c8880cc610a07ea0ed9f5e2f7d379fb39b5d7b1ac7f26036014
-SHA256_x86_64=fe39fdd66090d91fe2c974b23c37dcf0b1b212b076ff895fc0c730c1272e525e
+VERSION=0.4.0
+SHA256_aarch64=fdc6a984db74da421f57f10094776af8322d7c62113f112d82a5d6b5776896bb
+SHA256_x86_64=362e80e57164e4e09bc337d46cc6d65cc310dc9196c52ee6d480a300c32795df
