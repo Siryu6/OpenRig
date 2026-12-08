@@ -26,6 +26,15 @@ pub struct Lv2Host {
     sample_rate: AtomicU32,
 }
 
+/// Set by the OS launcher when no update (system or app) is on trial: the
+/// app running stays, and the store copies its bundled plugins supersede
+/// can go (`bundled::remove_superseded`)
+const UPDATE_SETTLED: &str = "PEDALBOARD_UPDATE_SETTLED";
+
+fn update_settled() -> bool {
+    std::env::var_os(UPDATE_SETTLED).is_some_and(|v| v == "1")
+}
+
 /// Where a scan looks for LV2 bundles
 #[derive(Debug, Clone, Default)]
 struct Sources {
@@ -130,6 +139,9 @@ impl Lv2Host {
                 bundles = sources.bundled.len(),
                 "Plugins bundled with the app"
             );
+            if let Some(data) = sources.data.as_deref().filter(|_| update_settled()) {
+                bundled::remove_superseded(&sources.bundled, data);
+            }
         }
         Ok(Self::with(
             Catalogue::scan(&sources, NOMINAL_SAMPLE_RATE),

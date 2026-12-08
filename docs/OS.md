@@ -544,8 +544,10 @@ them work without the store. They are part of the app, not of the system:
   or in `lib/pedalboard/lv2` of its prefix (`/usr/bin/pedalboard`); the UI
   launcher's `LV2_PATH` does not list them. The app on a desktop has none
   and gets them from the store.
-- A newer copy installed by the store wins, an older one is ignored (see
-  [STORE.md](STORE.md), "Built in").
+- A newer copy installed by the store wins, an older one is ignored, then
+  deleted once no update is on trial: the UI launcher sets
+  `PEDALBOARD_UPDATE_SETTLED=1` when `pedalboard-update settled` says so
+  (see [STORE.md](STORE.md), "Built in").
 
 The NAM, cabinet (IR) and built-in blocks work out of the box too. The Store
 page installs plugins of the OpenRig catalog into `/data/pedalboard/lv2`

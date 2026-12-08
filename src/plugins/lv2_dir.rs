@@ -3,9 +3,12 @@
 //! with the app (`bundled`). The scan, the store, the bundled plugins and
 //! backups read the same names and receipts from here.
 
+use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::fs;
 use std::path::Path;
+
+use crate::persist::sync_dir;
 
 /// The receipt the store writes in a bundle it installs (`store::install`)
 pub const RECEIPT: &str = ".openrig.json";
@@ -48,6 +51,19 @@ pub struct Origin {
 /// (None: copied by hand, or its receipt is not readable)
 pub fn origin(bundle: &Path) -> Option<Origin> {
     serde_json::from_slice(&fs::read(bundle.join(RECEIPT)).ok()?).ok()
+}
+
+/// Delete the bundle folder `bundle` of `dir`: out of the LV2 path at once
+/// (renamed `.removed-…`, which the store's `install::clean` deletes if a
+/// power cut stops this), then deleted
+pub fn remove(dir: &Path, bundle: &str) -> Result<()> {
+    if !valid_bundle(bundle) {
+        bail!("Invalid bundle name: {bundle}");
+    }
+    let doomed = dir.join(format!(".removed-{}", uuid::Uuid::new_v4()));
+    fs::rename(dir.join(bundle), &doomed).with_context(|| format!("Cannot remove {bundle}"))?;
+    sync_dir(dir);
+    fs::remove_dir_all(&doomed).with_context(|| format!("Cannot remove {bundle}"))
 }
 
 #[cfg(test)]

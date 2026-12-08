@@ -22,6 +22,8 @@
 #   pedalboard-update app-check <file>      (UI launcher) the app tried has
 #                                           run UI_UP_SECS: kept if it wrote
 #                                           its alive file again, else stopped
+#   pedalboard-update settled               (UI launcher) true when no update,
+#                                           system or app, is on trial
 #   pedalboard-update app-exit <status> [<power request>]
 #                                           (UI launcher) the app quit: see
 #                                           app_exit
@@ -327,6 +329,13 @@ app_exit() {
 	app_clean
 }
 
+# No update on trial: the app that runs stays, nothing rolls back to an
+# older one (after app-start, which marks an app update tried)
+settled() {
+	[ -z "$(app_get trying)" ] || return 1
+	case "$(state)" in "trying "*) return 1 ;; esac
+}
+
 # A system kept: the app updates installed on the previous one never run
 app_forget() {
 	for f in current next; do
@@ -393,13 +402,14 @@ check) check ;;
 keep) keep ;;
 app-start) app_start ;;
 app-check) app_check "$2" ;;
+settled) settled ;;
 app-exit) app_exit "$2" "$3" ;;
 rauc-backend)
 	shift
 	rauc_backend "$@"
 	;;
 *)
-	sed -n '9,27s/^# \{0,1\}//p' "$0" >&2
+	sed -n '9,29s/^# \{0,1\}//p' "$0" >&2
 	exit 2
 	;;
 esac

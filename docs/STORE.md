@@ -139,8 +139,11 @@ newest copy:
    `<data>/lv2` has a receipt of the same package with a newer version, or
    was copied there by hand (the owner's choice).
 
-A store copy older than the app's is ignored but kept: an app update that
-is rolled back to an app without built-in plugins still finds it. The
+A store copy no newer than the app's is ignored, and kept while an update
+is on trial: an app update rolled back to an app without built-in plugins
+still finds it. At the next start of the app with no update on trial (the
+OS launcher sets `PEDALBOARD_UPDATE_SETTLED=1`), it is deleted
+(`bundled::remove_superseded`); copies by hand and newer copies stay. The
 version a rig export records is the one in use (`store::version_in_use`).
 On a desktop the app ships no plugins: nothing changes there.
 
