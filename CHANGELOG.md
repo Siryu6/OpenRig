@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0](https://github.com/Siryu6/OpenRig/compare/v0.27.0...v0.28.0) - 2026-12-08
+
+### Added
+
+- *(os)* ship OpenRig FX preinstalled with the app ([#355](https://github.com/Siryu6/OpenRig/pull/355))
+
+### Fixed
+
+- *(ui)* keep the reverb graph's band labels apart on small screens ([#362](https://github.com/Siryu6/OpenRig/pull/362))
+- *(ui)* keep the editor's controls in sight on 800x480 with Trails or Pedal cards ([#357](https://github.com/Siryu6/OpenRig/pull/357))
+
+### Other
+
+- cleanup before 0.28.0 ([#360](https://github.com/Siryu6/OpenRig/pull/360))
+
 ## [0.27.0](https://github.com/Siryu6/OpenRig/compare/v0.26.0...v0.27.0) - 2026-12-07
 
 ### Added
