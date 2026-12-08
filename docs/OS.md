@@ -509,7 +509,10 @@ tools, staging and target trees and images stay, package build directories
 keep only Buildroot's stamps) and caches it under the `OS_ID`, the hash of
 `os/Makefile` (Buildroot's Rust) and of the app's recipe
 (`package/pedalboard/pedalboard.mk`). The next release with the same key
-restores it, runs `make <board>-pedalboard-dirclean`, then `make <board>`:
+restores it, dates the checked-out `os/` files (and Buildroot) back to
+2000 so that Buildroot does not take them for changes newer than its stamps
+(it would configure BusyBox and the kernel again, whose sources are pruned),
+runs `make <board>-pedalboard-dirclean`, then `make <board>`:
 the app, the root filesystem, post-build (version, `OS_ID`) and the images,
 about 15 minutes instead of one hour or more. If that fails, the same job
 builds everything. A cache unused for 7 days is gone, and the next release

@@ -151,6 +151,22 @@ jobs:
           mkdir -p os/keys
           (umask 077; printf '%s\n' "$OS_UPDATE_KEY" >os/keys/key.pem)
           printf '%s\n' "$OS_UPDATE_CERT" >os/keys/cert.pem
+      - name: Date the system's files before the cached build
+        # The checkout gives every file today's date, newer than the stamps
+        # of the cached build. Buildroot then configures the kconfig
+        # packages again (BusyBox, the kernel: their .stamp_dotconfig
+        # depends on the config fragments of board/), and their sources
+        # are pruned. These files are the ones the cache key hashes
+        # (os-id.sh, os/Makefile, the app's recipe): unchanged since that
+        # build, they may be older than it. The app's sources (outside
+        # os/) keep their date: it is built from a clean copy anyway.
+        if: steps.output.outputs.cache-hit == 'true'
+        run: |
+          git ls-files -z os | xargs -0 touch -h -d '2000-01-01 00:00:00 UTC'
+          for br in os/.cache/buildroot-*/; do
+            [ -d "$br" ] || continue
+            find "$br" -exec touch -h -d '2000-01-01 00:00:00 UTC' {} +
+          done
       - name: Configure
         # The board configuration, plus a compiler cache kept across runs
         run: |

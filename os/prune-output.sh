@@ -8,8 +8,11 @@
 # build directories keep only Buildroot's stamps (.stamp_*, file lists),
 # so `make <board>-pedalboard-dirclean <board>` builds the app alone, then
 # the root filesystem and the images again (with LINUX_VERSION_PROBED, see
-# below). The output can no longer rebuild other packages. The release
-# workflow caches it per OS_ID (.github/workflows/build-release.yml).
+# below). The output can no longer rebuild other packages: the files of
+# os/ must not be newer than its stamps (a fresh checkout is: the kconfig
+# packages, BusyBox and the kernel, would be configured again from their
+# fragments). The release workflow caches it per OS_ID and dates them back
+# after a restore (.github/workflows/build-release.yml).
 
 set -eu
 
