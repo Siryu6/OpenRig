@@ -199,8 +199,11 @@ export component ScopeGraph inherits Rectangle {
         }
         for curve in root.scope.curves: Tag {
             visible: curve.label != "";
-            x: min(wide.width - self.width - 4px, max(4px, curve.x * wide.width - self.width / 2));
-            y: min(wide.height - self.height - 4px, max(4px, (1 - curve.y) * wide.height - self.height - 4px));
+            x: min(wide.width - self.width - 4px, max(4px, curve.label-x * wide.width - self.width / 2));
+            // Its row away from the edge it sits on: up from the bottom,
+            // down from the top
+            y: min(wide.height - self.height - 4px, max(4px, (1 - curve.y) * wide.height - self.height - 4px))
+                + (curve.y < 0.5 ? -1 : 1) * curve.row * (self.height + 2px);
             text: curve.label;
             text-color: curve.main ? root.line : root.colors.muted;
             colors: root.colors;

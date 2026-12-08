@@ -447,13 +447,17 @@ export struct PlotBeat {
 // A line across the wide plot of a scope (path commands): an LFO's cycle
 // (`label` "R" for the right channel's), a reverb's decay or one of its
 // bands', named at (`x`, `y`), 0..1 from the plot's bottom left; `main`: in
-// the block's colour, else grey
+// the block's colour, else grey. Its label is centred at `label-x` and
+// `row` rows away from the edge it sits on, so that labels do not overlap
+// (scope_ui::stack_labels)
 export struct ScopeCurve {
     path: string,
     label: string,
     x: float,
     y: float,
     main: bool,
+    label-x: float,
+    row: int,
 }
 
 // What a delay, reverb, drive, modulation, cabinet, filter or pitch block does

@@ -19,7 +19,7 @@ use pedalboard::plugins::scope::{
 };
 use pedalboard::plugins::view_infer::PluginView;
 use pedalboard::state::AppState;
-use slint::ComponentHandle;
+use slint::{ComponentHandle, SharedString};
 
 use pedalboard::ui::text::{hertz, seconds};
 
@@ -79,7 +79,9 @@ pub(crate) fn refresh(app: &App, state: &AppState, shown: Option<(&Controls, &Sc
     let mut view = drawn.view;
     view.echo_taps = plugin_view::in_place(&current.echo_taps, drawn.taps);
     view.beats = plugin_view::in_place(&current.beats, drawn.beats);
-    view.curves = plugin_view::in_place(&current.curves, drawn.curves);
+    let mut curves = drawn.curves;
+    stack_labels(&mut curves, &mut view.span, plugin_view::size());
+    view.curves = plugin_view::in_place(&current.curves, curves);
     // In place: a handle held stays the same element as it is dragged
     view.handles = plugin_view::in_place(&current.handles, drawn.handles);
     if view != current {
@@ -95,6 +97,105 @@ struct Drawn {
     beats: Vec<PlotBeat>,
     curves: Vec<ScopeCurve>,
     handles: Vec<PlotHandle>,
+}
+
+/// A tag on the wide plot (plot.slint `Tag`, caption font): its height,
+/// its padding across and a generous width per character
+const TAG_HEIGHT: f32 = 18.0;
+const TAG_PAD: f32 = 12.0;
+const TAG_CHAR: f32 = 6.5;
+/// Room left between a curve's tag and the plot's edge, between stacked
+/// tags, and around the span's tag (as scope_graph.slint places them)
+const TAG_EDGE: f32 = 4.0;
+const TAG_GAP: f32 = 2.0;
+const SPAN_EDGE: f32 = 6.0;
+
+fn tag_width(text: &str) -> f32 {
+    TAG_PAD + TAG_CHAR * text.chars().count() as f32
+}
+
+/// A tag's box on the plot, pixels: left, top, right, bottom
+type TagBox = (f32, f32, f32, f32);
+
+fn overlap(a: &TagBox, b: &TagBox) -> bool {
+    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+}
+
+/// Place the curves' labels on a plot `width` × `height` pixels so their
+/// tags do not overlap: the main curve's first, then the others across,
+/// each at its curve's end if it is free, else beside the tag in its way
+/// (no further than its own width), else a row away from the edge it sits
+/// on. The span's tag (bottom right) gives way to them: hidden when one
+/// takes its place. Before the plot is laid out, each stays at its curve.
+fn stack_labels(curves: &mut [ScopeCurve], span: &mut SharedString, (width, height): (f32, f32)) {
+    for curve in curves.iter_mut() {
+        curve.label_x = curve.x;
+        curve.row = 0;
+    }
+    if width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let clear = |taken: &[TagBox], tag: &TagBox| !taken.iter().any(|t| overlap(t, tag));
+    let mut taken: Vec<TagBox> = Vec::new();
+    let mut order: Vec<(usize, bool, f32)> = curves
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.label.is_empty())
+        .map(|(i, c)| (i, c.main, c.x))
+        .collect();
+    order.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.total_cmp(&b.2)));
+    let rows = ((height - 2.0 * TAG_EDGE) / (TAG_HEIGHT + TAG_GAP))
+        .floor()
+        .max(1.0) as i32;
+    for (i, ..) in order {
+        let Some(curve) = curves.get_mut(i) else {
+            continue;
+        };
+        let w = tag_width(&curve.label);
+        let anchor = (curve.x * width - w / 2.0)
+            .max(TAG_EDGE)
+            .min(width - w - TAG_EDGE);
+        let top = ((1.0 - curve.y) * height - TAG_HEIGHT - TAG_EDGE)
+            .max(TAG_EDGE)
+            .min(height - TAG_HEIGHT - TAG_EDGE);
+        // Up from a label near the bottom, down from one near the top
+        let step = if curve.y < 0.5 { -1.0 } else { 1.0 } * (TAG_HEIGHT + TAG_GAP);
+        let at = |row: i32, left: f32| {
+            let top = top + row as f32 * step;
+            (left, top, left + w, top + TAG_HEIGHT)
+        };
+        // At its curve, or just past either side of a tag placed before
+        let lefts: Vec<f32> = std::iter::once(anchor)
+            .chain(
+                taken
+                    .iter()
+                    .flat_map(|t| [t.2 + TAG_GAP, t.0 - TAG_GAP - w]),
+            )
+            .filter(|&left| {
+                left >= TAG_EDGE && left + w <= width - TAG_EDGE && (left - anchor).abs() <= w
+            })
+            .collect();
+        let (row, left) = (0..rows)
+            .find_map(|row| {
+                lefts
+                    .iter()
+                    .copied()
+                    .filter(|&left| clear(&taken, &at(row, left)))
+                    .min_by(|a, b| (a - anchor).abs().total_cmp(&(b - anchor).abs()))
+                    .map(|left| (row, left))
+            })
+            .unwrap_or((0, anchor));
+        taken.push(at(row, left));
+        curve.row = row;
+        curve.label_x = (left + w / 2.0) / width;
+    }
+    if !span.is_empty() {
+        let w = tag_width(span);
+        let (right, bottom) = (width - SPAN_EDGE, height - SPAN_EDGE);
+        if !clear(&taken, &(right - w, bottom - TAG_HEIGHT, right, bottom)) {
+            *span = SharedString::new();
+        }
+    }
 }
 
 /// A delay's echoes as drawn: the dry sound and each echo (seconds,
@@ -387,6 +488,7 @@ fn cycle_view(
             x: x(span, span),
             y: 0.0,
             main: false,
+            ..Default::default()
         });
     }
     let depth = cycle.depth(value);
@@ -397,6 +499,7 @@ fn cycle_view(
             x: x(0.0, span),
             y: 1.0,
             main: true,
+            ..Default::default()
         });
         let top = cycle.amount(value, 0.0).unwrap_or(1.0);
         handles.push(PlotHandle {
@@ -495,6 +598,7 @@ fn decay_view(
             x: x(pre + time, span),
             y: 0.0,
             main: false,
+            ..Default::default()
         })
         .collect();
     curves.push(ScopeCurve {
@@ -507,6 +611,7 @@ fn decay_view(
         x: x(pre + rt60, span),
         y: 0.0,
         main: true,
+        ..Default::default()
     });
     // The middle of the slope, at -30 dB
     handles.push(PlotHandle {
@@ -699,6 +804,7 @@ fn sweep_view(
                 x: freq::x(centre),
                 y: top,
                 main: false,
+                ..Default::default()
             });
         }
         summary += &format!(" · pedal {:.0} %", at * 100.0);
@@ -775,6 +881,7 @@ fn shift_view(
             x: 0.0,
             y: height,
             main: false,
+            ..Default::default()
         });
         // The note it plays now, as a fret held
         curves.push(ScopeCurve {
@@ -783,6 +890,7 @@ fn shift_view(
             x: at,
             y: height,
             main: true,
+            ..Default::default()
         });
     }
     handles.push(PlotHandle {
@@ -1268,5 +1376,48 @@ mod tests {
         assert_eq!(drawn_transfer(&clipped).map(|t| t.2), Some(Some(-21.0)));
         // Not measured
         assert_eq!(drawn_transfer(&[]).map(|t| t.2), None);
+    }
+
+    /// A reverb's band labels close together go side by side, the span's
+    /// tag giving way; apart, they stay at their curves
+    #[test]
+    fn labels_do_not_overlap() {
+        let curve = |label: &str, x: f32, main: bool| ScopeCurve {
+            label: label.into(),
+            x,
+            main,
+            ..Default::default()
+        };
+        let mut span = SharedString::from("3.0 s");
+        let mut curves = vec![
+            curve("lows 2.8 s", 0.86, false),
+            curve("highs 1.2 s", 0.45, false),
+            curve("mids 2.5 s", 0.78, true),
+        ];
+        stack_labels(&mut curves, &mut span, (640.0, 60.0));
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        let (lows, highs, mids) = (&curves[0], &curves[1], &curves[2]);
+        // The main one stays at its curve, the low band's goes past it
+        assert!(near(mids.label_x, 0.78) && mids.row == 0);
+        assert!(near(highs.label_x, 0.45) && highs.row == 0);
+        let w = |c: &ScopeCurve| tag_width(&c.label) / 640.0;
+        assert_eq!(lows.row, 0);
+        assert!(lows.label_x - w(lows) / 2.0 >= mids.label_x + w(mids) / 2.0);
+        assert!(span.is_empty());
+
+        // Apart: where they are, the span kept
+        let mut span = SharedString::from("3.0 s");
+        let mut apart = vec![curve("lows 4 s", 0.3, false), curve("mids 2 s", 0.6, true)];
+        stack_labels(&mut apart, &mut span, (640.0, 60.0));
+        assert!(apart.iter().all(|c| near(c.label_x, c.x) && c.row == 0));
+        assert_eq!(span, "3.0 s");
+
+        // Not laid out yet: at their curves
+        let mut fresh = vec![
+            curve("lows 2.8 s", 0.84, false),
+            curve("mids 2.5 s", 0.78, true),
+        ];
+        stack_labels(&mut fresh, &mut span, (0.0, 0.0));
+        assert!(fresh.iter().all(|c| c.label_x == c.x && c.row == 0));
     }
 }
