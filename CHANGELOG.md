@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0](https://github.com/Siryu6/OpenRig/compare/v0.28.0...v0.29.0) - 2026-12-08
+
+### Added
+
+- *(os)* ship OpenRig FX 0.4.0 with the app ([#364](https://github.com/Siryu6/OpenRig/pull/364))
+
 ## [0.28.0](https://github.com/Siryu6/OpenRig/compare/v0.27.0...v0.28.0) - 2026-12-08
 
 ### Added
