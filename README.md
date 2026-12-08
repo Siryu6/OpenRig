@@ -178,6 +178,7 @@ with audio disabled.
 | `PEDALBOARD_DISPLAY` | `auto` | `screen`, or `remote`: the UI for the remote control's Editor, drawn in memory (see [docs/REMOTE.md](docs/REMOTE.md)) |
 | `PEDALBOARD_REMOTE_PORT` | `80`, then `8080` | Port of the remote control's web server |
 | `PEDALBOARD_ALIVE_FILE` | unset | File written again every second while the UI runs (set by the OS launcher, to tell an app update that hangs) |
+| `PEDALBOARD_UPDATE_SETTLED` | unset | `1`: no update is on trial, so store copies of the plugins shipped with the app that are no newer are deleted at start (set by the OS launcher) |
 
 Switches and encoder are wired between the GPIO and ground (internal
 pull-ups); the GPIOs are set in Settings → Hardware. External encoder

@@ -146,16 +146,10 @@ pub fn remove(lv2_dir: &Path, bundle: &str) -> Result<()> {
     if !valid_bundle(bundle) {
         bail!("Invalid bundle name: {bundle}");
     }
-    let target = lv2_dir.join(bundle);
-    if read_receipt(&target).is_none() {
+    if read_receipt(&lv2_dir.join(bundle)).is_none() {
         bail!("{bundle} was not installed by the store: remove it by hand");
     }
-    // Out of the LV2 path at once, then deleted
-    let doomed = lv2_dir.join(format!(".removed-{}", uuid::Uuid::new_v4()));
-    fs::rename(&target, &doomed).with_context(|| format!("Cannot remove {bundle}"))?;
-    sync_dir(lv2_dir);
-    fs::remove_dir_all(&doomed).with_context(|| format!("Cannot remove {bundle}"))?;
-    Ok(())
+    lv2_dir::remove(lv2_dir, bundle)
 }
 
 /// Leftovers of an interrupted install or removal

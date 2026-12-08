@@ -12,11 +12,15 @@
 //! or copied by hand). The newest wins: lilv keeps the higher
 //! `lv2:minorVersion` / `lv2:microVersion` of a plugin, and on a tie the
 //! copy loaded first, which [`load_order`] picks by package version.
+//!
+//! A store copy no newer than the app's is then of no use, except to the
+//! app that ran before an update, which may not ship it: it stays until
+//! no update is on trial, then [`remove_superseded`] deletes it.
 
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tracing::warn;
+use tracing::{info, warn};
 
 use super::lv2_dir::{self, valid_bundle};
 use crate::version::is_newer;
@@ -104,11 +108,36 @@ pub fn load_order<'a>(
         let Some(copy) = data.map(|d| d.join(&b.bundle)).filter(|c| c.is_dir()) else {
             return true;
         };
-        match lv2_dir::origin(&copy) {
-            Some(o) => o.package == b.package && !is_newer(&o.version, &b.version),
-            None => false,
-        }
+        superseded(b, &copy)
     })
+}
+
+/// True if `copy` is a store install of the same package as `bundled`, no
+/// newer: the bundled one loads instead
+fn superseded(bundled: &Bundled, copy: &Path) -> bool {
+    lv2_dir::origin(copy)
+        .is_some_and(|o| o.package == bundled.package && !is_newer(&o.version, &bundled.version))
+}
+
+/// Delete the store copies of the data folder `data` that the bundled
+/// plugins supersede (copies by hand and newer ones stay). Only once no
+/// update is on trial: an app rolled back to may not ship them.
+/// Returns the bundles deleted.
+pub fn remove_superseded(bundled: &[Bundled], data: &Path) -> Vec<String> {
+    bundled
+        .iter()
+        .filter(|b| superseded(b, &data.join(&b.bundle)))
+        .filter_map(|b| match lv2_dir::remove(data, &b.bundle) {
+            Ok(()) => {
+                info!(bundle = %b.bundle, version = %b.version, "Store copy of a built-in plugin removed");
+                Some(b.bundle.clone())
+            }
+            Err(e) => {
+                warn!(bundle = %b.bundle, error = format_args!("{e:#}"), "Store copy of a built-in plugin not removed");
+                None
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -213,6 +242,42 @@ mod tests {
 
         let (first, _) = load_order(&found, None);
         assert_eq!(first.len(), 2);
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    /// Store copies no newer than the bundled ones go; newer ones, copies
+    /// by hand and other packages stay
+    #[test]
+    fn superseded_store_copies_are_removed() {
+        let dir = temp();
+        let data = temp();
+        let found = bundled(&dir);
+        let receipt = |p: &str, v: &str| format!(r#"{{"package": "{p}", "version": "{v}"}}"#);
+        store_copy(
+            &data,
+            "or-chorus.lv2",
+            Some(&receipt("openrig-fx", "0.2.0")),
+        );
+        store_copy(&data, "or-echo.lv2", Some(&receipt("openrig-fx", "0.3.0")));
+        assert_eq!(
+            remove_superseded(&found, &data),
+            ["or-chorus.lv2", "or-echo.lv2"]
+        );
+        assert!(lv2_dir::bundles(&data).is_empty());
+
+        store_copy(
+            &data,
+            "or-chorus.lv2",
+            Some(&receipt("openrig-fx", "0.4.0")),
+        );
+        store_copy(&data, "or-echo.lv2", None);
+        store_copy(&data, "or-gone.lv2", Some(&receipt("openrig-fx", "0.1.0")));
+        assert!(remove_superseded(&found, &data).is_empty());
+        store_copy(&data, "or-chorus.lv2", Some(&receipt("other", "0.1.0")));
+        assert!(remove_superseded(&found, &data).is_empty());
+        assert_eq!(lv2_dir::bundles(&data).len(), 3);
+        assert!(remove_superseded(&found, &data.join("none")).is_empty());
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(data).unwrap();
     }
