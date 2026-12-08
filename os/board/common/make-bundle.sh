@@ -6,7 +6,7 @@
 #   make-bundle.sh <compatible> <image>=<slot class>...
 #
 # update.raucb holds the whole system (the images given), app.raucb only the
-# app: pedalboard-update installs it on the data partition, for a system
+# app and its bundled plugins: pedalboard-update installs it on the data partition, for a system
 # with the same OS_ID (/etc/pedalboard-release, docs/OS.md "Updates").
 
 set -eu
@@ -41,13 +41,16 @@ rm -f "$bundle"
 rm -rf "$work"
 echo "Update bundle: $bundle ($version)"
 
-# The app alone: its binary and the system it was built for. The slot class
-# "app" matches no slot, so `rauc install` refuses this bundle.
+# The app alone: its binary, the plugins bundled with it (OpenRig FX, in
+# lv2 beside the binary: the app finds them there) and the system it was
+# built for. The slot class "app" matches no slot, so `rauc install`
+# refuses this bundle.
 mkdir -p "$work/app"
 cp "$TARGET_DIR/usr/bin/pedalboard" "$work/app/pedalboard"
+cp -R "$TARGET_DIR/usr/lib/pedalboard/lv2" "$work/app/lv2"
 release APP_VERSION >"$work/app/version"
 release OS_ID >"$work/app/os-id"
-tar -C "$work/app" --owner=0 --group=0 -cf "$work/app.tar" pedalboard version os-id
+tar -C "$work/app" --owner=0 --group=0 -cf "$work/app.tar" pedalboard lv2 version os-id
 rm -rf "$work/app"
 printf '[update]\ncompatible=%s\nversion=%s\n\n[bundle]\nformat=verity\n\n[image.app]\nfilename=app.tar\n' \
 	"$compatible" "$(release APP_VERSION)" >"$work/manifest.raucm"

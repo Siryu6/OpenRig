@@ -407,8 +407,9 @@ app's package selects (`package/pedalboard/Config.in`), changes the
 nothing to remember.
 
 Each build makes two signed bundles in `images/` (`board/common/make-bundle.sh`):
-`update.raucb`, the whole system, and `app.raucb`, the app alone with the
-`OS_ID` it was built for. A release publishes per board
+`update.raucb`, the whole system, and `app.raucb`, the app alone (with the
+plugins bundled with it, see [LV2 plugins](#lv2-plugins)) and the `OS_ID`
+it was built for. A release publishes per board
 (`os/release-assets.sh`):
 
 | File | |
@@ -436,7 +437,7 @@ its signature with RAUC like any update:
 - a **system update** (`pedalboard-update install`) is written to the
   other slot and tried at the next restart (below);
 - an **app update** (`pedalboard-update install-app`) is extracted to
-  `/data/app/<version>`, refused if its `OS_ID` is not the system's, and
+  `/data/app/<version>` (the binary, and its bundled plugins in `lv2/`), refused if its `OS_ID` is not the system's, and
   tried at the next start of the app: the UI launcher
   (`/usr/libexec/pedalboard/ui`) runs it instead of `/usr/bin/pedalboard`.
 
@@ -520,9 +521,31 @@ the slot.
 
 ## LV2 plugins
 
-The image ships no LV2 plugins: the NAM, cabinet (IR) and built-in blocks
-work out of the box. The Store page installs plugins of the OpenRig catalog
-into `/data/pedalboard/lv2` (see [STORE.md](STORE.md)). Bundles copied there
+The image ships OpenRig FX, the in-house LV2 effects
+([openrig-fx](https://github.com/Siryu6/openrig-fx)), with the app: a fresh
+board has drives, modulations, delays and reverbs at once, and rigs that use
+them work without the store. They are part of the app, not of the system:
+
+- The release is pinned in `os/openrig-fx.lock` (version, SHA-256 of the
+  archive per architecture). The app's package
+  (`package/pedalboard/pedalboard.mk`) runs `os/openrig-fx.sh`, which
+  downloads that archive (kept in Buildroot's download folder), checks it,
+  and copies its bundles to `/usr/lib/pedalboard/lv2` with `bundled.json`,
+  the list the app reads. No plugin is built by Buildroot.
+- `app.raucb` carries them in `lv2/` beside the binary, so an app update
+  brings the OpenRig FX of its release. Neither file counts in `OS_ID` (nor
+  in the release workflow's cache key): a new OpenRig FX release is a
+  one-line change of the lock file, shipped as an app update.
+- The app finds them by itself, beside its binary (`lv2/`, an app update)
+  or in `lib/pedalboard/lv2` of its prefix (`/usr/bin/pedalboard`); the UI
+  launcher's `LV2_PATH` does not list them. The app on a desktop has none
+  and gets them from the store.
+- A newer copy installed by the store wins, an older one is ignored (see
+  [STORE.md](STORE.md), "Built in").
+
+The NAM, cabinet (IR) and built-in blocks work out of the box too. The Store
+page installs plugins of the OpenRig catalog into `/data/pedalboard/lv2`
+(see [STORE.md](STORE.md)). Bundles copied there
 by hand are found at the next start, or from the Store's refresh button. They must be built for the board (aarch64 on the Pi, x86_64
 on the mini PC) against a glibc no newer than the image's; the simplest way
 is to add their Buildroot package to the defconfig.

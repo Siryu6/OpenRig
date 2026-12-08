@@ -30,10 +30,10 @@
 # board's /usr/libexec/pedalboard/boot-slots switches them.
 #
 # An app update only replaces the app, for a system with the same OS_ID
-# (/etc/pedalboard-release): /data/app/<version> holds its binary, and the
-# files current, next (installed) and trying (being tried) in /data/app hold
-# a version. It runs only on the system it was installed on (same VERSION):
-# after a system update, the system's /usr/bin/pedalboard runs, and the app
+# (/etc/pedalboard-release): /data/app/<version> holds its binary and the
+# plugins bundled with it, and the files current, next (installed) and
+# trying (being tried) in /data/app hold a version. It runs only on the
+# system it was installed on (same VERSION): after a system update, the system's /usr/bin/pedalboard runs, and the app
 # update is forgotten once the new system is kept.
 
 SLOTS=/usr/libexec/pedalboard/boot-slots
@@ -235,9 +235,9 @@ install_app() {
 		return 1
 	fi
 	version >"$tmp/app/system" || return 1
-	# Run by the pedalboard user, whatever the umask of the caller
-	chmod 755 "$tmp/app" "$tmp/app/pedalboard" &&
-		chmod 644 "$tmp/app/version" "$tmp/app/os-id" "$tmp/app/system" || return 1
+	# Run by the pedalboard user, whatever the umask of the caller (the
+	# binary and the bundled plugins: everything readable, nothing writable)
+	chmod -R u=rwX,go=rX "$tmp/app" && chmod 755 "$tmp/app/pedalboard" || return 1
 	rm -rf "${APPS:?}/$v"
 	# $tmp goes last: app_clean does nothing while it exists
 	mv "$tmp/app" "$APPS/$v" && app_set next "$v" && rm -f "${APPS:?}/retries" &&

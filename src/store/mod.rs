@@ -12,6 +12,9 @@
 //!   the same package.
 //! - Bundles copied into the LV2 folder by hand are always loaded, never
 //!   checked, and never touched by the store.
+//! - Plugins shipped with the app (`plugins::bundled`, OR FX on the OS) are
+//!   "built in": never removed, updated by the store only to a newer
+//!   version, which then loads instead of the app's.
 
 pub mod fetch;
 pub mod index;
@@ -23,6 +26,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tracing::warn;
 
+use crate::plugins::bundled::{self, Bundled};
 use index::{Index, Package, Plugin};
 use install::Installed;
 
@@ -53,10 +57,13 @@ pub fn lv2_dir(data_dir: &Path) -> PathBuf {
 pub enum Status {
     Available,
     Installed,
-    /// Installed from an older version of its package
+    /// Installed from an older version of its package (shipped with the
+    /// app, if `built_in`: a newer version is in the catalog)
     Update {
         installed: String,
     },
+    /// Shipped with the app, at least as new as the catalog's
+    BuiltIn,
     /// Found on this machine, not installed by the store
     Manual,
     /// Cannot be installed here; the reason is for the user
@@ -70,15 +77,65 @@ impl Status {
             Status::Available => "available",
             Status::Installed => "installed",
             Status::Update { .. } => "update",
+            Status::BuiltIn => "builtin",
             Status::Manual => "manual",
             Status::Unavailable(_) => "unavailable",
         }
     }
 }
 
-/// Status of `plugin` of `package`, given the bundles of the LV2 folder
-/// and whether its URI is loaded from somewhere else (system folder)
-pub fn status(package: &Package, plugin: &Plugin, installed: &[Installed], loaded: bool) -> Status {
+/// The copy of `plugin` shipped with the app, if it is
+pub fn built_in<'a>(
+    package: &Package,
+    plugin: &Plugin,
+    bundled: &'a [Bundled],
+) -> Option<&'a Bundled> {
+    bundled
+        .iter()
+        .find(|b| b.bundle == plugin.bundle && b.package == package.id)
+}
+
+/// The version of `package` that `plugin` runs from: the store's copy, or
+/// the app's when it ships it and the store's is not newer (the scan loads
+/// the newest, see `plugins::bundled`). None when neither has it.
+pub fn version_in_use(
+    package: &Package,
+    plugin: &Plugin,
+    installed: &[Installed],
+    bundled: &[Bundled],
+) -> Option<String> {
+    let store = installed
+        .iter()
+        .filter(|i| i.bundle == plugin.bundle)
+        .filter_map(|i| i.receipt.as_ref())
+        .find(|r| r.package == package.id)
+        .map(|r| r.version.as_str());
+    let app = built_in(package, plugin, bundled).map(|b| b.version.as_str());
+    match (store, app) {
+        (Some(store), Some(app)) if !bundled::is_newer(store, app) => Some(app),
+        (store, app) => store.or(app),
+    }
+    .map(str::to_string)
+}
+
+/// Status of `plugin` of `package`, given the bundles of the LV2 folder,
+/// the plugins shipped with the app and whether its URI is loaded from
+/// somewhere else (system folder)
+pub fn status(
+    package: &Package,
+    plugin: &Plugin,
+    installed: &[Installed],
+    bundled: &[Bundled],
+    loaded: bool,
+) -> Status {
+    if built_in(package, plugin, bundled).is_some() {
+        return match version_in_use(package, plugin, installed, bundled) {
+            Some(current) if bundled::is_newer(&package.version, &current) => {
+                Status::Update { installed: current }
+            }
+            _ => Status::BuiltIn,
+        };
+    }
     if let Some(found) = installed.iter().find(|i| i.bundle == plugin.bundle) {
         return match &found.receipt {
             Some(r) if r.package == package.id && r.version == package.version => Status::Installed,
@@ -333,25 +390,88 @@ mod tests {
             }]
         };
         assert_eq!(
-            status(package, plugin, &installed(Some(receipt("4.5"))), true),
+            status(package, plugin, &installed(Some(receipt("4.5"))), &[], true),
             Status::Installed
         );
         assert_eq!(
-            status(package, plugin, &installed(Some(receipt("4.4"))), true),
+            status(package, plugin, &installed(Some(receipt("4.4"))), &[], true),
             Status::Update {
                 installed: "4.4".into()
             }
         );
         assert_eq!(
-            status(package, plugin, &installed(None), true),
+            status(package, plugin, &installed(None), &[], true),
             Status::Manual
         );
-        assert_eq!(status(package, plugin, &[], true), Status::Manual);
-        let fresh = status(package, plugin, &[], false);
+        assert_eq!(status(package, plugin, &[], &[], true), Status::Manual);
+        let fresh = status(package, plugin, &[], &[], false);
         if here {
             assert_eq!(fresh, Status::Available);
         } else {
             assert!(matches!(fresh, Status::Unavailable(_)));
         }
+    }
+
+    /// Shipped with the app: built in, updated only to a newer version,
+    /// the store's copy counted when it is newer than the app's
+    #[test]
+    fn built_in_statuses() {
+        let index = index();
+        let (package, plugin) = index.find("zam-comp").unwrap();
+        let app = |version: &str| {
+            vec![Bundled {
+                bundle: "ZamComp.lv2".into(),
+                package: "zam-plugins".into(),
+                version: version.into(),
+                path: "/usr/lib/pedalboard/lv2/ZamComp.lv2".into(),
+            }]
+        };
+        let store = |version: &str| {
+            vec![Installed {
+                bundle: "ZamComp.lv2".into(),
+                receipt: Some(receipt(version)),
+            }]
+        };
+        // The catalog has 4.5
+        assert_eq!(
+            status(package, plugin, &[], &app("4.5"), true),
+            Status::BuiltIn
+        );
+        assert_eq!(
+            status(package, plugin, &[], &app("4.6"), true),
+            Status::BuiltIn
+        );
+        assert_eq!(
+            status(package, plugin, &[], &app("4.4"), true),
+            Status::Update {
+                installed: "4.4".into()
+            }
+        );
+        // An older store copy is ignored, a newer one counts
+        assert_eq!(
+            status(package, plugin, &store("4.3"), &app("4.5"), true),
+            Status::BuiltIn
+        );
+        assert_eq!(
+            status(package, plugin, &store("4.5"), &app("4.4"), true),
+            Status::BuiltIn
+        );
+        assert_eq!(
+            version_in_use(package, plugin, &store("4.3"), &app("4.4")).as_deref(),
+            Some("4.4")
+        );
+        assert_eq!(
+            version_in_use(package, plugin, &store("4.5"), &app("4.4")).as_deref(),
+            Some("4.5")
+        );
+        assert_eq!(
+            version_in_use(package, plugin, &store("4.5"), &[]).as_deref(),
+            Some("4.5")
+        );
+        assert_eq!(version_in_use(package, plugin, &[], &[]), None);
+        // Another package's bundle of the same name is not this one
+        let mut other = app("4.5");
+        other[0].package = "other".into();
+        assert_eq!(status(package, plugin, &[], &other, true), Status::Manual);
     }
 }

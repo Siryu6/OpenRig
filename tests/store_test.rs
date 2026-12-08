@@ -172,14 +172,14 @@ fn installs_from_a_signed_index_and_rescans() {
     assert!(host.scanner().find_by_uri(URI).is_none());
     let (package, plugin) = index.find("store-gain").unwrap();
     assert_eq!(
-        store::status(package, plugin, &store.installed(), false),
+        store::status(package, plugin, &store.installed(), &[], false),
         Status::Available
     );
     store.install(&index, "store-gain", |_, _| {}).unwrap();
     host.rescan();
     assert_eq!(host.scanner().find_by_uri(URI).unwrap().name, "Store Gain");
     assert_eq!(
-        store::status(package, plugin, &store.installed(), true),
+        store::status(package, plugin, &store.installed(), &[], true),
         Status::Installed
     );
     let mut instance = host.instantiate(URI, 0, 48000.0, 64, None).unwrap();

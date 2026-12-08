@@ -6,6 +6,8 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub use crate::plugins::bundled::valid_bundle;
+
 /// The only index layout this app reads
 pub const SCHEMA: u32 = 1;
 
@@ -206,16 +208,6 @@ pub fn valid_name(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && !name.starts_with('-')
-}
-
-/// A bundle directory name: one path component ending in `.lv2`
-pub fn valid_bundle(bundle: &str) -> bool {
-    bundle.ends_with(".lv2")
-        && bundle.len() > 4
-        && !bundle.starts_with('.')
-        && bundle
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
 }
 
 /// A checksum: hex digits only

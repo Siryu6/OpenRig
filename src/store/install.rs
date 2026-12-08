@@ -14,7 +14,7 @@ use super::index::{valid_bundle, valid_relative, Artifact, Package};
 use crate::persist::{sync_dir, write_atomic};
 
 /// Receipt file in a bundle installed by the store
-pub const RECEIPT: &str = ".openrig.json";
+pub const RECEIPT: &str = crate::plugins::bundled::STORE_RECEIPT;
 /// Upper bound of what one bundle may unpack to
 const MAX_BUNDLE_BYTES: u64 = 512 * 1024 * 1024;
 /// Upper bound of a decompressed .tar.xz, written to the disk whole

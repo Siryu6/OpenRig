@@ -31,7 +31,10 @@ to load in OpenRig. It is built with the `store` feature (on by default).
 | `<data>/store/trusted-keys.pub` | Extra public keys trusted for the index (one per line) |
 
 `<data>/lv2` is loaded even when it is not in `LV2_PATH`; when `LV2_PATH`
-already lists it (the OS image), it is not loaded twice.
+already lists it (the OS image), it is not loaded twice. The plugins
+shipped with the app (OpenRig FX on the OS image, see "Built in") are in
+`lv2/` beside its binary or in `lib/pedalboard/lv2` of its prefix, listed by
+`bundled.json`.
 
 ## The index
 
@@ -63,6 +66,8 @@ from the refresh button.
 | Available | Not on the board | Install |
 | Installed | Installed by the store, same version as the index | Add to the chain, Remove |
 | Update | Installed by the store, another version | Update, Remove |
+| Built in | Shipped with the app, at least as new as the index | Add to the chain |
+| Update (built in) | Shipped with the app, the index has a newer version | Add to the chain, Update |
 | On board / Installed by hand | The plugin URI is loaded but the bundle has no receipt (system plugin or copied by hand) | Add to the chain |
 | Unavailable | No build for this architecture, or the plugin needs a host feature OpenRig lacks | — |
 
@@ -116,6 +121,28 @@ accents do not count (`pedalboard::ui::search`). The Add effect page
 searches the installed plugins by the same catalog words, and with no match
 offers *Search the store*: the Store page opens on all families with the
 same text.
+
+## Built in
+
+On the OS image the app ships OpenRig FX (see [OS.md](OS.md), "LV2
+plugins"): `src/plugins/bundled.rs`. Their entries show as *Built in*, never
+with Remove: the app's copy cannot be removed, and rigs that use them work
+without the store. When the index has a newer version, *Update* installs it
+into `<data>/lv2` like any plugin, and it loads instead of the app's.
+
+The same plugin may then be twice on the board; it is listed once, from the
+newest copy:
+
+1. lilv keeps the copy with the higher `lv2:minorVersion` /
+   `lv2:microVersion`;
+2. on a tie, the copy loaded first: the app's, unless the copy of
+   `<data>/lv2` has a receipt of the same package with a newer version, or
+   was copied there by hand (the owner's choice).
+
+A store copy older than the app's is ignored but kept: an app update that
+is rolled back to an app without built-in plugins still finds it. The
+version a rig export records is the one in use (`store::version_in_use`).
+On a desktop the app ships no plugins: nothing changes there.
 
 ## Plugins copied by hand
 

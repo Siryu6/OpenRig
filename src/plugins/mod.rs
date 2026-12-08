@@ -1,4 +1,5 @@
 pub mod atom;
+pub mod bundled;
 pub mod chain;
 pub mod control_map;
 pub mod dsp;
