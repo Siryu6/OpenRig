@@ -178,10 +178,11 @@ pub(crate) fn refresh(app: &App, state: &AppState) {
     scope_ui::refresh(app, state, scope);
 }
 
-/// The wide plot was laid out at `width` × `height`
+/// The wide plot was laid out at `width` × `height`: the view is drawn
+/// again for its shape and size (where the scope's labels go)
 pub(crate) fn resized(app: &App, state: &AppState, width: f32, height: f32) {
-    SIZE.set((width, height));
-    if width > 0.0 && height > 0.0 && width / height != ASPECT.get() {
+    let changed = SIZE.replace((width, height)) != (width, height);
+    if changed && width > 0.0 && height > 0.0 {
         ASPECT.set(width / height);
         refresh(app, state);
     }

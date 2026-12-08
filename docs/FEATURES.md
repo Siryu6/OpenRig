@@ -61,8 +61,9 @@ What OpenRig does, in more technical detail than the
   the tempo, the rate and depth to drag, the right channel in grey when its
   phase differs, a cursor on the live phase when the plugin reports it) or
   a reverb's decay (a line from the pre-delay down to -60 dB at the RT60,
-  and one per band when the low and high decays are set apart, the decay
-  and pre-delay to drag; a swell, whose reverb states an `attack` rise
+  and one per band when the low and high decays are set apart, their
+  labels moved apart when they would overlap (the span's tag gives way),
+  the decay and pre-delay to drag; a swell, whose reverb states an `attack` rise
   time and a `modulationGain` meter, starts its slope on a smooth
   sin² rise over that time, the rise (R) to drag across, and a bar at the
   left edge shows the swell level live), a filter's cutoff (a handle on the
