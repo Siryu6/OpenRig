@@ -675,7 +675,15 @@ export component PluginEditor {
     private property <length> header-height: root.short ? 56px : 72px;
     private property <length> card-height: root.short ? 52px : 64px;
     private property <length> card-pad: root.short ? 4px : Theme.space-sm;
-    private property <int> cards: (root.uses-file ? 1 : 0) + (root.has-settings ? 1 : 0) + root.file-slots.length;
+    // Every card between the header and the face, in the layout's order:
+    // a card added there is counted here, or the face is shorter than
+    // the room below and its last row of controls is cut
+    private property <int> cards: (root.uses-file ? 1 : 0) + (root.has-settings ? 1 : 0)
+        + (root.trails-available ? 1 : 0) + (root.pedal-available ? 1 : 0) + root.file-slots.length;
+    // The MIDI learn panel: its bar, and the range of a learned control
+    private property <length> learn-height: !root.midi-learning ? 0
+        : 44px + (root.midi-learn-target != -2 && root.midi-learn-assigned ? Theme.touch-target + 4px : 0)
+        + root.vgap;
     // Anything to save: values or files
     private property <bool> has-settings: root.instance-id >= 0
         && (root.parameters.length > 0 || root.uses-file || root.file-slots.length > 0);
@@ -690,21 +698,25 @@ export component PluginEditor {
     private property <length> plate-pad: root.short ? Theme.space-md : Theme.space-lg;
     // Height left for the graph (and its bar) and the parameters
     private property <length> room: root.height - 2 * root.pad - root.header-height - root.vgap
-        - root.cards * (root.card-height + root.vgap)
+        - root.cards * (root.card-height + root.vgap) - root.learn-height
         - (root.signature ? 2 * root.plate-pad + (root.short ? 22px : 40px) + root.vgap : 0);
     private property <length> graph-bar: 28px;
-    private property <length> graph-fit: min(240px, root.height * 0.36,
-        root.room - root.graph-bar - 2 * root.vgap - 112px);
-    // 0: shown when there is room, 1: shown, 2: hidden (bar on short screens)
-    private property <int> graph-choice: 0;
-    private property <bool> graph-open: !root.short || root.faced || root.graph-choice == 1
-        || (root.graph-choice == 0 && root.graph-fit >= 96px);
-    // Tall screens: the graph leaves room for two whole rows of controls
-    // (one when there are no more), so a paged grid shows whole rows
+    // The bar that shows or hides the graph: short screens, plain panels
+    private property <length> bar-room: root.short && !root.faced ? root.graph-bar + root.vgap : 0;
+    // The graph takes what is left above the controls it leaves room for:
+    // one row on short screens; two on tall ones (one when there are no
+    // more), so a paged grid shows whole rows, else one
     private property <int> param-rows: ceil(root.parameters.length / root.columns);
     private property <length> rows-room: min(2, max(1, root.param-rows)) * (110px + root.gap) - root.gap;
-    private property <length> graph-height: root.short ? max(96px, root.graph-fit)
-        : max(120px, min(240px, root.height * 0.36, root.room - root.vgap - root.rows-room));
+    private property <length> graph-room: root.room - root.bar-room - root.vgap;
+    private property <length> graph-height: root.short ? min(240px, root.height * 0.36, root.graph-room - 112px)
+        : max(min(240px, root.height * 0.36, root.graph-room - root.rows-room), min(120px, root.graph-room - 110px));
+    // Under its smallest legible height the graph stays closed: the
+    // controls come first
+    private property <bool> graph-fits: root.graph-height >= (root.short ? 96px : 120px);
+    // 0: shown when it fits, 2: hidden with its bar (short screens)
+    private property <int> graph-choice: 0;
+    private property <bool> graph-open: root.graph-fits && (!root.short || root.faced || root.graph-choice != 2);
     private property <int> picker-pos: -1;  // position in `parameters` of the open enum picker
     in-out property <bool> model-picker-open: false;
     private property <bool> preset-picker-open: false;
@@ -1347,7 +1359,7 @@ export component PluginEditor {
 
                 // ---------------- EQ curve, level curve or scope ----------------
                 // Short screens: a bar shows or hides it
-                if root.short && root.has-graph && !root.faced: Rectangle {
+                if root.short && root.has-graph && !root.faced && root.graph-fits: Rectangle {
                     height: root.graph-bar;
                     border-radius: Theme.radius-md;
                     background: graph-ta.pressed ? Theme.surface-hover : Theme.surface;
@@ -1382,7 +1394,7 @@ export component PluginEditor {
                     }
                     graph-ta := TouchArea {
                         clicked => {
-                            root.graph-choice = root.graph-open ? 2 : 1;
+                            root.graph-choice = root.graph-open ? 2 : 0;
                         }
                     }
                 }

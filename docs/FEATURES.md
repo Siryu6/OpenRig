@@ -70,6 +70,11 @@ What OpenRig does, in more technical detail than the
   plugin with two LFOs, or a rate without a unit, keeps its plain scope;
   a pitch shifter whose shift is not understood (an octaver, a detune in
   cents of a voice) keeps the knobs alone.
+  The view takes the height left above the controls, after the editor's
+  cards (settings, file, trails, pedal, MIDI learn): on a small screen it
+  shrinks, and it stays closed when it would leave less than one whole
+  row of controls, so every control and its value stay in sight (at
+  800 × 480 a plain panel's bar still hides or shows it).
   The filter classes of LV2 (low-pass, high-pass, band-pass, comb,
   all-pass) count as filters in the browser and the views.
   A drive or a filter shows its tone: its small-signal frequency response, measured
