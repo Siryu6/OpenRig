@@ -714,9 +714,9 @@ export component PluginEditor {
     // Under its smallest legible height the graph stays closed: the
     // controls come first
     private property <bool> graph-fits: root.graph-height >= (root.short ? 96px : 120px);
-    // 0: shown when it fits, 2: hidden with its bar (short screens)
-    private property <int> graph-choice: 0;
-    private property <bool> graph-open: root.graph-fits && (!root.short || root.faced || root.graph-choice != 2);
+    // Hidden with its bar (short screens), else shown when it fits
+    private property <bool> graph-hidden: false;
+    private property <bool> graph-open: root.graph-fits && (!root.short || root.faced || !root.graph-hidden);
     private property <int> picker-pos: -1;  // position in `parameters` of the open enum picker
     in-out property <bool> model-picker-open: false;
     private property <bool> preset-picker-open: false;
@@ -1394,7 +1394,7 @@ export component PluginEditor {
                     }
                     graph-ta := TouchArea {
                         clicked => {
-                            root.graph-choice = root.graph-open ? 2 : 0;
+                            root.graph-hidden = root.graph-open;
                         }
                     }
                 }

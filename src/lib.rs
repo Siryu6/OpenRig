@@ -29,4 +29,5 @@ pub mod tone_info;
 pub mod ui;
 #[cfg(feature = "update")]
 pub mod update;
+pub mod version;
 pub mod wifi;

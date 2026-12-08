@@ -5,7 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Tests: failing is their job
 #![cfg(feature = "lv2")]
 
-use pedalboard::plugins::bundled::{MANIFEST, STORE_RECEIPT};
+use pedalboard::plugins::bundled::MANIFEST;
+use pedalboard::plugins::lv2_dir::RECEIPT;
 use pedalboard::plugins::lv2_host::host_with_bundled;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -166,7 +167,7 @@ fn newest_copy_wins() {
             let bundle = copy(&built, &data, &ttl("data", minor, micro));
             if let Some(version) = receipt {
                 fs::write(
-                    bundle.join(STORE_RECEIPT),
+                    bundle.join(RECEIPT),
                     format!(r#"{{"package": "openrig-test", "version": "{version}"}}"#),
                 )
                 .unwrap();

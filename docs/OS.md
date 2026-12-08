@@ -437,9 +437,10 @@ its signature with RAUC like any update:
 - a **system update** (`pedalboard-update install`) is written to the
   other slot and tried at the next restart (below);
 - an **app update** (`pedalboard-update install-app`) is extracted to
-  `/data/app/<version>` (the binary, and its bundled plugins in `lv2/`), refused if its `OS_ID` is not the system's, and
-  tried at the next start of the app: the UI launcher
-  (`/usr/libexec/pedalboard/ui`) runs it instead of `/usr/bin/pedalboard`.
+  `/data/app/<version>` (the binary, and its bundled plugins in `lv2/`),
+  refused if its `OS_ID` is not the system's, and tried at the next start
+  of the app: the UI launcher (`/usr/libexec/pedalboard/ui`) runs it
+  instead of `/usr/bin/pedalboard`.
 
 The app tried is kept once it has run 30 seconds and still responds (it
 writes `/run/pedalboard/app/alive` again every second; the launcher removes

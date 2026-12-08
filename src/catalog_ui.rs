@@ -172,10 +172,11 @@ impl Page {
             .cloned()
             .unwrap_or_else(|| match &status {
                 Status::Unavailable(reason) => reason.clone(),
-                Status::Update { installed } if built_in => {
-                    format!("Version {installed} comes with OpenRig.")
-                }
-                Status::Update { installed } => format!("Version {installed} is installed."),
+                Status::Update {
+                    installed,
+                    built_in: true,
+                } => format!("Version {installed} comes with OpenRig."),
+                Status::Update { installed, .. } => format!("Version {installed} is installed."),
                 Status::Manual => {
                     "Found on this pedalboard, not installed by the store: it is left as it is."
                         .to_string()

@@ -14,15 +14,15 @@
 //! copy loaded first, which [`load_order`] picks by package version.
 
 use serde::Deserialize;
-use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tracing::warn;
 
+use super::lv2_dir::{self, valid_bundle};
+use crate::version::is_newer;
+
 /// The list of a folder of bundled plugins
 pub const MANIFEST: &str = "bundled.json";
-/// The receipt the store writes in a bundle it installs (`store::install`)
-pub const STORE_RECEIPT: &str = ".openrig.json";
 
 /// A bundle shipped with the app
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,13 +41,6 @@ struct Package {
     package: String,
     version: String,
     bundles: Vec<String>,
-}
-
-/// What a store receipt says of the bundle's origin
-#[derive(Deserialize)]
-struct Origin {
-    package: String,
-    version: String,
 }
 
 /// The folder of the plugins shipped with the running app, if it has one
@@ -111,50 +104,11 @@ pub fn load_order<'a>(
         let Some(copy) = data.map(|d| d.join(&b.bundle)).filter(|c| c.is_dir()) else {
             return true;
         };
-        let origin = fs::read(copy.join(STORE_RECEIPT))
-            .ok()
-            .and_then(|data| serde_json::from_slice::<Origin>(&data).ok());
-        match origin {
+        match lv2_dir::origin(&copy) {
             Some(o) => o.package == b.package && !is_newer(&o.version, &b.version),
             None => false,
         }
     })
-}
-
-/// A bundle's folder name: `<name>.lv2`, no path, no hidden name
-pub fn valid_bundle(bundle: &str) -> bool {
-    bundle.ends_with(".lv2")
-        && bundle.len() > 4
-        && !bundle.starts_with('.')
-        && bundle
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
-}
-
-/// True if version `a` is newer than `b`: dotted numbers compared one by
-/// one (`0.10.0` > `0.9.1`, `4.5` = `4.5.0`), a `v` prefix and anything
-/// after `-` or `+` ignored. A version that is not numbers is never newer.
-pub fn is_newer(a: &str, b: &str) -> bool {
-    match (numbers(a), numbers(b)) {
-        (Some(a), Some(b)) => compare(&a, &b) == Ordering::Greater,
-        _ => false,
-    }
-}
-
-fn numbers(version: &str) -> Option<Vec<u64>> {
-    let version = version.trim();
-    let version = version.strip_prefix('v').unwrap_or(version);
-    let core = version.split(['-', '+']).next()?;
-    core.split('.').map(|n| n.parse().ok()).collect()
-}
-
-fn compare(a: &[u64], b: &[u64]) -> Ordering {
-    let len = a.len().max(b.len());
-    let at = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
-    (0..len)
-        .map(|i| at(a, i).cmp(&at(b, i)))
-        .find(|o| o.is_ne())
-        .unwrap_or(Ordering::Equal)
 }
 
 #[cfg(test)]
@@ -185,26 +139,12 @@ mod tests {
         let dir = data.join(bundle);
         fs::create_dir_all(&dir).unwrap();
         if let Some(receipt) = receipt {
-            fs::write(dir.join(STORE_RECEIPT), receipt).unwrap();
+            fs::write(dir.join(lv2_dir::RECEIPT), receipt).unwrap();
         }
     }
 
     fn names<'a>(bundles: &[&'a Bundled]) -> Vec<&'a str> {
         bundles.iter().map(|b| b.bundle.as_str()).collect()
-    }
-
-    #[test]
-    fn versions() {
-        assert!(is_newer("0.4.0", "0.3.0"));
-        assert!(is_newer("0.10.0", "0.9.1"));
-        assert!(is_newer("v1.0", "0.99.99"));
-        assert!(is_newer("4.5.1", "4.5"));
-        assert!(!is_newer("4.5", "4.5.0"));
-        assert!(!is_newer("0.3.0", "0.3.0"));
-        assert!(!is_newer("0.2.0", "0.3.0"));
-        assert!(!is_newer("1.0.0-rc.1", "1.0.0"));
-        assert!(!is_newer("latest", "0.3.0"));
-        assert!(!is_newer("0.3.0", "latest"));
     }
 
     #[test]

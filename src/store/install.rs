@@ -10,11 +10,9 @@ use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use tracing::warn;
 
-use super::index::{valid_bundle, valid_relative, Artifact, Package};
+use super::index::{valid_relative, Artifact, Package};
 use crate::persist::{sync_dir, write_atomic};
-
-/// Receipt file in a bundle installed by the store
-pub const RECEIPT: &str = crate::plugins::bundled::STORE_RECEIPT;
+use crate::plugins::lv2_dir::{self, valid_bundle, RECEIPT};
 /// Upper bound of what one bundle may unpack to
 const MAX_BUNDLE_BYTES: u64 = 512 * 1024 * 1024;
 /// Upper bound of a decompressed .tar.xz, written to the disk whole
@@ -44,20 +42,13 @@ pub struct Installed {
     pub receipt: Option<Receipt>,
 }
 
-/// The bundles of `lv2_dir`, with their receipt when the store put them there
-pub fn installed(lv2_dir: &Path) -> Vec<Installed> {
-    let Ok(entries) = fs::read_dir(lv2_dir) else {
-        return Vec::new();
-    };
-    let mut found: Vec<Installed> = entries
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| {
-            let bundle = e.file_name().into_string().ok()?;
-            if !bundle.ends_with(".lv2") || bundle.starts_with('.') {
-                return None;
-            }
-            let receipt = fs::read(e.path().join(RECEIPT))
+/// The bundles of the LV2 folder `dir`, with their receipt when the store put
+/// them there
+pub fn installed(dir: &Path) -> Vec<Installed> {
+    lv2_dir::bundles(dir)
+        .into_iter()
+        .map(|bundle| {
+            let receipt = fs::read(dir.join(&bundle).join(RECEIPT))
                 .ok()
                 .and_then(|bytes| match serde_json::from_slice(&bytes) {
                     Ok(receipt) => Some(receipt),
@@ -66,11 +57,9 @@ pub fn installed(lv2_dir: &Path) -> Vec<Installed> {
                         None
                     }
                 });
-            Some(Installed { bundle, receipt })
+            Installed { bundle, receipt }
         })
-        .collect();
-    found.sort_by(|a, b| a.bundle.cmp(&b.bundle));
-    found
+        .collect()
 }
 
 /// Unpack `bundle` of `package` from `archive` (already checked against

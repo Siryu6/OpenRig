@@ -33,8 +33,9 @@
 # (/etc/pedalboard-release): /data/app/<version> holds its binary and the
 # plugins bundled with it, and the files current, next (installed) and
 # trying (being tried) in /data/app hold a version. It runs only on the
-# system it was installed on (same VERSION): after a system update, the system's /usr/bin/pedalboard runs, and the app
-# update is forgotten once the new system is kept.
+# system it was installed on (same VERSION): after a system update, the
+# system's /usr/bin/pedalboard runs, and the app update is forgotten once
+# the new system is kept.
 
 SLOTS=/usr/libexec/pedalboard/boot-slots
 DIR=/data/update

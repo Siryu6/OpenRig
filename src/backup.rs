@@ -27,6 +27,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
+use crate::plugins::lv2_dir;
 use crate::rigs::format::is_safe_relative_path;
 
 /// Version of the archive layout; newer ones are refused
@@ -294,26 +295,8 @@ fn needs(
 ) {
     let (mut store, mut local_plugins) = (Vec::new(), Vec::new());
     let lv2 = data_dir.join("lv2");
-    let mut bundles: Vec<String> = fs::read_dir(&lv2)
-        .map(|entries| {
-            entries
-                .flatten()
-                .filter(|e| e.path().is_dir())
-                .filter_map(|e| e.file_name().into_string().ok())
-                .filter(|b| b.ends_with(".lv2") && !b.starts_with('.'))
-                .collect()
-        })
-        .unwrap_or_default();
-    bundles.sort();
-    #[derive(Deserialize)]
-    struct Receipt {
-        package: String,
-        version: String,
-    }
-    for bundle in bundles {
-        let receipt = fs::read(lv2.join(&bundle).join(".openrig.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Receipt>(&b).ok());
+    for bundle in lv2_dir::bundles(&lv2) {
+        let receipt = lv2_dir::origin(&lv2.join(&bundle));
         match receipt {
             Some(r) => store.push(StorePlugin {
                 package: r.package,
