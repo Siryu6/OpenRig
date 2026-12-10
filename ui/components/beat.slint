@@ -1,8 +1,19 @@
 // Tempo and beat widgets shared by the looper and the metronome: the bar's
-// beat LEDs, the time signature label and the tap tempo key.
+// beat LEDs, the time signature label, the tempo stepper and the tap tempo
+// key.
 
 import { Theme } from "../theme.slint";
-import { FocusHighlight, Icon } from "controls.slint";
+import { FocusHighlight, Icon, Stepper } from "controls.slint";
+
+// The tempo range of every tempo control (touch, encoder, keys)
+export global Tempo {
+    out property <float> min-bpm: 40;
+    out property <float> max-bpm: 240;
+
+    pure public function clamp(bpm: float) -> float {
+        return max(self.min-bpm, min(self.max-bpm, bpm));
+    }
+}
 
 // Beats of the bar as LEDs: the first one (the downbeat) in the accent
 // colour, the current one lit
@@ -32,6 +43,23 @@ export global Meter {
     // counts eighth notes)
     pure public function signature(beats: int) -> string {
         return beats + (beats == 6 || beats == 9 || beats == 12 ? "/8" : "/4");
+    }
+}
+
+// Tempo stepper, one BPM a step; locked while a MIDI clock sets the tempo
+export component TempoStepper inherits Stepper {
+    in property <float> tempo: 120;
+    in property <bool> tempo-clock: false;
+    callback tempo-changed(float);
+
+    text: round(root.tempo) + " BPM" + (root.tempo-clock ? " · MIDI" : "");
+    can-decrement: !root.tempo-clock && root.tempo > Tempo.min-bpm;
+    can-increment: !root.tempo-clock && root.tempo < Tempo.max-bpm;
+    decrement => {
+        root.tempo-changed(round(root.tempo) - 1);
+    }
+    increment => {
+        root.tempo-changed(round(root.tempo) + 1);
     }
 }
 
