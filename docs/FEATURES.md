@@ -383,7 +383,7 @@ What OpenRig does, in more technical detail than the
   checked first, applied at the next start with one undo, and never touches
   passwords, accounts or Wi-Fi. The remote control downloads and uploads
   backups too. See [BACKUP.md](BACKUP.md).
-- **Tuner** down to 38 Hz (7- and 8-string drop tunings, bass; analysis only while the tuner page is open, optional mute) and
+- **Tuner** down to 38 Hz (7- and 8-string drop tunings, bass; the note shows within about 0.1 s of the pluck, even on a quiet input, and stays while the string rings out; analysis only while the tuner page is open, optional mute) and
   **looper** (record, overdub layers, undo, 30 s max) after the effects.
   On the tempo of the preset (tap tempo on the page too, MIDI clock) and a
   bar of 2 to 12 beats (6/8, 9/8 and 12/8 click in eighth notes), the
