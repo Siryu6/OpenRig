@@ -259,6 +259,7 @@ impl ChainSwitcher {
                 )
             })?;
 
+        let transport = Transport::new(sample_rate);
         let switcher = Self {
             active: EffectChain::empty(max_block),
             next: None,
@@ -276,8 +277,8 @@ impl ChainSwitcher {
             garbage_tx,
             rebuild_tx,
             log: CommandLog::new(),
-            transport: Transport::new(sample_rate),
-            period_start: Transport::new(sample_rate).position(),
+            period_start: transport.position(),
+            transport,
             spills: false,
             spill: None,
             leaving: None,
