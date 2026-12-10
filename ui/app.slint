@@ -31,6 +31,7 @@ import { ContextMenuOverlay } from "components/context_menu.slint";
 import { Button, Icon } from "components/controls.slint";
 import { ResourcePanel } from "components/resource_panel.slint";
 import { MetronomePanel } from "components/metronome.slint";
+import { Tempo } from "components/beat.slint";
 import { PowerDialog } from "components/power_dialog.slint";
 import { UpdateDialog } from "components/update_dialog.slint";
 import { NetMidiPrompt } from "components/netmidi_prompt.slint";
@@ -398,6 +399,7 @@ export component App inherits Window {
     // Metronome (top bar key, panel; see metronome_ui.rs)
     in-out property <bool> metronome-on: false;
     in-out property <int> metronome-beat: 0;          // beat of the bar, from 1; 0 silent
+    in-out property <int> metronome-clicks: 0;        // changes on every click
     in-out property <int> metronome-beats-per-bar: 4;
     in-out property <float> metronome-level: 0.5;
     private property <bool> show-metronome: false;
@@ -872,7 +874,7 @@ export component App inherits Window {
 
     function set-page-value(v: float) {
         if (root.current-view == View.live || (root.current-view == View.looper && root.page-focus == 9)) {
-            root.set-tempo(max(40, min(240, v)));
+            root.set-tempo(Tempo.clamp(v));
         } else if (root.current-view == View.looper && root.page-focus == 11) {
             root.set-looper-settings(v, root.looper-count-in, root.looper-quantize, root.looper-click, root.looper-click-level, root.looper-length-bars);
         } else if (root.current-view == View.looper && root.page-focus == 12) {
@@ -1321,20 +1323,6 @@ export component App inherits Window {
         root.show-metronome = false;
     }
 
-    // The metronome panel's control `what` turned by `d` detents
-    function metronome-step(what: int, d: int) {
-        if (what == 1) {
-            if (!root.tempo-clock) {
-                root.set-tempo(max(40, min(240, round(root.tempo) + d)));
-            }
-        } else if (what == 3) {
-            root.metronome-settings-changed(max(1, min(12, root.metronome-beats-per-bar + d)), root.metronome-level);
-        } else if (what == 4) {
-            root.metronome-settings-changed(root.metronome-beats-per-bar,
-                max(0, min(1, round(root.metronome-level * 10 + d) / 10)));
-        }
-    }
-
     changed arranging => {
         root.adjusting = false;
         root.arrange-stop = 0;
@@ -1421,6 +1409,7 @@ export component App inherits Window {
             menu-badge: root.update-pending;
             metronome-on: root.metronome-on;
             metronome-beat: root.metronome-beat;
+            metronome-clicks: root.metronome-clicks;
 
             resources-clicked => {
                 root.show-resources = true;
@@ -1850,7 +1839,7 @@ export component App inherits Window {
                 default-name: root.looper-default-name;
 
                 tempo-changed(bpm) => {
-                    root.set-tempo(max(40, min(240, bpm)));
+                    root.set-tempo(Tempo.clamp(bpm));
                 }
                 tap => {
                     root.tap-tempo();
@@ -2481,7 +2470,7 @@ export component App inherits Window {
         }
     }
 
-    MetronomePanel {
+    metronome-panel := MetronomePanel {
         show: root.show-metronome;
         on: root.metronome-on;
         beat: root.metronome-beat;
@@ -2532,7 +2521,7 @@ export component App inherits Window {
                     if (!Encoder.active) {
                         // Shows where the focus is
                     } else if (root.adjusting) {
-                        root.metronome-step(root.metronome-focus, d);
+                        metronome-panel.step(root.metronome-focus, d);
                     } else {
                         root.metronome-focus = max(0, min(4, root.metronome-focus + d));
                     }

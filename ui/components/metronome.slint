@@ -2,23 +2,23 @@
 // beats per bar, level), over any page.
 
 import { Theme } from "../theme.slint";
-import { Button, Card, FocusHighlight, Icon, Stepper, Toggle } from "controls.slint";
-import { BeatLeds, Meter, TapKey } from "beat.slint";
+import { Card, Icon, Stepper, Toggle } from "controls.slint";
+import { BeatLeds, Meter, TapKey, Tempo, TempoStepper } from "beat.slint";
 
 // Top bar key: the metronome icon, lit while it runs, with a LED that
 // flashes on each beat (amber on the first beat of the bar)
 export component MetronomeKey inherits Rectangle {
     in property <bool> on: false;
     in property <int> beat: 0;          // beat of the bar, from 1; 0 silent
+    in property <int> clicks: 0;        // changes on every click
     in property <bool> compact: false;
     callback clicked();
 
+    // On every click, also when the beat stays the same (one beat a bar)
     property <bool> flash: false;
-    changed beat => {
-        if (root.beat > 0) {
-            root.flash = true;
-            flash-timer.running = true;
-        }
+    changed clicks => {
+        root.flash = true;
+        flash-timer.running = true;
     }
     flash-timer := Timer {
         interval: 120ms;
@@ -91,6 +91,19 @@ export component MetronomePanel inherits Rectangle {
     callback set-tempo(float);
     callback tap();
 
+    // Control `what` turned by `d` steps: the steppers and the encoder
+    public function step(what: int, d: int) {
+        if (what == 1) {
+            if (!root.tempo-clock) {
+                root.set-tempo(Tempo.clamp(round(root.tempo) + d));
+            }
+        } else if (what == 3) {
+            root.settings-changed(max(1, min(12, root.beats-per-bar + d)), root.level);
+        } else if (what == 4) {
+            root.settings-changed(root.beats-per-bar, max(0, min(1, round(root.level * 10 + d) / 10)));
+        }
+    }
+
     width: 100%;
     height: 100%;
     visible: root.show;
@@ -152,18 +165,14 @@ export component MetronomePanel inherits Rectangle {
             // Tempo (the preset's, the tap tempo's, or the MIDI clock's)
             HorizontalLayout {
                 spacing: Theme.space-md;
-                Stepper {
+                TempoStepper {
                     horizontal-stretch: 1;
                     focused: root.focused == 1;
                     adjusting: root.adjusting && root.focused == 1;
-                    text: round(root.tempo) + " BPM" + (root.tempo-clock ? " · MIDI" : "");
-                    can-decrement: !root.tempo-clock && root.tempo > 40;
-                    can-increment: !root.tempo-clock && root.tempo < 240;
-                    decrement => {
-                        root.set-tempo(round(root.tempo) - 1);
-                    }
-                    increment => {
-                        root.set-tempo(round(root.tempo) + 1);
+                    tempo: root.tempo;
+                    tempo-clock: root.tempo-clock;
+                    tempo-changed(bpm) => {
+                        root.set-tempo(bpm);
                     }
                 }
                 TapKey {
@@ -185,10 +194,10 @@ export component MetronomePanel inherits Rectangle {
                     can-decrement: root.beats-per-bar > 1;
                     can-increment: root.beats-per-bar < 12;
                     decrement => {
-                        root.settings-changed(root.beats-per-bar - 1, root.level);
+                        root.step(3, -1);
                     }
                     increment => {
-                        root.settings-changed(root.beats-per-bar + 1, root.level);
+                        root.step(3, 1);
                     }
                 }
                 Stepper {
@@ -199,10 +208,10 @@ export component MetronomePanel inherits Rectangle {
                     can-decrement: root.level > 0;
                     can-increment: root.level < 1;
                     decrement => {
-                        root.settings-changed(root.beats-per-bar, max(0, round(root.level * 10 - 1) / 10));
+                        root.step(4, -1);
                     }
                     increment => {
-                        root.settings-changed(root.beats-per-bar, min(1, round(root.level * 10 + 1) / 10));
+                        root.step(4, 1);
                     }
                 }
             }

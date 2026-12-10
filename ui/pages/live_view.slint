@@ -2,6 +2,7 @@ import { Theme } from "../theme.slint";
 import { LiveTile, MenuItem } from "../types.slint";
 import { Button, Card, Display, EmptyState, FocusHighlight, Icon, Segmented } from "../components/controls.slint";
 import { TextDialog } from "../components/text_dialog.slint";
+import { Tempo } from "../components/beat.slint";
 
 export { LiveTile }
 
@@ -259,7 +260,7 @@ export component LiveView inherits Rectangle {
                             width: 44px;
                             icon: "minus";
                             variant: "ghost";
-                            enabled: root.tempo > 40;
+                            enabled: root.tempo > Tempo.min-bpm;
                             clicked => {
                                 root.tempo-changed(round(root.tempo) - 1);
                             }
@@ -306,7 +307,7 @@ export component LiveView inherits Rectangle {
                             width: 44px;
                             icon: "plus";
                             variant: "ghost";
-                            enabled: root.tempo < 240;
+                            enabled: root.tempo < Tempo.max-bpm;
                             clicked => {
                                 root.tempo-changed(round(root.tempo) + 1);
                             }

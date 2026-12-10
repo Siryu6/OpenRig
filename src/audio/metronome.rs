@@ -68,6 +68,9 @@ pub struct MetronomeControl {
     level: AtomicU32,
     /// Beat of the bar last clicked, from 1; 0 while silent
     beat: AtomicU8,
+    /// Periods with a click since the start (wrapping): a new click even
+    /// when the beat of the bar stays the same (one beat a bar)
+    clicks: AtomicU32,
 }
 
 impl Default for MetronomeControl {
@@ -77,6 +80,7 @@ impl Default for MetronomeControl {
             beats_per_bar: AtomicU8::new(0),
             level: AtomicU32::new(0),
             beat: AtomicU8::new(0),
+            clicks: AtomicU32::new(0),
         };
         control.set_settings(MetronomeSettings::default());
         control
@@ -111,6 +115,11 @@ impl MetronomeControl {
     /// a beat light
     pub fn beat(&self) -> u8 {
         self.beat.load(Ordering::Relaxed)
+    }
+
+    /// Changes on every click, for a beat light to flash
+    pub fn clicks(&self) -> u32 {
+        self.clicks.load(Ordering::Relaxed)
     }
 }
 
@@ -197,6 +206,7 @@ impl Metronome {
         self.play(left, right, from..frames);
         if let Some(beat) = beat_of_bar {
             self.control.beat.store(beat, Ordering::Relaxed);
+            self.control.clicks.fetch_add(1, Ordering::Relaxed);
         } else if !on {
             self.control.beat.store(0, Ordering::Relaxed);
         }
@@ -368,9 +378,12 @@ mod tests {
             beats_per_bar: 1,
             level: 0.5,
         });
-        // 148 480 to 244 736: beats 7 to 10
+        // 148 480 to 244 736: beats 7 to 10, each one seen by a beat light
+        let before = control.clicks();
         let found = clicks(&run(&mut metronome, &mut clock, 188, false));
         assert_eq!(found.len(), 4);
+        assert_eq!(control.clicks().wrapping_sub(before), 4);
+        assert_eq!(control.beat(), 1);
         assert!(found.windows(2).all(|w| (w[0].1 - w[1].1).abs() < 1e-3));
     }
 

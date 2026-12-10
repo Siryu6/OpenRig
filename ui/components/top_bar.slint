@@ -69,6 +69,7 @@ export component TopBar inherits Rectangle {
     in property <bool> menu-badge: false;       // dot on ⋮: an update to install
     in property <bool> metronome-on: false;
     in property <int> metronome-beat: 0;        // beat of the bar, from 1
+    in property <int> metronome-clicks: 0;      // changes on every click
 
     callback back-clicked();
     callback resources-clicked();
@@ -274,6 +275,7 @@ export component TopBar inherits Rectangle {
         MetronomeKey {
             on: root.metronome-on;
             beat: root.metronome-beat;
+            clicks: root.metronome-clicks;
             compact: root.compact;
             clicked => {
                 root.metronome-clicked();
