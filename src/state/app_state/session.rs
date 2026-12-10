@@ -110,12 +110,33 @@ impl AppState {
         Ok(())
     }
 
-    /// Restore the chain of the last session, if any
+    /// Restore the chain of the last session, if any. A session that cannot
+    /// be restored is renamed `session-unreadable-<time>.json`: the next
+    /// autosave would otherwise replace it with an empty chain, and the
+    /// user's last sound with it.
     pub fn restore_session(&self) -> Result<bool> {
         let path = self.session_path();
         if !path.exists() {
             return Ok(false);
         }
+        self.restore_session_from(&path)
+            .map(|()| true)
+            .map_err(|e| {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let kept = path.with_file_name(format!("session-unreadable-{secs}.json"));
+                match std::fs::rename(&path, &kept) {
+                    Ok(()) => e.context(format!("kept as {}", kept.display())),
+                    Err(rename) => {
+                        warn!(error = %rename, "Unreadable session not set aside");
+                        e
+                    }
+                }
+            })
+    }
+
+    fn restore_session_from(&self, path: &Path) -> Result<()> {
         let session: Session = serde_json::from_str(&std::fs::read_to_string(path)?)?;
         *self.live.locked() = session.live;
         self.send_spillover();
@@ -167,6 +188,6 @@ impl AppState {
             self.set_saved(self.chain_of(&preset));
         }
         self.autosave.locked().saved = self.changes.load(Ordering::Relaxed);
-        Ok(true)
+        Ok(())
     }
 }

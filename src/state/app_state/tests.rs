@@ -826,6 +826,28 @@ fn session_keeps_pan_stereo_and_split_colours() {
 }
 
 #[test]
+fn an_unreadable_session_is_set_aside() {
+    let (state, dir) = state();
+    let path = state.session_path();
+    std::fs::write(&path, "{\"chain\": 42}").unwrap();
+    assert!(state.restore_session().is_err());
+    // Not left for the next autosave to overwrite
+    assert!(!path.exists());
+    let kept: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("session-unreadable-"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join(&kept[0])).unwrap(),
+        "{\"chain\": 42}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn session_keeps_the_rig_author() {
     let (state, dir) = state();
     assert_eq!(state.rig_author(), "");
