@@ -7,14 +7,14 @@ use tracing::debug;
 use super::chain_switcher::ChainControl;
 use super::jack_client::{ActiveJack, JackClientBuilder};
 use super::routing::{PortMeter, Routing, RoutingControl};
-use super::{Looper, Tuner, TunerResult};
+use super::{Looper, Tuner, TunerDisplay};
 use crate::monitor::{DspMeter, LevelMeter};
 use crate::plugins::Lv2Host;
 
 /// Running audio engine (JACK client + chain builder)
 pub struct AudioEngine {
     jack: ActiveJack,
-    tuner_rx: Receiver<TunerResult>,
+    tuner_rx: Receiver<TunerDisplay>,
 }
 
 impl AudioEngine {
@@ -43,8 +43,8 @@ impl AudioEngine {
         self.jack.routing.clone()
     }
 
-    /// Receiver for tuner results
-    pub fn tuner_receiver(&self) -> Receiver<TunerResult> {
+    /// Receiver for what the tuner shows
+    pub fn tuner_receiver(&self) -> Receiver<TunerDisplay> {
         self.tuner_rx.clone()
     }
 

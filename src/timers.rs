@@ -2,12 +2,14 @@
 
 use super::status::{show_chain_error, STATUS_ACTION_SECONDS, STATUS_SECONDS};
 use super::*;
+use pedalboard::audio::TunerDisplay;
 
 /// UI refresh / polling period
 const POLL_MS: u64 = 50;
 
-/// The tuner shows the last note this long after the string dies out
-const TUNER_HOLD: Duration = Duration::from_millis(600);
+/// The tuner reports twenty times a second while it runs: nothing for this
+/// long (audio stopped) clears the note
+const TUNER_STALE: Duration = Duration::from_millis(500);
 
 /// Resource monitor refresh period
 const MONITOR_MS: u64 = 1000;
@@ -42,7 +44,7 @@ pub(super) fn start_poll_timer(
     let mut save_failed = false;
     let status_age = Rc::new(Cell::new(0.0f32));
     let last_status = Cell::new(0u32);
-    let last_pitch = Cell::new(std::time::Instant::now());
+    let last_reading = Cell::new(std::time::Instant::now());
     let tuner_shown = Cell::new(state.tuner.locked().is_active());
 
     let timer = slint::Timer::default();
@@ -77,16 +79,25 @@ pub(super) fn start_poll_timer(
                 state.tuner.locked().set_active(tuner_visible);
             }
             if let Some(rx) = &tuner_rx {
-                if let Some(result) = rx.try_iter().last() {
-                    last_pitch.set(std::time::Instant::now());
-                    app.set_tuner_frequency(result.frequency);
-                    app.set_tuner_note(result.note_name.into());
-                    app.set_tuner_octave(result.octave);
-                    app.set_tuner_cents(result.cents);
-                    app.set_tuner_is_tuned(result.is_tuned);
-                } else if last_pitch.get().elapsed() > TUNER_HOLD {
-                    // The string has died out: back to "Play a string"
-                    app.set_tuner_frequency(0.0);
+                // The tuner holds the note while the string rings out and
+                // says when it has died out: shown as it comes
+                match rx.try_iter().last() {
+                    Some(TunerDisplay::Note(result)) => {
+                        last_reading.set(std::time::Instant::now());
+                        app.set_tuner_frequency(result.frequency);
+                        app.set_tuner_note(result.note_name.into());
+                        app.set_tuner_octave(result.octave);
+                        app.set_tuner_cents(result.cents);
+                        app.set_tuner_is_tuned(result.is_tuned);
+                    }
+                    Some(TunerDisplay::Silent) => {
+                        last_reading.set(std::time::Instant::now());
+                        app.set_tuner_frequency(0.0);
+                    }
+                    None if last_reading.get().elapsed() > TUNER_STALE => {
+                        app.set_tuner_frequency(0.0);
+                    }
+                    None => {}
                 }
             }
 

@@ -13,7 +13,7 @@ use tracing::{info, warn};
 use super::chain_switcher::ChainControl;
 use super::latency::{LatencyReport, OutputSource};
 use super::routing::{OutputRouter, PortMeter, Routing, RoutingControl, MAX_PORTS, MAX_SENDS};
-use super::{ChainSwitcher, Looper, Tuner, TunerResult};
+use super::{ChainSwitcher, Looper, Tuner, TunerDisplay};
 use crate::monitor::{DspMeter, LevelMeter};
 use crate::plugins::chain::ChainIo;
 use crate::plugins::guard::silence_non_finite;
@@ -63,7 +63,7 @@ impl JackClientBuilder {
         host: Arc<Lv2Host>,
         tuner: Arc<Mutex<Tuner>>,
         looper: Arc<Mutex<Looper>>,
-        tuner_tx: Sender<TunerResult>,
+        tuner_tx: Sender<TunerDisplay>,
     ) -> Result<ActiveJack> {
         let (client, _status) = Client::new(&self.client_name, ClientOptions::NO_START_SERVER)
             .context("Failed to create JACK client")?;
@@ -427,7 +427,7 @@ pub struct PedalboardProcessor {
     router: OutputRouter,
     tuner: Arc<Mutex<Tuner>>,
     looper: Arc<Mutex<Looper>>,
-    tuner_tx: Sender<TunerResult>,
+    tuner_tx: Sender<TunerDisplay>,
     chain_switcher: ChainSwitcher,
     /// Pre-allocated left and right buffers (no allocation in the audio
     /// callback)
@@ -470,8 +470,8 @@ impl ProcessHandler for PedalboardProcessor {
         // Tuner (may mute the signal while tuning)
         let mut muted = false;
         if let Ok(mut tuner) = self.tuner.try_lock() {
-            if let Some(result) = tuner.process_with_mute(input, left) {
-                let _ = self.tuner_tx.try_send(result);
+            if let Some(display) = tuner.process_with_mute(input, left) {
+                let _ = self.tuner_tx.try_send(display);
             }
             muted = tuner.is_muted();
         } else {
