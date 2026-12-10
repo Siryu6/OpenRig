@@ -75,6 +75,10 @@ says to set `remote_password`.
 | `on` | Always: the Wi-Fi card is the hotspot, it joins no network then |
 | `off` | Never |
 
+While the hotspot is on, the card is an access point and NetworkManager does
+not scan. Joining a network from Settings → Wi-Fi takes the hotspot down
+first, waits up to 15 s for a scan that sees the network, then joins it.
+
 The network is `OpenRig-XXXX` (the end of the Wi-Fi card's address), WPA2
 (AES), its key the remote control password; the pedal is `10.42.0.1` and
 gives addresses to the devices that join (NetworkManager's shared mode with
