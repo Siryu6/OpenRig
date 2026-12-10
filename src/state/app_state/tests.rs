@@ -72,6 +72,24 @@ fn spillover_is_on_by_default_and_reaches_the_audio_engine() {
 }
 
 #[test]
+fn bottom_row_first_only_reorders_the_screen() {
+    // Sessions from before the setting keep switch 1 on the top row
+    let live: LiveSettings = serde_json::from_str("{}").unwrap();
+    assert!(!live.bottom_row_first);
+    let slots: Vec<usize> = (0..8).collect();
+    assert_eq!(live.on_screen(slots.clone()), slots);
+
+    let (state, _dir) = state();
+    state.set_bottom_row_first(true);
+    let live = state.live_settings();
+    assert!(live.bottom_row_first);
+    assert_eq!(live.on_screen(slots), vec![4, 5, 6, 7, 0, 1, 2, 3]);
+    // A single row has nothing to swap
+    assert_eq!(live.on_screen(vec![0, 1, 2]), vec![0, 1, 2]);
+    assert!(live.on_screen(Vec::<usize>::new()).is_empty());
+}
+
+#[test]
 fn audio_receives_specs_and_commands() {
     let (state, dir) = state();
     let (spec_tx, spec_rx) = crossbeam_channel::unbounded();

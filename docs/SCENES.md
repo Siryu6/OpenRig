@@ -160,6 +160,13 @@ rules behind it:
   tuner; pressing any switch then goes back to the previous page. Turning
   it off gives the switch back to the mode. Keys `1`–`8` follow the same
   rules (with the same hold on the tap switch), `t` taps the tempo.
+- **Switch rows**: the Live page shows switches 1–4 on the top row and
+  5–8 below, the Line 6 way. Controllers numbered from the player's side
+  (Behringer FCB1010 and many home-made boards) put 1–4 on the bottom row:
+  Settings → Hardware → **Switches 1–4 on screen** → *Bottom row* swaps the
+  two rows on the screen and on the web remote's Live view. Only the screen
+  changes: switch n is still footswitch n, key `n` and CC 48+n. Kept in the
+  session (`live.bottom_row_first`), off by default.
 
 ## Tempo
 

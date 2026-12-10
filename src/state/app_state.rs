@@ -176,6 +176,28 @@ pub struct LiveSettings {
     /// Changing preset lets the delays and reverbs of the last one ring out
     #[serde(default = "yes")]
     pub spillover: bool,
+    /// The Live page shows switches 1-4 on the bottom row and 5-8 on top,
+    /// for controllers numbered from the player's side (FCB1010 style).
+    /// Only the screen changes: switch numbers and MIDI stay the same
+    #[serde(default)]
+    pub bottom_row_first: bool,
+}
+
+impl LiveSettings {
+    /// Footswitch tiles (scenes, stomps, setlist slots) in the order the
+    /// screen shows them, rows of four from the top: the rows reversed
+    /// when switch 1 is on the bottom row
+    pub fn on_screen<T>(&self, items: Vec<T>) -> Vec<T> {
+        if !self.bottom_row_first {
+            return items;
+        }
+        let mut rows: Vec<Vec<T>> = Vec::new();
+        let mut items = items.into_iter().peekable();
+        while items.peek().is_some() {
+            rows.push(items.by_ref().take(4).collect());
+        }
+        rows.into_iter().rev().flatten().collect()
+    }
 }
 
 impl Default for LiveSettings {
@@ -185,6 +207,7 @@ impl Default for LiveSettings {
             tap_switch: true,
             scene_edits: SceneEdits::default(),
             spillover: true,
+            bottom_row_first: false,
         }
     }
 }
