@@ -30,6 +30,7 @@ import { TopBar } from "components/top_bar.slint";
 import { ContextMenuOverlay } from "components/context_menu.slint";
 import { Button, Icon } from "components/controls.slint";
 import { ResourcePanel } from "components/resource_panel.slint";
+import { MetronomePanel } from "components/metronome.slint";
 import { PowerDialog } from "components/power_dialog.slint";
 import { UpdateDialog } from "components/update_dialog.slint";
 import { NetMidiPrompt } from "components/netmidi_prompt.slint";
@@ -394,9 +395,19 @@ export component App inherits Window {
         temperature: -1, latency-ms: -1, effects-latency-ms: 0,
     };
     private property <bool> show-resources: false;
+    // Metronome (top bar key, panel; see metronome_ui.rs)
+    in-out property <bool> metronome-on: false;
+    in-out property <int> metronome-beat: 0;          // beat of the bar, from 1; 0 silent
+    in-out property <int> metronome-beats-per-bar: 4;
+    in-out property <float> metronome-level: 0.5;
+    private property <bool> show-metronome: false;
+    // Encoder focus in the panel: 0 on / off, 1 tempo, 2 tap, 3 bar, 4 level
+    private property <int> metronome-focus: 0;
+    callback metronome-toggled(bool);
+    callback metronome-settings-changed(int, float);
     // A dialog over the page (the page switcher aside): the encoder's turns
     // and presses do not reach the page under it, a long press closes it
-    private property <bool> dialog-open: root.show-context-menu || root.show-resources || root.power-dialog
+    private property <bool> dialog-open: root.show-context-menu || root.show-resources || root.show-metronome || root.power-dialog
         || root.update-dialog || root.netmidi-prompt-address != "";
 
     // Wi-Fi (Settings)
@@ -1291,7 +1302,37 @@ export component App inherits Window {
 
     function open-page(index: int) {
         root.pages-open = false;
-        root.current-view = root.page-views[index];
+        // After the pages: the metronome panel, over the page
+        if (index >= root.page-views.length) {
+            root.open-metronome();
+        } else {
+            root.current-view = root.page-views[index];
+        }
+    }
+
+    function open-metronome() {
+        root.metronome-focus = 0;
+        root.adjusting = false;
+        root.show-metronome = true;
+    }
+
+    function close-metronome() {
+        root.adjusting = false;
+        root.show-metronome = false;
+    }
+
+    // The metronome panel's control `what` turned by `d` detents
+    function metronome-step(what: int, d: int) {
+        if (what == 1) {
+            if (!root.tempo-clock) {
+                root.set-tempo(max(40, min(240, round(root.tempo) + d)));
+            }
+        } else if (what == 3) {
+            root.metronome-settings-changed(max(1, min(12, root.metronome-beats-per-bar + d)), root.metronome-level);
+        } else if (what == 4) {
+            root.metronome-settings-changed(root.metronome-beats-per-bar,
+                max(0, min(1, round(root.metronome-level * 10 + d) / 10)));
+        }
     }
 
     changed arranging => {
@@ -1378,9 +1419,14 @@ export component App inherits Window {
             audio-running: root.audio-running;
             resources: root.resources;
             menu-badge: root.update-pending;
+            metronome-on: root.metronome-on;
+            metronome-beat: root.metronome-beat;
 
             resources-clicked => {
                 root.show-resources = true;
+            }
+            metronome-clicked => {
+                root.open-metronome();
             }
             back-clicked => {
                 if (root.current-view == View.store && root.catalog-open >= 0) {
@@ -2332,7 +2378,7 @@ export component App inherits Window {
             }
         }
         Rectangle {
-            width: min(parent.width - 2 * Theme.space-lg, 6 * 112px + 7 * Theme.space-sm);
+            width: min(parent.width - 2 * Theme.space-lg, 7 * 112px + 8 * Theme.space-sm);
             height: 136px;
             border-radius: Theme.radius-lg;
             background: Theme.surface-raised;
@@ -2349,6 +2395,7 @@ export component App inherits Window {
                     { icon: "tuner", label: "Tuner" },
                     { icon: "looper", label: "Looper" },
                     { icon: "settings", label: "Settings" },
+                    { icon: "metronome", label: "Click" },
                 ]: Rectangle {
                     border-radius: Theme.radius-md;
                     background: i == root.pages-index ? Theme.accent.with-alpha(0.18) : transparent;
@@ -2434,6 +2481,33 @@ export component App inherits Window {
         }
     }
 
+    MetronomePanel {
+        show: root.show-metronome;
+        on: root.metronome-on;
+        beat: root.metronome-beat;
+        beats-per-bar: root.metronome-beats-per-bar;
+        level: root.metronome-level;
+        tempo: root.tempo;
+        tempo-clock: root.tempo-clock;
+        focused: Encoder.active ? root.metronome-focus : -1;
+        adjusting: root.adjusting;
+        close => {
+            root.close-metronome();
+        }
+        toggled(on) => {
+            root.metronome-toggled(on);
+        }
+        settings-changed(beats, level) => {
+            root.metronome-settings-changed(beats, level);
+        }
+        set-tempo(bpm) => {
+            root.set-tempo(bpm);
+        }
+        tap => {
+            root.tap-tempo();
+        }
+    }
+
     // Keyboard shortcuts simulating the rotary encoder
     keys := FocusScope {
         width: 0px;
@@ -2452,7 +2526,16 @@ export component App inherits Window {
                     || event.text == Key.UpArrow || event.text == Key.DownArrow) {
                 let d = event.text == Key.LeftArrow || event.text == Key.UpArrow ? -1 : 1;
                 if (root.pages-open) {
-                    root.pages-index = max(0, min(root.page-views.length - 1, root.pages-index + d));
+                    // The pages, then the metronome
+                    root.pages-index = max(0, min(root.page-views.length, root.pages-index + d));
+                } else if (root.show-metronome) {
+                    if (!Encoder.active) {
+                        // Shows where the focus is
+                    } else if (root.adjusting) {
+                        root.metronome-step(root.metronome-focus, d);
+                    } else {
+                        root.metronome-focus = max(0, min(4, root.metronome-focus + d));
+                    }
                 } else if (root.dialog-open) {
                     // Not behind it
                 } else if (root.focus-hidden) {
@@ -2509,6 +2592,16 @@ export component App inherits Window {
             if (event.text == Key.Return) {
                 if (root.pages-open) {
                     root.open-page(root.pages-index);
+                } else if (root.show-metronome) {
+                    if (!Encoder.active) {
+                        // Shows the focus before acting on it
+                    } else if (root.metronome-focus == 0) {
+                        root.metronome-toggled(!root.metronome-on);
+                    } else if (root.metronome-focus == 2) {
+                        root.tap-tempo();
+                    } else {
+                        root.adjusting = !root.adjusting;
+                    }
                 } else if (root.dialog-open) {
                     // Not behind it
                 } else if (root.focus-hidden) {
@@ -2584,6 +2677,11 @@ export component App inherits Window {
                 root.tap-tempo();
                 return accept;
             }
+            // The metronome on / off
+            if (event.text == "m") {
+                root.metronome-toggled(!root.metronome-on);
+                return accept;
+            }
             // External encoders 1-6 on the knob strip, from a computer
             // keyboard: a s d f g h turn right (shifted: left), z x c v b n
             // press (shifted: long press)
@@ -2605,6 +2703,12 @@ export component App inherits Window {
             if (event.text == Key.Escape) {
                 if (root.pages-open) {
                     root.pages-open = false;
+                } else if (root.show-metronome) {
+                    if (root.adjusting) {
+                        root.adjusting = false;
+                    } else {
+                        root.close-metronome();
+                    }
                 } else if (root.show-resources) {
                     root.show-resources = false;
                 } else if (root.show-context-menu) {

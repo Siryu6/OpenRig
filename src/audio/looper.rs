@@ -18,20 +18,18 @@
 //! down, like the half speed of hardware loopers), and keeps a small peak
 //! overview of itself for the waveform display, updated as it plays.
 
-use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
 
 pub use super::looper_monitor::LooperMonitor;
 use crate::sync::MutexExt;
 
-mod click;
 mod controls;
 mod snapshot;
 #[cfg(test)]
 mod tests;
 mod timing;
 
-use click::Click;
+use super::click::Click;
 pub use snapshot::{LoopAudio, SnapshotError};
 use timing::longest_length;
 pub use timing::{beat_samples, fitting_bars, quantized_length};
@@ -441,8 +439,7 @@ impl Looper {
     }
 
     fn click(&mut self, accent: bool) {
-        self.click
-            .trigger(self.sample_rate, accent, self.settings.click_level);
+        self.click.trigger(accent, self.settings.click_level);
     }
 
     /// State changes due at the next frame: the clicks of the count-in, its
@@ -480,6 +477,19 @@ impl Looper {
                     self.click(beat.is_multiple_of(self.beats_per_bar()));
                 }
             }
+        }
+    }
+
+    /// The looper clicks the beats itself now (its count-in, or its
+    /// metronome over the loop): the global metronome steps aside, the loop
+    /// keeps its own grid
+    pub fn clicking(&self) -> bool {
+        match self.state {
+            LooperState::CountIn => true,
+            LooperState::Recording | LooperState::Playing | LooperState::Overdubbing => {
+                self.settings.click
+            }
+            LooperState::Stopped => false,
         }
     }
 

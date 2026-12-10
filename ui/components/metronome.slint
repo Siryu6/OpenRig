@@ -1,0 +1,218 @@
+// Metronome: its key in the top bar and its panel (on / off, tempo, tap,
+// beats per bar, level), over any page.
+
+import { Theme } from "../theme.slint";
+import { Button, Card, FocusHighlight, Icon, Stepper, Toggle } from "controls.slint";
+import { BeatLeds, Meter, TapKey } from "beat.slint";
+
+// Top bar key: the metronome icon, lit while it runs, with a LED that
+// flashes on each beat (amber on the first beat of the bar)
+export component MetronomeKey inherits Rectangle {
+    in property <bool> on: false;
+    in property <int> beat: 0;          // beat of the bar, from 1; 0 silent
+    in property <bool> compact: false;
+    callback clicked();
+
+    property <bool> flash: false;
+    changed beat => {
+        if (root.beat > 0) {
+            root.flash = true;
+            flash-timer.running = true;
+        }
+    }
+    flash-timer := Timer {
+        interval: 120ms;
+        running: false;
+        triggered => {
+            root.flash = false;
+            self.running = false;
+        }
+    }
+
+    width: root.compact ? 52px : 64px;
+    border-radius: Theme.radius-md;
+    background: ta.pressed ? Theme.surface-hover : transparent;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                name: "metronome";
+                size: 20px;
+                color: root.on ? Theme.accent : Theme.text-secondary;
+            }
+        }
+        if !root.compact: Text {
+            text: "CLICK";
+            color: root.on ? Theme.text-primary : Theme.text-secondary;
+            font-size: 10px;
+            font-weight: Theme.weight-bold;
+            letter-spacing: 0.8px;
+            horizontal-alignment: center;
+        }
+    }
+
+    // Beat LED
+    Rectangle {
+        x: parent.width / 2 + 9px;
+        y: 6px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: !root.on ? Theme.led-off
+            : root.flash ? (root.beat == 1 ? Theme.accent : Theme.text-primary)
+            : Theme.accent.with-alpha(0.35);
+    }
+
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The panel. Encoder: `focused` is the control with the focus (-1 none): 0
+// on / off, 1 tempo, 2 tap, 3 beats per bar, 4 level.
+export component MetronomePanel inherits Rectangle {
+    in property <bool> show: false;
+    in property <bool> on: false;
+    in property <int> beat: 0;
+    in property <int> beats-per-bar: 4;
+    in property <float> level: 0.5;
+    in property <float> tempo: 120;
+    in property <bool> tempo-clock: false;  // a MIDI clock sets the tempo
+    in property <int> focused: -1;
+    in property <bool> adjusting: false;
+    callback close();
+    callback toggled(bool);
+    callback settings-changed(int, float);
+    callback set-tempo(float);
+    callback tap();
+
+    width: 100%;
+    height: 100%;
+    visible: root.show;
+    background: Theme.scrim;
+
+    // Taps outside the card close the panel
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+    }
+
+    Card {
+        width: min(parent.width - 32px, 460px);
+        height: self.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        // Swallows taps on the card
+        TouchArea { }
+
+        VerticalLayout {
+            padding: Theme.space-lg;
+            spacing: Theme.space-md;
+
+            // Title, on / off
+            HorizontalLayout {
+                spacing: Theme.space-md;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        name: "metronome";
+                        color: Theme.accent;
+                    }
+                }
+                Text {
+                    text: "Metronome";
+                    color: Theme.text-primary;
+                    font-size: Theme.font-title;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                BeatLeds {
+                    beats: root.beats-per-bar;
+                    beat: root.on ? root.beat : 0;
+                    tone: Theme.accent;
+                    size: root.beats-per-bar > 8 ? 8px : 10px;
+                }
+                Toggle {
+                    checked: root.on;
+                    focused: root.focused == 0;
+                    toggled(on) => {
+                        root.toggled(on);
+                    }
+                }
+            }
+
+            // Tempo (the preset's, the tap tempo's, or the MIDI clock's)
+            HorizontalLayout {
+                spacing: Theme.space-md;
+                Stepper {
+                    horizontal-stretch: 1;
+                    focused: root.focused == 1;
+                    adjusting: root.adjusting && root.focused == 1;
+                    text: round(root.tempo) + " BPM" + (root.tempo-clock ? " · MIDI" : "");
+                    can-decrement: !root.tempo-clock && root.tempo > 40;
+                    can-increment: !root.tempo-clock && root.tempo < 240;
+                    decrement => {
+                        root.set-tempo(round(root.tempo) - 1);
+                    }
+                    increment => {
+                        root.set-tempo(round(root.tempo) + 1);
+                    }
+                }
+                TapKey {
+                    focused: root.focused == 2;
+                    tap => {
+                        root.tap();
+                    }
+                }
+            }
+
+            // Bar and level
+            HorizontalLayout {
+                spacing: Theme.space-md;
+                Stepper {
+                    horizontal-stretch: 1;
+                    focused: root.focused == 3;
+                    adjusting: root.adjusting && root.focused == 3;
+                    text: root.beats-per-bar == 1 ? "No accent" : Meter.signature(root.beats-per-bar);
+                    can-decrement: root.beats-per-bar > 1;
+                    can-increment: root.beats-per-bar < 12;
+                    decrement => {
+                        root.settings-changed(root.beats-per-bar - 1, root.level);
+                    }
+                    increment => {
+                        root.settings-changed(root.beats-per-bar + 1, root.level);
+                    }
+                }
+                Stepper {
+                    horizontal-stretch: 1;
+                    focused: root.focused == 4;
+                    adjusting: root.adjusting && root.focused == 4;
+                    text: "Level " + round(root.level * 100) + "%";
+                    can-decrement: root.level > 0;
+                    can-increment: root.level < 1;
+                    decrement => {
+                        root.settings-changed(root.beats-per-bar, max(0, round(root.level * 10 - 1) / 10));
+                    }
+                    increment => {
+                        root.settings-changed(root.beats-per-bar, min(1, round(root.level * 10 + 1) / 10));
+                    }
+                }
+            }
+
+            Text {
+                text: "Follows the tempo of the preset, the tap tempo and the MIDI clock. Heard on the main outputs, never recorded in a loop; the looper's own click takes over while it plays. MIDI CC 70 or the M key switch it on and off.";
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

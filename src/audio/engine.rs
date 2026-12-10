@@ -7,7 +7,7 @@ use tracing::debug;
 use super::chain_switcher::ChainControl;
 use super::jack_client::{ActiveJack, JackClientBuilder};
 use super::routing::{PortMeter, Routing, RoutingControl};
-use super::{Looper, Tuner, TunerDisplay};
+use super::{Looper, MetronomeControl, Tuner, TunerDisplay};
 use crate::monitor::{DspMeter, LevelMeter};
 use crate::plugins::Lv2Host;
 
@@ -23,12 +23,13 @@ impl AudioEngine {
         host: Arc<Lv2Host>,
         tuner: Arc<Mutex<Tuner>>,
         looper: Arc<Mutex<Looper>>,
+        metronome: Arc<MetronomeControl>,
     ) -> Result<Self> {
         debug!("Starting the audio engine");
         let (tuner_tx, tuner_rx) = bounded(16);
         let routing = Routing::load(&crate::state::data_dir());
         let jack = JackClientBuilder::new("pedalboard")
-            .activate(&routing, host, tuner, looper, tuner_tx)?;
+            .activate(&routing, host, tuner, looper, metronome, tuner_tx)?;
         Ok(Self { jack, tuner_rx })
     }
 

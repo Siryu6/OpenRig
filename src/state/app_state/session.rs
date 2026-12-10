@@ -36,6 +36,9 @@ struct Session {
     /// Count-in and bar quantization of the looper
     #[serde(default)]
     looper: LooperSettings,
+    /// Beats per bar and level of the metronome (not whether it is on)
+    #[serde(default)]
+    metronome: crate::audio::MetronomeSettings,
     /// Author of exported rigs
     #[serde(default, skip_serializing_if = "String::is_empty")]
     rig_author: String,
@@ -74,6 +77,7 @@ impl AppState {
             interface_input_level: self.interface_input_level(),
             legacy_interface_input_dbu: None,
             looper: self.looper_settings(),
+            metronome: self.metronome_settings(),
             rig_author: self.rig_author(),
         };
         std::fs::create_dir_all(&self.data_dir)?;
@@ -150,6 +154,7 @@ impl AppState {
             .filter(|&dbu| dbu != crate::plugins::interface_level::DEFAULT));
         self.store_interface_input_level(level);
         self.looper.locked().set_settings(session.looper);
+        self.metronome.set_settings(session.metronome);
         *self.rig_author.locked() = session.rig_author;
         let mut midi = session.midi;
         if midi.channel > 16 {

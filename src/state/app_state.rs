@@ -81,6 +81,8 @@ pub struct AppState {
     pub looper: Arc<Mutex<Looper>>,
     /// What the looper shows, read without its lock (see [`LooperMonitor`])
     pub looper_monitor: Arc<crate::audio::LooperMonitor>,
+    /// The metronome, set without a lock (see [`MetronomeControl`])
+    pub metronome: Arc<crate::audio::MetronomeControl>,
     pub preset_manager: Arc<Mutex<PresetManager>>,
     pub setlist_manager: Arc<Mutex<SetlistManager>>,
     audio: Mutex<AudioLink>,
@@ -245,6 +247,7 @@ impl AppState {
             tuner: Arc::new(Mutex::new(Tuner::new(48000.0))),
             looper: Arc::new(Mutex::new(looper)),
             looper_monitor,
+            metronome: Arc::default(),
             preset_manager: Arc::new(Mutex::new(PresetManager::new(data_dir.join("presets"))?)),
             setlist_manager: Arc::new(Mutex::new(SetlistManager::new(data_dir.join("scenes"))?)),
             audio: Mutex::new(AudioLink::default()),

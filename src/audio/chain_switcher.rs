@@ -34,7 +34,7 @@ use tracing::{debug, error, info, warn};
 
 use super::dsp_pool;
 use super::latency::EffectsLatency;
-use super::transport::Transport;
+use super::transport::{Position, Transport};
 use crate::midi::RawMidi;
 use crate::plugins::chain::{ChainCommand, ChainIo, ChainSpec, EffectChain};
 use crate::plugins::instance::TAIL_LIMIT_SECONDS;
@@ -207,6 +207,8 @@ pub struct ChainSwitcher {
     log: CommandLog,
     /// The musical clock: it keeps running across chain switches
     transport: Transport,
+    /// Where the clock was at the start of the last period processed
+    period_start: Position,
     /// The switch in progress lets the old chain spill over: its input
     /// fades out, not its output
     spills: bool,
@@ -275,6 +277,7 @@ impl ChainSwitcher {
             rebuild_tx,
             log: CommandLog::new(),
             transport: Transport::new(sample_rate),
+            period_start: Transport::new(sample_rate).position(),
             spills: false,
             spill: None,
             leaving: None,
@@ -388,6 +391,12 @@ impl ChainSwitcher {
         });
     }
 
+    /// Where the musical clock was at the start of the last period
+    /// processed, the tempo and taps sent before it applied
+    pub fn period_start(&self) -> Position {
+        self.period_start
+    }
+
     /// `process_io` without inputs or sends
     #[cfg(test)]
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) -> bool {
@@ -401,7 +410,8 @@ impl ChainSwitcher {
     /// chain's own.
     pub fn process_io(&mut self, left: &mut [f32], right: &mut [f32], io: &mut ChainIo) -> bool {
         self.poll();
-        io.set_start(Some(self.transport.position()));
+        self.period_start = self.transport.position();
+        io.set_start(Some(self.period_start));
         self.transport.advance(left.len());
         let max_block = self.max_block;
         let mut switching = false;
