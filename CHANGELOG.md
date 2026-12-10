@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0](https://github.com/Siryu6/OpenRig/compare/v0.29.0...v0.30.0) - 2026-12-10
+
+### Added
+
+- *(utils)* add a metronome that runs on any page, independent of the looper ([#383](https://github.com/Siryu6/OpenRig/pull/383))
+- *(live)* show footswitches 1-4 on the bottom row as an option ([#380](https://github.com/Siryu6/OpenRig/pull/380))
+
+### Fixed
+
+- *(metronome)* flash the top bar light on every click, and clean up the v0.30 batch ([#384](https://github.com/Siryu6/OpenRig/pull/384))
+- *(tuner)* show a quiet pluck at once and hold the note while it rings ([#382](https://github.com/Siryu6/OpenRig/pull/382))
+- *(session)* keep a session that cannot be restored instead of overwriting it ([#381](https://github.com/Siryu6/OpenRig/pull/381))
+- *(wifi)* join a network while the remote control's hotspot is on ([#379](https://github.com/Siryu6/OpenRig/pull/379))
+- *(store)* delete old store copies of built-in plugins once no update is on trial ([#369](https://github.com/Siryu6/OpenRig/pull/369))
+- *(ci)* reuse the cached system build instead of rebuilding the whole os ([#367](https://github.com/Siryu6/OpenRig/pull/367))
+
 ## [0.29.0](https://github.com/Siryu6/OpenRig/compare/v0.28.0...v0.29.0) - 2026-12-08
 
 ### Added
