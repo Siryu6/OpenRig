@@ -121,18 +121,7 @@ impl Wifi {
     /// Networks in range, the current one first, then by signal. A rescan
     /// takes a few seconds; without it NetworkManager answers from its cache.
     pub fn networks(&self, rescan: bool) -> Result<Vec<Network>> {
-        let list = nmcli(&[
-            "-t",
-            "-f",
-            "IN-USE,SSID,SIGNAL,SECURITY",
-            "device",
-            "wifi",
-            "list",
-            "ifname",
-            &self.device,
-            "--rescan",
-            if rescan { "yes" } else { "no" },
-        ])?;
+        let list = self.scan("IN-USE,SSID,SIGNAL,SECURITY", rescan)?;
         let saved = nmcli(&["-t", "-f", "NAME,TYPE", "connection", "show"])?;
         Ok(parse_networks(&list, &saved_wifi(&saved)))
     }
@@ -171,19 +160,7 @@ impl Wifi {
             Err(e) => {
                 // What the network asks for: a WPA3-only network refused
                 // by a supplicant without SAE also reads "Secrets were required"
-                let list = nmcli(&[
-                    "-t",
-                    "-f",
-                    "SSID,SECURITY",
-                    "device",
-                    "wifi",
-                    "list",
-                    "ifname",
-                    &self.device,
-                    "--rescan",
-                    "no",
-                ])
-                .unwrap_or_default();
+                let list = self.scan("SSID,SECURITY", false).unwrap_or_default();
                 warn!(
                     ssid = %ssid,
                     security = %security_of(&list, ssid).join(" / "),
@@ -217,31 +194,38 @@ impl Wifi {
             }
             None => false,
         };
-        let sees = |rescan: &str| {
-            nmcli(&[
-                "-t",
-                "-f",
-                "SSID",
-                "device",
-                "wifi",
-                "list",
-                "ifname",
-                &self.device,
-                "--rescan",
-                rescan,
-            ])
-            .is_ok_and(|list| lists_ssid(&list, ssid))
+        let sees = |rescan| {
+            self.scan("SSID", rescan)
+                .is_ok_and(|list| lists_ssid(&list, ssid))
         };
-        if !released && sees("no") {
+        if !released && sees(false) {
             return Ok(());
         }
         let deadline = Instant::now() + SCAN_WAIT;
         // Right after the access point goes down, or right after another
         // scan, NetworkManager may refuse to scan for a moment
-        while !sees("yes") && Instant::now() < deadline {
+        while !sees(true) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_secs(2));
         }
         Ok(())
+    }
+
+    /// The networks of the card's scan list (`nmcli -t device wifi list`),
+    /// with the terse `fields`. A rescan takes a few seconds; without it
+    /// NetworkManager answers from its cache.
+    fn scan(&self, fields: &str, rescan: bool) -> Result<String> {
+        nmcli(&[
+            "-t",
+            "-f",
+            fields,
+            "device",
+            "wifi",
+            "list",
+            "ifname",
+            &self.device,
+            "--rescan",
+            if rescan { "yes" } else { "no" },
+        ])
     }
 
     /// The connection holding the card as an access point, if any
