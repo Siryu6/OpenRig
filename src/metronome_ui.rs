@@ -50,4 +50,9 @@ pub fn poll(app: &App, state: &AppState) {
     if app.get_metronome_beat() != beat {
         app.set_metronome_beat(beat);
     }
+    // Wraps; only its changes matter
+    let clicks = state.metronome.clicks() as i32;
+    if app.get_metronome_clicks() != clicks {
+        app.set_metronome_clicks(clicks);
+    }
 }

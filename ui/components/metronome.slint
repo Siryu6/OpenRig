@@ -10,15 +10,15 @@ import { BeatLeds, Meter, TapKey, Tempo, TempoStepper } from "beat.slint";
 export component MetronomeKey inherits Rectangle {
     in property <bool> on: false;
     in property <int> beat: 0;          // beat of the bar, from 1; 0 silent
+    in property <int> clicks: 0;        // changes on every click
     in property <bool> compact: false;
     callback clicked();
 
+    // On every click, also when the beat stays the same (one beat a bar)
     property <bool> flash: false;
-    changed beat => {
-        if (root.beat > 0) {
-            root.flash = true;
-            flash-timer.running = true;
-        }
+    changed clicks => {
+        root.flash = true;
+        flash-timer.running = true;
     }
     flash-timer := Timer {
         interval: 120ms;
