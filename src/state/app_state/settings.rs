@@ -56,6 +56,26 @@ impl AppState {
         self.mark_dirty();
     }
 
+    // === Metronome ===
+
+    pub fn metronome_on(&self) -> bool {
+        self.metronome.is_on()
+    }
+
+    /// Start or stop the metronome (not kept: it is off at every start)
+    pub fn set_metronome_on(&self, on: bool) {
+        self.metronome.set_on(on);
+    }
+
+    pub fn metronome_settings(&self) -> crate::audio::MetronomeSettings {
+        self.metronome.settings()
+    }
+
+    pub fn set_metronome_settings(&self, settings: crate::audio::MetronomeSettings) {
+        self.metronome.set_settings(settings);
+        self.mark_dirty();
+    }
+
     // === Footswitches ===
 
     pub fn live_settings(&self) -> LiveSettings {

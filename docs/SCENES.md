@@ -198,6 +198,30 @@ across preset and scene changes.
 - A MIDI Start, with **Follow MIDI clock** on, puts the position back on
   the first beat of a bar.
 
+### Metronome
+
+The metronome clicks on that position, so it is always in time with the
+tempo-synced blocks: tap tempo, the preset's tempo and the MIDI clock move
+it, a tap lands the click on the foot, a MIDI Start makes the next click
+the first beat of a bar. It is independent of the looper and runs on any
+page.
+
+- **On / off**: the metronome key in the top bar opens its panel (also
+  "Click" in the page switcher, for the encoder); the `m` key and MIDI
+  CC70 (0–63 off, 64–127 on) switch it directly. It is always off when
+  the app starts.
+- **Panel**: on / off with the beat lights, the tempo (− / + and TAP), the
+  beats per bar (1 to 12; the first is higher and louder, 1 means no
+  accent) and the level. Beats per bar and level are kept with the session.
+- **Sound**: the same short click as the looper's (a decaying sine, 1 kHz,
+  1.6 kHz on the first beat), rendered once when the audio starts and played
+  from the exact sample of each beat. It is added to the main mix after the
+  looper, before the outputs' EQ and limiter: heard, never recorded in a
+  loop. While the looper clicks its own count-in or metronome, the
+  metronome stays quiet: the loop keeps its own bar grid.
+- The top bar key lights while the metronome runs; its LED flashes on each
+  beat, amber on the first beat of the bar.
+
 ## Tails (spillover)
 
 Delay and reverb blocks keep ringing when they are bypassed: their input is

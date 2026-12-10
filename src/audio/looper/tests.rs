@@ -909,3 +909,30 @@ fn a_loop_longer_than_the_buffer_is_refused() {
     assert_eq!(l.loop_bars(), 15);
     assert_eq!(l.beats_per_bar(), 4);
 }
+
+#[test]
+fn the_global_metronome_steps_aside_only_while_the_looper_clicks() {
+    let mut looper = clicking(LooperSettings {
+        count_in: true,
+        ..LooperSettings::default()
+    });
+    assert!(!looper.clicking());
+    // The count-in always clicks
+    looper.record();
+    assert_eq!(looper.state(), LooperState::CountIn);
+    assert!(looper.clicking());
+    // Recording without its metronome: the global one plays
+    feed(&mut looper, std::iter::repeat_n(0.0, 96001));
+    assert_eq!(looper.state(), LooperState::Recording);
+    assert!(!looper.clicking());
+    // With it, the looper clicks
+    looper.set_settings(LooperSettings {
+        click: true,
+        ..looper.settings()
+    });
+    assert!(looper.clicking());
+    looper.stop();
+    feed(&mut looper, std::iter::repeat_n(0.0, 96000));
+    assert_eq!(looper.state(), LooperState::Stopped);
+    assert!(!looper.clicking());
+}

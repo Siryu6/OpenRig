@@ -28,7 +28,8 @@ In the JACK callback, for each period:
    replaces it); a **Send** block adds the signal at its place to one of 4
    **send buses**, while the signal carries on. Both are mono or stereo like
    the path at that point.
-3. The **looper** plays and records on the main mix only.
+3. The **looper** plays and records on the main mix only. The
+   **metronome** clicks on the main mix after it (never recorded).
 4. The **output router** fills each output from the main mix, a send bus
    or an input passed straight through, with level, balance, mute, solo and
    polarity. Every change is ramped over 10 ms; a change of source fades the

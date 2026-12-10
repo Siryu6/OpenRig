@@ -44,7 +44,7 @@ real time with JACK, and updates itself without risking the board.
 - **[TONE3000](https://docs.openrig.eu/using/tone3000/)**: link your account and download
   captures right on the pedalboard, with credits and licenses kept.
 - **[Live](https://docs.openrig.eu/using/live/)**: 8 scenes per preset, setlists, stomp mode,
-  tap tempo, [tuner and looper](https://docs.openrig.eu/using/tuner-looper/).
+  tap tempo, a metronome, [tuner and looper](https://docs.openrig.eu/using/tuner-looper/).
 - **[Inputs and outputs](https://docs.openrig.eu/setup/routing/)**: every input and output of
   the interface, with Send and Return blocks anywhere in the rack: a dry signal for reamping, a
   bass DI, a separate monitor mix.
@@ -258,13 +258,15 @@ src/
 ├── hardware.rs          What is wired (footswitch / encoder GPIOs, I2C boards): hardware.json, environment defaults
 ├── i2c_encoders.rs      I2C encoder boards (seesaw, M5Stack 8Encoder, 8Angle pots): protocol, events, LEDs, a simulated bus
 ├── audio/
-│   ├── jack_client.rs   JACK callback: tuner → effects → looper
+│   ├── jack_client.rs   JACK callback: tuner → effects → looper → metronome
 │   ├── chain_switcher.rs  Builder thread, crossfade, live commands
 │   ├── dsp_pool.rs      DSP worker threads: the chain on several cores
 │   ├── engine.rs        Audio engine handle
 │   ├── split_chain.rs   ChainNode / SplitType (chain description)
 │   ├── tuner.rs
-│   ├── looper.rs        Looper (looper/: controls, click, timing, snapshots)
+│   ├── looper.rs        Looper (looper/: controls, timing, snapshots)
+│   ├── metronome.rs     Metronome on the transport's beats
+│   ├── click.rs         Click sound of the metronome and the looper
 ├── plugins/
 │   ├── lv2_host.rs      lilv discovery (rescanned live) and instantiation
 │   ├── bundled.rs       LV2 plugins shipped with the app (OpenRig FX on the image)
@@ -308,7 +310,7 @@ Three threads share the chain:
   hands the finished chain to the audio thread, with the live commands
   received meanwhile replayed on it.
 - **JACK callback**: tuner → effects (with their returns and sends) →
-  looper → output router, with preallocated buffers,
+  looper → metronome → output router, with preallocated buffers,
   `try_lock` only, and atomics for the DSP meter. A new chain is crossfaded in;
   the old one is dropped off the audio thread.
 

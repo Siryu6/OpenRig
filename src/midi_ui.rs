@@ -311,6 +311,7 @@ fn on_message(app: &App, state: &AppState, message: MidiMessage) {
         }
         MidiAction::Tap => live_ui::tap(app, state),
         MidiAction::Tuner => live_ui::toggle_tuner(app),
+        MidiAction::Metronome(on) => crate::metronome_ui::set_on(app, state, on),
         MidiAction::Scene(slot) => live_ui::select_scene(app, state, slot),
         MidiAction::SceneStep(step) => live_ui::step_scene(app, state, step),
         MidiAction::Mode(mode) => live_ui::set_mode(app, state, mode),

@@ -31,6 +31,7 @@ mod level_history;
 mod live_ui;
 mod looper_ui;
 mod menu_ui;
+mod metronome_ui;
 #[cfg(feature = "midi")]
 mod midi_io;
 mod midi_ui;
@@ -536,6 +537,7 @@ fn main() -> Result<()> {
         state.lv2_host.clone(),
         state.tuner.clone(),
         state.looper.clone(),
+        state.metronome.clone(),
     ) {
         Ok(engine) => {
             info!(
@@ -590,6 +592,7 @@ fn main() -> Result<()> {
     catalog_ui::setup(&app, &state);
     live_ui::setup(&app, &state);
     looper_ui::setup(&app, &state);
+    metronome_ui::setup(&app, &state);
     rigs_ui::setup(&app, &state);
     #[cfg(feature = "rigs-online")]
     rigs_online_ui::setup(&app, &state);

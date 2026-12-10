@@ -13,7 +13,7 @@ use tracing::{info, warn};
 use super::chain_switcher::ChainControl;
 use super::latency::{LatencyReport, OutputSource};
 use super::routing::{OutputRouter, PortMeter, Routing, RoutingControl, MAX_PORTS, MAX_SENDS};
-use super::{ChainSwitcher, Looper, Tuner, TunerDisplay};
+use super::{ChainSwitcher, Looper, Metronome, MetronomeControl, Tuner, TunerDisplay};
 use crate::monitor::{DspMeter, LevelMeter};
 use crate::plugins::chain::ChainIo;
 use crate::plugins::guard::silence_non_finite;
@@ -63,6 +63,7 @@ impl JackClientBuilder {
         host: Arc<Lv2Host>,
         tuner: Arc<Mutex<Tuner>>,
         looper: Arc<Mutex<Looper>>,
+        metronome: Arc<MetronomeControl>,
         tuner_tx: Sender<TunerDisplay>,
     ) -> Result<ActiveJack> {
         let (client, _status) = Client::new(&self.client_name, ClientOptions::NO_START_SERVER)
@@ -77,7 +78,7 @@ impl JackClientBuilder {
             "JACK client created"
         );
 
-        // Tuner, looper and the ranges of some plugin controls depend on
+        // Tuner, looper, metronome and the ranges of some plugin controls depend on
         // the server's sample rate
         host.set_sample_rate(sample_rate);
         *tuner.locked() = Tuner::new(sample_rate);
@@ -154,6 +155,7 @@ impl JackClientBuilder {
             router,
             tuner,
             looper,
+            metronome: Metronome::new(metronome, sample_rate),
             tuner_tx,
             chain_switcher,
             scratch: [vec![0.0; buffer_size.max(1)], vec![0.0; buffer_size.max(1)]],
@@ -413,7 +415,7 @@ impl NotificationHandler for Notifications {
 }
 
 /// Audio callback: input → tuner → effect chain (with its returns and
-/// sends) → looper → output mixer (the main mix, the sends and the inputs
+/// sends) → looper → metronome → output mixer (the main mix, the sends and the inputs
 /// on the outputs) → output EQ and limiter
 pub struct PedalboardProcessor {
     /// Time spent in the callback vs. the buffer period
@@ -427,6 +429,7 @@ pub struct PedalboardProcessor {
     router: OutputRouter,
     tuner: Arc<Mutex<Tuner>>,
     looper: Arc<Mutex<Looper>>,
+    metronome: Metronome,
     tuner_tx: Sender<TunerDisplay>,
     chain_switcher: ChainSwitcher,
     /// Pre-allocated left and right buffers (no allocation in the audio
@@ -493,12 +496,18 @@ impl ProcessHandler for PedalboardProcessor {
         };
 
         // Looper sits after the effects so loops are recorded with the tone
+        let mut looper_clicks = false;
         if let Ok(mut looper) = self.looper.try_lock() {
             looper.process(left, right);
+            looper_clicks = looper.clicking();
         }
+        // The metronome after it, like the looper's own click: heard on the
+        // main mix, never recorded in a loop
+        let clock = self.chain_switcher.period_start();
+        self.metronome.process(left, right, &clock, looper_clicks);
         // Each block's output is checked by its guard; this is the last
         // check before the speakers, for what no block puts out (a sum
-        // that overflows, the looper)
+        // that overflows, the looper, the metronome)
         silence_non_finite(&mut [&mut *left, &mut *right]);
         for [l, r] in &mut self.sends {
             silence_non_finite(&mut [&mut l[..n], &mut r[..n]]);

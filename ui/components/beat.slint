@@ -1,0 +1,85 @@
+// Tempo and beat widgets shared by the looper and the metronome: the bar's
+// beat LEDs, the time signature label and the tap tempo key.
+
+import { Theme } from "../theme.slint";
+import { FocusHighlight, Icon } from "controls.slint";
+
+// Beats of the bar as LEDs: the first one (the downbeat) in the accent
+// colour, the current one lit
+export component BeatLeds inherits HorizontalLayout {
+    in property <int> beats: 4;
+    in property <int> beat: 0;
+    in property <color> tone;
+    in property <length> size: 12px;
+
+    spacing: root.size / 2;
+    alignment: end;
+    for i in root.beats: VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: i == 0 ? root.size * 4 / 3 : root.size;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: i + 1 == root.beat ? root.tone : Theme.led-off;
+            border-width: 1px;
+            border-color: i + 1 == root.beat ? root.tone : Theme.edge-dark-soft;
+        }
+    }
+}
+
+export global Meter {
+    // Beats per bar -> "4/4"; 6, 9 and 12 are compound: "6/8" (the tempo
+    // counts eighth notes)
+    pure public function signature(beats: int) -> string {
+        return beats + (beats == 6 || beats == 9 || beats == 12 ? "/8" : "/4");
+    }
+}
+
+// Tap tempo key: counts on touch down, the way a footswitch does (as on
+// the Live page)
+export component TapKey inherits Rectangle {
+    in property <bool> focused: false;
+    callback tap();
+
+    min-width: 76px;
+    min-height: Theme.touch-target;
+    border-radius: Theme.radius-md;
+    background: ta.pressed ? Theme.key-pressed : Theme.key;
+    border-width: Theme.border-width;
+    border-color: Theme.edge-dark-soft;
+
+    if !ta.pressed: Rectangle {
+        x: Theme.radius-md / 2;
+        y: 1px;
+        width: parent.width - Theme.radius-md;
+        height: 1px;
+        background: Theme.edge-light;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.space-xs;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: "tap";
+                color: Theme.accent;
+            }
+        }
+        Text {
+            text: "TAP";
+            color: Theme.text-primary;
+            font-size: Theme.font-small;
+            font-weight: Theme.weight-bold;
+            letter-spacing: 1px;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.tap();
+            }
+        }
+    }
+    if root.focused: FocusHighlight { }
+}

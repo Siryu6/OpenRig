@@ -70,6 +70,7 @@ pub(super) fn start_poll_timer(
             app.set_scene_edited(edits.scene_edited);
 
             looper_ui::poll(&app, &state);
+            metronome_ui::poll(&app, &state);
 
             // Tuner: only analyse audio while the tuner page is shown
             // (locked only on a change: the audio thread skips the tuner, and

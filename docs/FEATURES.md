@@ -416,6 +416,13 @@ What OpenRig does, in more technical detail than the
   the Loops list; a WAV file copied there is listed too, as a free-length
   loop. The count-in, quantize, click and length settings are kept with
   the session.
+- **Metronome**, independent of the looper, on any page: the top bar key
+  (or `m`, or MIDI CC70) starts it, its panel sets the tempo (− / +, TAP),
+  the beats per bar (accent on the first) and the level. It follows the
+  pedalboard's tempo and beat position (preset tempo, tap tempo, MIDI
+  clock and Start), sample-accurately, plays on the main mix and is never
+  recorded in a loop; it steps aside while the looper clicks. See
+  [SCENES.md](SCENES.md#metronome).
 - **Resource monitor**: the top bar shows the DSP load (time spent in the
   audio callback vs. the buffer period) and the SoC temperature, coloured
   green / orange / red. Tapping it opens the details: DSP average and peak,
@@ -426,7 +433,7 @@ What OpenRig does, in more technical detail than the
   CPU core the block uses, and its latency when it adds some.
 - **MIDI** (feature `midi`, default): every USB / DIN MIDI input is heard,
   hot-plugged. Helix-compatible map: Program Change and CC0 banks for
-  presets (or setlist slots), CC69 scenes, CC64 tap, CC68 tuner, CC49–56
+  presets (or setlist slots), CC69 scenes, CC64 tap, CC68 tuner, CC70 metronome, CC49–56
   footswitches, CC60–63 and CC66 looper, CC57–58 navigate the screen like
   the encoder; MIDI clock sets the tempo; MIDI learn on any
   block parameter or on / off (expression pedals) with a heel / toe range,
@@ -438,7 +445,7 @@ What OpenRig does, in more technical detail than the
   plugins taking MIDI. See [MIDI.md](MIDI.md).
 - **Hardware** (feature `gpio`): footswitches follow the Live page mode
   (act when pressed; the tap switch also reads the hold), and keys `1`–`8`
-  and `t` do the same on a keyboard. The rotary encoder drives the UI
+  and `t` do the same on a keyboard (`m` switches the metronome). The rotary encoder drives the UI
   without the touch screen (arrows, Return and Escape on a keyboard): turn
   to move, press to open or adjust, hold to go back. In the rack it picks a
   block and opens it, or, past the last block, the add button (the browser
@@ -453,7 +460,8 @@ What OpenRig does, in more technical detail than the
   Play, Stop, Undo, Clear, Loop ×2, ½ Speed, Loops, the tempo, tap, the
   bar, the length, count-in, quantize, the click, the click level and the level. Tuner: mute and the reference
   pitch. Holding on a main page opens a page switcher (Rack, Presets,
-  Live, Tuner, Looper, Settings). Settings → Hardware sets what is wired: from
+  Live, Tuner, Looper, Settings, and Click for the metronome panel: on /
+  off, tempo, tap, beats per bar, level). Settings → Hardware sets what is wired: from
   no footswitch to 8, the GPIO of each (with a LED that lights while it is
   pressed, to check the wiring), the encoder or none, its push button or
   none, its steps per detent. Kept in `hardware.json` in the data

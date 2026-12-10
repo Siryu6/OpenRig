@@ -22,6 +22,7 @@
 //! | CC 66 | Looper: 0–63 full speed, 64–127 half speed |
 //! | CC 68 | Tuner on / off |
 //! | CC 69 | Scene: 0–7 scene 1–8, 8 next, 9 previous |
+//! | CC 70 | Metronome: 0–63 off, 64–127 on (a CC Helix leaves free) |
 //! | CC 71 | Footswitch mode: 0 Stomp, 2 Setlist, 3 Scenes, 4 next, 5 previous |
 //! | CC 72 | Preset: 0–63 previous, 64–127 next |
 //! | MIDI clock | Tempo (when enabled) |
@@ -195,6 +196,8 @@ pub enum MidiAction {
     /// MIDI Start: the transport goes back to the first beat of a bar
     Start,
     Tuner,
+    /// The metronome on (true) or off
+    Metronome(bool),
     Scene(usize),
     SceneStep(Step),
     Mode(FootswitchMode),
@@ -230,6 +233,8 @@ pub const CC_LOOPER_SPEED: u8 = 66;
 pub const CC_LOOPER_BLOCK: u8 = 67;
 pub const CC_TUNER: u8 = 68;
 pub const CC_SCENE: u8 = 69;
+/// Not used by Helix (reserved there for global commands)
+pub const CC_METRONOME: u8 = 70;
 pub const CC_MODE: u8 = 71;
 pub const CC_PRESET_STEP: u8 = 72;
 
@@ -249,6 +254,7 @@ pub fn global_name(controller: u8) -> &'static str {
         CC_TAP => "tap tempo",
         CC_TUNER => "the tuner",
         CC_SCENE => "scenes",
+        CC_METRONOME => "the metronome",
         CC_MODE => "the footswitch mode",
         CC_PRESET_STEP => "presets",
         120..=127 => "channel mode messages",
@@ -301,6 +307,7 @@ pub fn action(message: MidiMessage, settings: &MidiSettings) -> Option<MidiActio
             CC_LOOPER_SPEED => Some(MidiAction::Looper(LooperAction::HalfSpeed(high(value)))),
             CC_TAP if high(value) => Some(MidiAction::Tap),
             CC_TUNER => Some(MidiAction::Tuner),
+            CC_METRONOME => Some(MidiAction::Metronome(high(value))),
             CC_SCENE => match value {
                 0..=7 => Some(MidiAction::Scene(value as usize)),
                 8 => Some(MidiAction::SceneStep(Step::Next)),
@@ -548,8 +555,11 @@ mod tests {
         assert_eq!(act(cc(58, 127)), Some(MidiAction::NavigateButton(true)));
         assert_eq!(act(cc(58, 0)), Some(MidiAction::NavigateButton(false)));
         assert_eq!(global_name(57), "navigation");
+        assert_eq!(act(cc(70, 127)), Some(MidiAction::Metronome(true)));
+        assert_eq!(act(cc(70, 0)), Some(MidiAction::Metronome(false)));
+        assert_eq!(global_name(70), "the metronome");
         // Reserved global CCs do nothing; the others are for the blocks
-        assert_eq!(act(cc(70, 127)), None);
+        assert_eq!(act(cc(59, 127)), None);
         assert_eq!(
             act(cc(1, 90)),
             Some(MidiAction::Controller {
