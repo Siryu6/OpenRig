@@ -70,6 +70,10 @@ pub(crate) fn setup(app: &App, state: &Arc<AppState>) {
         state.set_tap_switch(on);
         live_ui::refresh(&app, state);
     });
+    on!(app, state, on_bottom_row_first_changed, |app, state, on| {
+        state.set_bottom_row_first(on);
+        live_ui::refresh(&app, state);
+    });
     app.set_scene_edits_discard(state.live_settings().scene_edits == SceneEdits::Discard);
     on!(app, state, on_scene_edits_changed, |app, state, discard| {
         state.set_scene_edits(if discard {

@@ -148,6 +148,9 @@ export component LiveView inherits Rectangle {
     in property <bool> tempo-clock: false;  // set by an incoming MIDI clock
     in property <string> tap-switch-label; // "FS 4" when a footswitch taps
     in property <[MenuItem]> stomp-choices: [];
+    // Switches 1-4 on the bottom row, 5-8 on top (Settings → Hardware):
+    // the screen only, switch numbers stay the same
+    in property <bool> bottom-row-first: false;
 
     // Encoder focus: the switches, then the tempo, tap and mode
     in property <int> focused: -1;
@@ -454,7 +457,7 @@ export component LiveView inherits Rectangle {
 
             for tile[i] in root.tiles: SwitchTile {
                 x: mod(i, 4) * (grid.cell-w + Theme.space-md);
-                y: floor(i / 4) * (grid.cell-h + Theme.space-md);
+                y: (root.bottom-row-first ? 1 - floor(i / 4) : floor(i / 4)) * (grid.cell-h + Theme.space-md);
                 width: grid.cell-w;
                 height: grid.cell-h;
                 tile: tile;

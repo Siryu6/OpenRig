@@ -144,6 +144,12 @@ impl AppState {
         self.mark_dirty();
     }
 
+    /// Show switches 1-4 on the bottom row of the Live page
+    pub fn set_bottom_row_first(&self, on: bool) {
+        self.live.locked().bottom_row_first = on;
+        self.mark_dirty();
+    }
+
     /// Let the delays and reverbs of a preset ring out when another one
     /// is loaded, or cut them
     pub fn set_spillover(&self, on: bool) {

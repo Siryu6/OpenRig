@@ -510,5 +510,6 @@ pub fn refresh(app: &App, state: &AppState) {
             .into(),
     );
     app.set_tap_switch(live.tap_switch);
+    app.set_bottom_row_first(live.bottom_row_first);
     app.set_stomp_choices(model(choices));
 }

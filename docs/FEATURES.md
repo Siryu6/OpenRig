@@ -364,7 +364,9 @@ What OpenRig does, in more technical detail than the
   Scenes or Setlist mode, tempo display with TAP. A stomp switch can also
   play a switch of its plugin (Hold, Freeze…), latching or momentary (on
   while held, from a footswitch, a tile, a key or MIDI CC 49–56). The last footswitch taps
-  the tempo and, held, opens the tuner. The tempo drives the BPM ports of
+  the tempo and, held, opens the tuner. Switches 1–4 sit on the top row,
+  or on the bottom row (Settings → Hardware) for controllers numbered from
+  the player's side, like the FCB1010; the web remote follows. The tempo drives the BPM ports of
   LV2 plugins and the bar position of the plugins that follow the
   transport: a tap lands on a beat, a MIDI Start on the first beat.
 - **Tails (spillover)**: delays and reverbs keep ringing when bypassed,

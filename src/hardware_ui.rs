@@ -346,6 +346,8 @@ mod tests {
         let c = calls.clone();
         app.on_tap_switch_changed(move |_| c.borrow_mut().push("tap".into()));
         let c = calls.clone();
+        app.on_bottom_row_first_changed(move |_| c.borrow_mut().push("rows".into()));
+        let c = calls.clone();
         app.on_hardware_set_i2c(move |_| c.borrow_mut().push("i2c".into()));
         app.show().unwrap();
         // In use: no first turn or press spent showing the focus
@@ -387,6 +389,7 @@ mod tests {
             "footswitches",
             "footswitch",
             "tap",
+            "rows",
             "i2c",
             "i2c-module",
             "i2c-steps",

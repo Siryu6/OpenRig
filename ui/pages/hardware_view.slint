@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { Card, Icon, Stepper, Toggle } from "../components/controls.slint";
+import { Card, Icon, Segmented, Stepper, Toggle } from "../components/controls.slint";
 import { Features } from "../features.slint";
 import { SettingRow } from "settings_view.slint";
 
@@ -24,6 +24,8 @@ export component HardwareView inherits Rectangle {
     in property <string> hardware-i2c-found: "";   // boards found, or why not
     in property <string> hardware-message: "";
     callback tap-switch-changed(bool);
+    in property <bool> bottom-row-first: false;
+    callback bottom-row-first-changed(bool);
     callback hardware-set-i2c(bool);
     callback hardware-step(string, int, int);
     callback hardware-set-encoder(bool);
@@ -165,6 +167,33 @@ export component HardwareView inherits Rectangle {
                     }
                     if root.footswitch-count >= 2: Text {
                         text: "The last footswitch taps the tempo; hold it to open the tuner, press any switch to close it.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+
+                    // Where the Live page shows switches 1-4: the screen
+                    // only, the switch numbers and MIDI stay the same
+                    SettingRow {
+                        property <bool> focused: root.encoder-what == "rows";
+                        changed focused => {
+                            if (self.focused) {
+                                root.reveal(self.absolute-position.y - list.absolute-position.y - list.content-y, self.height);
+                            }
+                        }
+                        label: "SWITCHES 1–4 ON SCREEN";
+                        Segmented {
+                            width: 220px;
+                            options: ["Top row", "Bottom row"];
+                            current-index: root.bottom-row-first ? 1 : 0;
+                            focused: root.encoder-what == "rows";
+                            activated(i) => {
+                                root.bottom-row-first-changed(i == 1);
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Match the Live page to your floor: Bottom row for controllers numbered from the switches closest to you, like the Behringer FCB1010.";
                         color: Theme.text-muted;
                         font-size: Theme.font-small;
                         wrap: word-wrap;

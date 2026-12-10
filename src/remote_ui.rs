@@ -569,6 +569,8 @@ fn run(app: &App, state: &AppState, command: Command) {
 fn build_snapshot(app: &App, state: &AppState, editor: bool) -> Snapshot {
     let chain = state.chain();
     let current = state.current_preset_id();
+    // Rows in the order of the pedal's Live page
+    let live = state.live_settings();
     let setlist = state.current_setlist_id().map(|id| {
         let name = state
             .setlist_refs()
@@ -579,15 +581,17 @@ fn build_snapshot(app: &App, state: &AppState, editor: bool) -> Snapshot {
         Setlist {
             id,
             name,
-            slots: views::setlist_slot_views(state)
-                .into_iter()
-                .map(|s| SetlistSlot {
-                    slot: s.slot,
-                    name: s.preset_name,
-                    empty: s.is_empty,
-                    active: s.active,
-                })
-                .collect(),
+            slots: live.on_screen(
+                views::setlist_slot_views(state)
+                    .into_iter()
+                    .map(|s| SetlistSlot {
+                        slot: s.slot,
+                        name: s.preset_name,
+                        empty: s.is_empty,
+                        active: s.active,
+                    })
+                    .collect(),
+            ),
         }
     });
     let blocks = chain
@@ -653,14 +657,16 @@ fn build_snapshot(app: &App, state: &AppState, editor: bool) -> Snapshot {
             .map(|(id, name)| PresetRef { id, name })
             .collect(),
         setlist,
-        scenes: (0..SCENE_COUNT)
-            .map(|slot| SceneTile {
-                slot,
-                name: chain.scene_name(slot),
-                used: chain.scene_used(slot),
-                active: slot == chain.scene,
-            })
-            .collect(),
+        scenes: live.on_screen(
+            (0..SCENE_COUNT)
+                .map(|slot| SceneTile {
+                    slot,
+                    name: chain.scene_name(slot),
+                    used: chain.scene_used(slot),
+                    active: slot == chain.scene,
+                })
+                .collect(),
+        ),
         scene_name: chain.scene_name(chain.scene),
         scene_edited: state.edit_status().scene_edited,
         bpm: chain.bpm,

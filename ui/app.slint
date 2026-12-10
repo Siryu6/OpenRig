@@ -184,7 +184,8 @@ export component App inherits Window {
     // are left to the touch: changed with the encoder, they would cut it
     // off
     private property <int> hw-tap-start: 1 + (Features.gpio ? root.hardware-footswitch-pins.length : 0);
-    private property <int> hw-i2c-start: root.hw-tap-start + (root.footswitch-count >= 2 ? 1 : 0);
+    private property <int> hw-rows-start: root.hw-tap-start + (root.footswitch-count >= 2 ? 1 : 0);
+    private property <int> hw-i2c-start: root.hw-rows-start + 1;
     private property <EncoderStop> hardware-stop: root.hardware-stop-at(root.page-focus);
     private property <int> browser-selected-index: 0;
     // Add effect page: its search and family, the on-screen keyboard open
@@ -334,6 +335,7 @@ export component App inherits Window {
     in-out property <[MenuItem]> stomp-choices: [];
     in-out property <int> footswitch-count: 4;  // physical switches
     in-out property <bool> tap-switch: true;    // the last one taps the tempo
+    in-out property <bool> bottom-row-first: false;  // Live page: switches 1-4 on the bottom row
     // Unsaved edits: saving would change the current preset; the scene
     // played differs from the one it saved
     in-out property <bool> preset-modified: false;
@@ -546,6 +548,7 @@ export component App inherits Window {
     callback assign-stomp(int, string);
     callback stomp-momentary(int, bool);
     callback tap-switch-changed(bool);
+    callback bottom-row-first-changed(bool);
     // what: "footswitches" | "footswitch" (index) | "encoder-a" | "encoder-b"
     // | "encoder-button" | "encoder-steps"; delta: +1 / -1
     callback hardware-step(string, int, int);
@@ -1236,8 +1239,11 @@ export component App inherits Window {
         if (i < root.hw-tap-start) {
             return { what: "footswitch", index: i - 1 };
         }
-        if (i < root.hw-i2c-start) {
+        if (i < root.hw-rows-start) {
             return { what: "tap", index: 0 };
+        }
+        if (i < root.hw-i2c-start) {
+            return { what: "rows", index: 0 };
         }
         let r = i - root.hw-i2c-start;
         // A board of pots has no steps per detent
@@ -1252,6 +1258,8 @@ export component App inherits Window {
             root.adjusting = false;
         } else if (s.what == "tap") {
             root.tap-switch-changed(!root.tap-switch);
+        } else if (s.what == "rows") {
+            root.bottom-row-first-changed(!root.bottom-row-first);
         } else if (s.what == "i2c") {
             root.hardware-set-i2c(!root.hardware-i2c);
         } else if (s.what == "i2c-reverse") {
@@ -1963,6 +1971,7 @@ export component App inherits Window {
                 tempo-clock: root.tempo-clock;
                 tap-switch-label: root.tap-switch-label;
                 stomp-choices: root.stomp-choices;
+                bottom-row-first: root.bottom-row-first;
 
                 mode-changed(mode) => {
                     root.live-mode-changed(mode);
@@ -2032,6 +2041,10 @@ export component App inherits Window {
                 tap-switch: root.tap-switch;
                 tap-switch-changed(on) => {
                     root.tap-switch-changed(on);
+                }
+                bottom-row-first: root.bottom-row-first;
+                bottom-row-first-changed(on) => {
+                    root.bottom-row-first-changed(on);
                 }
                 footswitch-down-mask: root.footswitch-down-mask;
                 hardware-footswitch-pins: root.hardware-footswitch-pins;
