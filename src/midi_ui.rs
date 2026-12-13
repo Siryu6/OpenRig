@@ -190,11 +190,7 @@ pub fn setup(
                 app.set_midi_available(true);
                 MIDI.with(|m| m.borrow_mut().io = Some(io));
             }
-            Err(e) => {
-                error!(error = format_args!("{e:#}"), "MIDI disabled");
-                app.set_midi_available(false);
-                app.set_midi_devices(format!("MIDI unavailable: {e}").into());
-            }
+            Err(e) => unavailable(app, &format!("{e:#}")),
         }
     }
     #[cfg(not(feature = "midi"))]
@@ -208,7 +204,16 @@ fn on_event(app: &App, state: &AppState, event: crate::midi_io::MidiEvent) {
         MidiEvent::Devices(names) => app.set_midi_devices(names.join(", ").into()),
         MidiEvent::Clock(bpm) => clock(app, state, bpm),
         MidiEvent::Message(message) => on_message(app, state, message),
+        MidiEvent::Unavailable(e) => unavailable(app, &e),
     }
+}
+
+/// MIDI could not be initialized: said once, nothing is tried again
+#[cfg(feature = "midi")]
+fn unavailable(app: &App, e: &str) {
+    error!(error = e, "MIDI disabled");
+    app.set_midi_available(false);
+    app.set_midi_devices(format!("MIDI unavailable: {e}").into());
 }
 
 /// A clock is running (with its tempo when it changed): it sets the tempo,

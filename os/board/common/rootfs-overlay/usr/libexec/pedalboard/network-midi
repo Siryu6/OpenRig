@@ -83,8 +83,8 @@ fi
 [ -e "$RUN/started" ] && sleep 2
 touch "$RUN/started"
 
-# The ALSA sequencer (also loaded by the UI launcher)
-modprobe -q snd-seq
+# The ALSA sequencer, open to the audio group (also done by the UI launcher)
+/usr/libexec/pedalboard/alsa-seq
 
 name=$(cat "$STATE/name" 2>/dev/null)
 valid_name "$name" || name=

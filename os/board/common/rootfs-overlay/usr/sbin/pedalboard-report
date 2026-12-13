@@ -2,7 +2,8 @@
 #
 # What to paste in a bug report: versions, settings, the display, the audio
 # interface, its driver and how JACK opened it, the GPIO pins, and the log
-# of JACK and the app, the Wi-Fi state and log, and Network MIDI (state,
+# of JACK and the app, the Wi-Fi state and log, MIDI (the sequencer node,
+# the app's MIDI log) and Network MIDI (state,
 # sessions, the devices allowed or blocked: names and addresses only).
 # Read-only. Run as root over SSH, e.g.
 #
@@ -167,6 +168,11 @@ iw reg get 2>&1 | head -8
 dmesg | grep -i -E 'brcmf|cfg80211|ieee80211' | tail -20
 echo "wpa_supplicant SAE (WPA3): $(grep -c 'SAE' /usr/sbin/wpa_supplicant 2>/dev/null) references"
 grep -E ' (NetworkManager|wpa_supplicant)(\[[0-9]+\])?: ' /var/log/messages 2>/dev/null | tail -80
+
+section "MIDI"
+# The ALSA sequencer: root:audio 0660 once the launcher or udev set it
+ls -l /dev/snd/seq 2>&1
+grep -E ' pedalboard(\[[0-9]+\])?: .*MIDI' /var/log/messages 2>/dev/null | tail -20
 
 section "Network MIDI"
 echo "enabled: $(cat /data/network-midi/enabled 2>/dev/null || echo off)"
