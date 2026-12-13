@@ -41,11 +41,43 @@ moving a block is done on the preset and applies to every scene.
   stereo mode, moving a Mix split's pan away from or back to the centre
   switches that split between mono and stereo output, which needs a rebuild;
   and a change of more than 512 commands rebuilds the chain instead.
-- Scenes are renamed from the Live page (Rename in Scenes mode, on-screen
-  keyboard). The
-  top bar shows the current scene in amber above the preset name.
+- Scenes are renamed, moved, copied and cleared from the Live page (see
+  [Arranging scenes](#arranging-scenes)). The top bar shows the current
+  scene in amber above the preset name.
 - A preset whose scenes were never used saves none; older presets load with
   scene 1 only.
+
+## Arranging scenes
+
+In Scenes mode, **Edit** on the Live page (on the screen or the web remote)
+turns the tiles into a scene list: tap a scene for **Rename**, **Move**,
+**Copy** or **Clear**. Move and Copy then ask for the slot it goes to: tap
+it (Cancel gives up). **Done** goes back to playing. The footswitches, keys
+and MIDI keep playing scenes meanwhile; only taps on the tiles edit.
+
+- **Move** onto an empty slot only changes the scene's place. Onto another
+  scene, it takes that slot and the scenes in between shift by one towards
+  the slot it left, as when reordering a list: "Clean, Clean, Lead, Lead,
+  new Clean" becomes "Clean, Clean, new Clean, Lead, Lead" in one move.
+- **Copy** replaces the target with the scene, its name included. The
+  scene played is copied as heard, edits included (as when an empty scene
+  is selected). Copied onto the scene played, the copy is heard at once.
+- **Clear** empties a scene and its name. The scene played cannot be
+  cleared: select another one first.
+- Switches, keys `1`–`8` and MIDI (CC 69, CC 49–56) address slots, as on a
+  Helix: after a move, switch 3 plays whatever sits in slot 3. The scene
+  played keeps playing under its new number, edits included (Keep or
+  Discard still applies when leaving it); nothing is sent to the audio.
+- Like a rename, these are changes of the preset: the Save button lights
+  up, and loading the preset again without saving brings the old order
+  back. The preset file is unchanged in form: `scenes` is still the list of
+  8 slots and `scene` the one played.
+- Why a mode and not a long press: tiles act on touch down, like a
+  footswitch landing on the beat, so a long press would first switch the
+  scene. Helix copies and swaps snapshots from its editor, a Quad Cortex
+  drags scenes and copies, pastes and clears them from a hold menu; the
+  Edit mode gives the same moves on a touch screen without risking a scene
+  change mid-song.
 
 ## Parameters in preset files
 

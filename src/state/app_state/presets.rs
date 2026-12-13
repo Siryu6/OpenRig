@@ -8,19 +8,49 @@ impl AppState {
         let edits = self.live_settings().scene_edits;
         let mut chain = self.effect_chain.locked();
         let switch = chain.select_scene(slot, edits)?;
+        self.play_switch(&mut chain, switch);
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Bring the audio chain to a scene recalled in `chain`
+    fn play_switch(&self, chain: &mut EffectChainState, switch: SceneSwitch) {
         if switch.rebuild {
-            self.send_spec(&mut chain);
+            self.send_spec(chain);
         } else {
             for command in switch.commands {
                 self.send_command(command);
             }
         }
-        self.mark_dirty();
-        Ok(())
     }
 
     pub fn rename_scene(&self, slot: usize, name: &str) -> Result<()> {
         self.effect_chain.locked().rename_scene(slot, name)?;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Move scene `from` to slot `to` (see `EffectChainState::move_scene`):
+    /// a change of the preset, nothing for the audio chain
+    pub fn move_scene(&self, from: usize, to: usize) -> Result<()> {
+        self.effect_chain.locked().move_scene(from, to)?;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Copy scene `from` onto slot `to`; onto the scene played, it is heard
+    /// at once
+    pub fn copy_scene(&self, from: usize, to: usize) -> Result<()> {
+        let mut chain = self.effect_chain.locked();
+        let switch = chain.copy_scene(from, to)?;
+        self.play_switch(&mut chain, switch);
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Clear scene `slot` back to empty (not the scene played)
+    pub fn clear_scene(&self, slot: usize) -> Result<()> {
+        self.effect_chain.locked().clear_scene(slot)?;
         self.mark_dirty();
         Ok(())
     }
