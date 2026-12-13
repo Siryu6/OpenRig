@@ -60,7 +60,7 @@ impl AppState {
     }
 
     fn session_json(&self) -> Result<Vec<u8>> {
-        let chain = self.chain();
+        let chain = self.chain_with_states();
         let session = Session {
             chain: chain.to_session_chain(&self.lv2_host),
             stereo_mode: chain.stereo_mode,

@@ -199,7 +199,7 @@ impl AppState {
             if !files.is_empty() {
                 c.param_files.entry(instance_id).or_default().extend(files);
             }
-            self.send_spec(&c);
+            self.send_spec(&mut c);
         }
         self.mark_dirty();
         Ok(())

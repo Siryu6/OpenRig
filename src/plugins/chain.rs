@@ -86,6 +86,9 @@ pub struct ChainSpec {
     /// Trails turned on or off by the user, per plugin instance_id; the
     /// others keep the plugin's default
     pub trails: HashMap<usize, bool>,
+    /// Saved LV2 plugin state (Turtle, see `lv2_state`) per instance_id,
+    /// given to the new instance before its parameters and files
+    pub states: HashMap<usize, String>,
 }
 
 /// What the chain reads and writes besides its own signal, for one audio
@@ -670,6 +673,7 @@ impl EffectChain {
                 } => {
                     let file = spec.files.get(instance_id).map(PathBuf::as_path);
                     let kind = scanner::file_block(uri).map(|b| b.kind);
+                    let state = spec.states.get(instance_id).map(String::as_str);
                     let instantiate = |channel| {
                         host.instantiate_channel(
                             uri,
@@ -678,6 +682,7 @@ impl EffectChain {
                             self.max_block,
                             file,
                             channel,
+                            state,
                         )
                         .map(|mut plugin| {
                             if let Some(values) = spec.params.get(instance_id) {
@@ -701,6 +706,9 @@ impl EffectChain {
                     let left = instantiate((dual && ir).then_some(0));
                     match left {
                         Ok(left) => {
+                            // The left instance stands for the block when
+                            // its state is saved
+                            host.register_state(*instance_id, spec.generation, &left);
                             let right = if dual {
                                 match instantiate(ir.then_some(1)) {
                                     Ok(right) => Some(right),

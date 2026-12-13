@@ -91,6 +91,12 @@ pub struct PresetChain {
     /// pedal cleared), when not the default
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub pedals: HashMap<usize, crate::state::expression::BlockPedal>,
+    /// What LV2 plugins keep besides their controls (the state extension),
+    /// per block instance_id: Turtle written by lilv, files under
+    /// `/openrig-data/` (the data directory). Restored before the
+    /// parameters and files.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub states: HashMap<usize, String>,
 }
 
 /// A learned MIDI CC as saved: a parameter target is also named by its
@@ -118,6 +124,7 @@ impl Default for PresetChain {
             bpm: DEFAULT_BPM,
             stomps: Vec::new(),
             stomp_modes: Vec::new(),
+            states: HashMap::new(),
             midi: Vec::new(),
             pedals: HashMap::new(),
         }
