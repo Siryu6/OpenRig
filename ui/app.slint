@@ -683,7 +683,7 @@ export component App inherits Window {
     // Items of ⋮ (Rust: menu_ui): tone3000, update, power, update pending
     pure callback main-menu(bool, bool, bool, bool) -> [MenuItem];
     in-out property <bool> power-dialog: false;
-    private property <string> power-action: "";       // set once chosen
+    in-out property <string> power-action: "";        // set once chosen (or by the power button)
 
     // -------------------------------------------------------------- helpers
 

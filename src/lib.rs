@@ -14,6 +14,7 @@ pub mod monitor;
 pub mod network_midi;
 pub mod persist;
 pub mod plugins;
+pub mod power_button;
 pub mod presets;
 #[cfg(feature = "remote")]
 pub mod remote;
