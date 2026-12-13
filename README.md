@@ -175,7 +175,7 @@ with audio disabled.
 | `PEDALBOARD_EXIT_ON_AUDIO_CHANGE` | unset | Quit when the JACK server stops or starts (the OS launcher starts the UI again) |
 | `PEDALBOARD_POWER_REQUEST` | unset | File where Power off / Restart is requested (set by the OS launcher; shows the menu entry) |
 | `PEDALBOARD_DRIVES_DIR` | unset | Folder of the OS helper that ejects USB drives (set by the OS launcher; shows the Eject buttons) |
-| `PEDALBOARD_DISPLAY` | `auto` | `screen`, or `remote`: the UI for the remote control's Editor, drawn in memory (see [docs/REMOTE.md](docs/REMOTE.md)) |
+| `PEDALBOARD_DISPLAY` | `auto` | `screen`, or `remote`: headless, the UI runs offscreen and is streamed to the remote control's Editor (see [docs/REMOTE.md](docs/REMOTE.md)) |
 | `PEDALBOARD_REMOTE_PORT` | `80`, then `8080` | Port of the remote control's web server |
 | `PEDALBOARD_ALIVE_FILE` | unset | File written again every second while the UI runs (set by the OS launcher, to tell an app update that hangs) |
 | `PEDALBOARD_UPDATE_SETTLED` | unset | `1`: no update is on trial, so store copies of the plugins shipped with the app that are no newer are deleted at start (set by the OS launcher) |
