@@ -745,6 +745,7 @@ fn local_items_block_publishing() {
         rig: Rig::from_slice(&published_rig()).unwrap(),
         report: Default::default(),
         dropped: Vec::new(),
+        dropped_states: Vec::new(),
     };
     exported.rig.dependencies.plugins[0].source = Source::Local {
         what: "plugin".into(),

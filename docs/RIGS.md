@@ -194,6 +194,25 @@ When a rig is exported, each plugin and file is resolved to a source:
 Model paths are relative to the models directory. A file outside it is
 left out of the rig, and the export note says so.
 
+### Plugin states
+
+LV2 plugins that keep settings in their state (see
+[FEATURES.md](FEATURES.md), "LV2 plugin state") take it along in
+`chain.states`. A state travels only when another pedalboard can restore
+it as it is: every file it names is a file of a plugin bundle (`lv2/`) or a
+model the same block also loads as a file parameter, and so travels in the
+manifest. A state naming a file the plugin made itself
+(`lv2-state/files/`) or a file outside the data directory stays home: the
+export note names the plugin ("saved settings of … not shared"), and the
+block imports with its controls and files only. A state is at most 64 KiB
+in a rig.
+
+On import the crate refuses a rig whose state names a file outside
+`lv2/` and `models/`, a relative IRI or a path written as text (see the
+crate README). The state is still read by the plugin's own code, like any
+preset of that plugin: that is a plugin installed from the signed store,
+the same trust as running it.
+
 ## Safety
 
 Importing never runs anything from the file, whether it comes from a

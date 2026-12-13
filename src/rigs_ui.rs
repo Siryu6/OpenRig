@@ -279,6 +279,12 @@ fn export_current(app: &App, state: &Arc<AppState>, usb: bool) {
                     plural(exported.dropped.len(), "file")
                 ));
             }
+            if !exported.dropped_states.is_empty() {
+                note.push(format!(
+                    ". Saved settings of {} not shared (files of this pedalboard)",
+                    exported.dropped_states.join(", ")
+                ));
+            }
             anyhow::Ok(note)
         })()
     };

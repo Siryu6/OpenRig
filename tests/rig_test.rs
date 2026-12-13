@@ -533,3 +533,48 @@ fn reexport_keeps_the_tone3000_models_not_downloaded() {
     // The rig does not carry the field: its manifest does
     assert!(again.preset.get("rig_models").is_none());
 }
+
+#[test]
+fn export_keeps_only_portable_plugin_states() {
+    let models = models_dir();
+    let mut preset = preset();
+    let chain = preset.chain.as_mut().unwrap();
+    let state = |file: &str| format!("<urn:s> <urn:p> <file:///openrig-data/{file}> .");
+    chain.param_files.insert(
+        1,
+        BTreeMap::from([("urn:zamaudio:ZamComp#ir".to_string(), OWN_IR.to_string())]),
+    );
+    chain.states = HashMap::from([
+        // A model the block also loads as a file: it travels
+        (1, state("models/My%20IRs/greenback.wav")),
+        // A file the plugin made itself, only here
+        (6, state("lv2-state/files/0123456789abcdef/table.bin")),
+    ]);
+    let exported = export_from(&preset, &models, Options::default());
+    fs::remove_dir_all(&models).unwrap();
+    let states = &exported.rig.preset["chain"]["states"];
+    assert!(states.get("1").is_some(), "{states}");
+    assert!(states.get("6").is_none(), "{states}");
+    assert_eq!(exported.dropped_states, ["my-fuzz"]);
+    assert!(exported.report.is_valid(), "{:#?}", exported.report);
+
+    // Imported back, the state reaches the new preset
+    let models = temp("import-states");
+    let catalog = catalog();
+    let installed = |_: &str| true;
+    let context = import::Context {
+        models_dir: &models,
+        catalog: &catalog,
+        installed: &installed,
+        tone3000: false,
+    };
+    let plan = import::plan(exported.rig, &context).unwrap();
+    let outcome = import::install(&plan, &mut FakeInstaller::default()).unwrap();
+    fs::remove_dir_all(&models).unwrap();
+    let chain = outcome.preset.chain.unwrap();
+    assert_eq!(
+        chain.states.get(&1),
+        Some(&state("models/My%20IRs/greenback.wav"))
+    );
+    assert!(!chain.states.contains_key(&6));
+}
