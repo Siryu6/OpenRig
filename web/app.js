@@ -653,7 +653,7 @@ async function loadStatus() {
   const rows = [
     ["Version", s.version],
     ["Name", s.url || "–"],
-    ["Screen", s.editor ? "This device (no touchscreen on the pedal)" : "The pedal's touchscreen"],
+    ["Screen", s.editor ? "This device (no display on the pedal)" : "The pedal's display"],
     ["Devices connected", String(s.clients)],
     ["Hotspot", s.hotspot || "–"],
     ...s.addresses.map((a) => [a.kind, `${a.address} (${a.device})`]),

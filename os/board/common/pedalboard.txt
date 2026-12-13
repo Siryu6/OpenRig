@@ -15,10 +15,12 @@ periods=2
 display_rotation=0
 
 # Where the pedal's screen is:
-#   auto    the touchscreen; with no touchscreen (none, or a monitor without
-#           touch) and a remote control password set, your phone or tablet
-#   screen  always the touchscreen
-#   remote  always your phone or tablet (the remote control)
+#   auto    the display plugged in, touchscreen or plain monitor; with no
+#           display connected and a remote control password set, your phone
+#           or tablet (its Live view works next to a display too)
+#   screen  always the display
+#   remote  always your phone or tablet (the remote control), even with a
+#           display plugged in (it keeps the boot logo)
 display=auto
 
 # Wi-Fi country, two letters (FR, DE, US...): opens the channels allowed there
@@ -33,7 +35,7 @@ keyboard_layout=us
 # password is empty. 8 to 63 characters; it is also the key of the pedal's
 # Wi-Fi hotspot. Read at the next start, then replaced by "(saved)": write
 # a new one to change it, or "off" to turn the remote control off.
-# Without a touchscreen, set it: the pedal has no other screen.
+# Without a display, set it: the pedal has no other screen.
 remote_password=
 
 # The pedal's own Wi-Fi network for the remote control, OpenRig-XXXX (the

@@ -462,8 +462,9 @@ fn install_panic_hook() {
 }
 
 /// Whether the UI runs without a screen, streamed to the web remote (see
-/// pedalboard::remote::display). Without the remote set up, the app runs
-/// on the display as it always did.
+/// pedalboard::remote::display): `display=remote`, or `auto` with no
+/// display connected. Without the remote set up, the app runs on the
+/// display as it always did.
 fn headless_mode() -> bool {
     #[cfg(all(feature = "remote", feature = "headless"))]
     {
@@ -476,10 +477,10 @@ fn headless_mode() -> bool {
         // The password is only looked at when it matters
         let remote_on = mode == display::Mode::Auto && kms && remote_on();
         let decision = display::decide(mode, kms, remote_on, || {
-            display::devices_waiting(display::TOUCH_WAIT)
+            display::displays_waiting(display::DRIVER_WAIT)
         });
         if decision.headless {
-            info!(reason = %decision.reason, "No touchscreen: the UI is for the web remote");
+            info!(reason = %decision.reason, "No display: the UI is for the web remote");
         } else if mode != display::Mode::Auto || remote_on {
             info!(reason = %decision.reason, "UI on the display");
         }

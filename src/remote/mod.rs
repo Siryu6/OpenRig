@@ -1,5 +1,6 @@
 //! Use a phone or tablet as the pedal's screen: a web app served by the
-//! pedal, for boards without a touchscreen (or without any screen).
+//! pedal: the screen of a board without a display, a second control
+//! surface next to one.
 //!
 //! Off until a password is set (pedalboard.txt or Settings → Remote
 //! control): nothing listens on the network before. Two views share one
@@ -7,7 +8,7 @@
 //!
 //! - the full editor, the pedal's own UI drawn in memory and streamed as
 //!   pictures (pointer and keys go back), when the app runs without a
-//!   touchscreen;
+//!   display (see `display`);
 //! - the live view, a portrait page for the stage: presets, scenes,
 //!   blocks and knobs, tuner, tap tempo.
 //!
@@ -48,7 +49,7 @@ pub type Dispatcher = Box<dyn Fn(Command) + Send + Sync>;
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Status {
     pub version: String,
-    /// The app runs without a touchscreen: the full editor is the screen
+    /// The app runs without a display: the full editor is the screen
     pub editor: bool,
     pub port: u16,
 }
