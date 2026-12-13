@@ -17,6 +17,8 @@
 # QEMU_GPU=std gives a plain VGA card instead of virtio-gpu: the image has
 # no driver for it, so the display stays on the firmware's framebuffer
 # (simpledrm), as on a PC whose GPU the image does not support.
+# QEMU_GPU=none boots without any display (no VNC either), as a pedal with
+# no screen plugged in: the app runs headless for the web remote.
 
 set -eu
 
@@ -27,8 +29,9 @@ screen=${QEMU_SCREEN:-1280x800}
 case "${QEMU_GPU:-virtio}" in
 virtio) gpu="virtio-vga,xres=${screen%x*},yres=${screen#*x}" ;;
 std) gpu="VGA,xres=${screen%x*},yres=${screen#*x}" ;;
+none) gpu= ;;
 *)
-	echo "QEMU_GPU: virtio or std" >&2
+	echo "QEMU_GPU: virtio, std or none" >&2
 	exit 2
 	;;
 esac
@@ -60,7 +63,18 @@ if [ ! -e "$work/disk.img" ]; then
 	dd if="$work/rootfs.ext4" of="$work/disk.img" bs=512 seek="$start" conv=notrunc status=none
 	rm "$work/rootfs.ext4"
 fi
-[ -e "$work/OVMF_VARS.fd" ] || cp /usr/share/OVMF/OVMF_VARS_4M.fd "$work/OVMF_VARS.fd"
+# The firmware's boot entries name the disk by its PCI slot, which moves
+# with the display card: one set per QEMU_GPU, or the firmware stops in
+# its shell after a switch
+vars=$work/OVMF_VARS-${QEMU_GPU:-virtio}.fd
+[ -e "$vars" ] || cp /usr/share/OVMF/OVMF_VARS_4M.fd "$vars"
+
+# The arguments are all read: "$@" is now the display's
+if [ -n "$gpu" ]; then
+	set -- -device "$gpu" -vnc :0
+else
+	set -- -vga none
+fi
 
 accel=tcg
 [ -w /dev/kvm ] && accel=kvm
@@ -68,9 +82,9 @@ accel=tcg
 exec qemu-system-x86_64 \
 	-machine "q35,accel=$accel" -cpu max -smp 4 -m 2048 \
 	-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
-	-drive if=pflash,format=raw,file="$work/OVMF_VARS.fd" \
+	-drive if=pflash,format=raw,file="$vars" \
 	-drive if=virtio,format=raw,file="$work/disk.img" \
-	-device "$gpu" -display none -vnc :0 \
+	-display none "$@" \
 	-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 \
 	-netdev user,id=net0,hostfwd=tcp::2222-:22 -device virtio-net-pci,netdev=net0 \
 	-device qemu-xhci -device usb-kbd -device usb-tablet \
