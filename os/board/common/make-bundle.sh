@@ -3,12 +3,13 @@
 # Update bundles of the images just built (RAUC, signed with the update key,
 # see post-build.sh), from a post-image script:
 #
-#   make-bundle.sh <compatible> <image>=<slot class>...
+#   make-bundle.sh <compatible> [<image>=<slot class>...]
 #
 # update.raucb holds the whole system (the images given), app.raucb only the
 # app and its bundled plugins: pedalboard-update installs it on the data
 # partition, for a system with the same OS_ID (/etc/pedalboard-release,
-# docs/OS.md "Updates").
+# docs/OS.md "Updates"). Without images, only app.raucb is made (the
+# pedalboard-app target of package/pedalboard/pedalboard.mk).
 
 set -eu
 
@@ -21,26 +22,30 @@ shift
 release() {
 	sed -n "s/^$1=\"\\(.*\\)\"/\\1/p" "$TARGET_DIR/etc/pedalboard-release"
 }
-version=$(release VERSION)
 work="$BUILD_DIR/bundle.tmp"
 rm -rf "$work"
 mkdir -p "$work"
-{
-	printf '[update]\ncompatible=%s\nversion=%s\n\n[bundle]\nformat=verity\n' \
-		"$compatible" "$version"
-	for spec in "$@"; do
-		file=${spec%%=*}
-		cp "$BINARIES_DIR/$file" "$work/$file"
-		printf '\n[image.%s]\nfilename=%s\n' "${spec#*=}" "$file"
-	done
-} >"$work/manifest.raucm"
 
-bundle="$BINARIES_DIR/update.raucb"
-rm -f "$bundle"
-"$HOST_DIR/bin/rauc" bundle --cert="$UPDATE_CERT" --key="$UPDATE_KEY" \
-	--mksquashfs-args="-comp xz" "$work" "$bundle"
-rm -rf "$work"
-echo "Update bundle: $bundle ($version)"
+# The whole system
+if [ $# -gt 0 ]; then
+	version=$(release VERSION)
+	{
+		printf '[update]\ncompatible=%s\nversion=%s\n\n[bundle]\nformat=verity\n' \
+			"$compatible" "$version"
+		for spec in "$@"; do
+			file=${spec%%=*}
+			cp "$BINARIES_DIR/$file" "$work/$file"
+			printf '\n[image.%s]\nfilename=%s\n' "${spec#*=}" "$file"
+		done
+	} >"$work/manifest.raucm"
+
+	bundle="$BINARIES_DIR/update.raucb"
+	rm -f "$bundle"
+	"$HOST_DIR/bin/rauc" bundle --cert="$UPDATE_CERT" --key="$UPDATE_KEY" \
+		--mksquashfs-args="-comp xz" "$work" "$bundle"
+	rm -rf "$work"
+	echo "Update bundle: $bundle ($version)"
+fi
 
 # The app alone: its binary, the plugins bundled with it (OpenRig FX, in
 # lv2 beside the binary: the app finds them there) and the system it was
