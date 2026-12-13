@@ -86,6 +86,14 @@ the app's `rust-version`. Update the lockfile with `cargo update
 --ignore-rust-version` and build with rustc 1.99: plain `cargo update` takes
 the lowest `rust-version` of the workspace (1.80, the shared
 `crates/openrig-rig`) and would pick old versions of many crates.
+Buildroot builds every Rust package with the release profile its own
+options give (`opt-level` 2 from `BR2_OPTIMIZE_2`, no LTO), over
+`Cargo.toml`; `pedalboard.mk` sets the app back to `opt-level` 3, still
+without LTO. Measured on x86_64 (thread CPU time, same machine): opt-level
+3 encodes the remote's PNG frames about 3x faster (855 µs to 287 µs for
+1024x600) and leaves the audio path as it was (the NAM C++ is `-O3`
+anyway); thin LTO added nothing measurable and 8 MB to the binary, fat LTO
+nothing either and doubled the app's link time.
 Slint's KMS backend is a patched copy in `third_party/` (see its
 `PATCHED.md`): it could not display on drivers without framebuffer
 modifiers (virtio-gpu in QEMU), and touch did not turn with the screen.

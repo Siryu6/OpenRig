@@ -164,7 +164,9 @@ opt-level = 3
 [profile.dev.package.fft-convolver]
 opt-level = 3
 
-# Inlining across crates (FFT, DSP, Slint) for the release and image builds
+# Inlining across crates (FFT, DSP, Slint) for the desktop release builds.
+# The OS image builds without it, at opt-level 3: Buildroot sets the profile
+# (os/package/pedalboard/pedalboard.mk)
 [profile.release]
 lto = "thin"
 
