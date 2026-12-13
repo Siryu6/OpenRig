@@ -17,6 +17,8 @@ let view = localStorage.getItem("openrig.view") || "editor";
 let tunerOn = false;
 let retry = 500;
 let toastTimer = 0;
+// The pedal's own name ("openrig-3f2a.local") and where it opens
+let pedal = { name: null, url: null };
 
 // ------------------------------------------------------------ helpers
 
@@ -63,8 +65,10 @@ async function api(path, body) {
 
 async function start() {
   const { data } = await api("/api/session").catch(() => ({ data: {} }));
+  pedal = { name: data.name || null, url: data.url || null };
   if (data.signed_in) showApp();
   else showLogin();
+  offerName();
 }
 
 function showLogin(message) {
@@ -106,6 +110,7 @@ function showApp() {
   $("app").hidden = false;
   connect();
   setView(view);
+  scheduleInstallHint();
 }
 
 // ------------------------------------------------------------ connection
@@ -647,12 +652,111 @@ async function loadStatus() {
   const s = r.data;
   const rows = [
     ["Version", s.version],
+    ["Name", s.url || "–"],
     ["Screen", s.editor ? "This device (no touchscreen on the pedal)" : "The pedal's touchscreen"],
     ["Devices connected", String(s.clients)],
     ["Hotspot", s.hotspot || "–"],
     ...s.addresses.map((a) => [a.kind, `${a.address} (${a.device})`]),
   ];
+  $("home-steps").textContent = homeSteps();
   $("status-list").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: v })]));
+}
+
+// ------------------------------------------------------------ home screen
+//
+// On plain HTTP there is no service worker: the home screen app is the page
+// at the address it was added from (iPhone: a web app; Android: a shortcut
+// opening a browser tab). That address must be the pedal's name, which
+// stays when its IP changes and also works on its hotspot.
+
+const PLATFORM = (() => {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "ios";
+  if (/Android/.test(ua)) return "android";
+  return "other";
+})();
+
+function remembered(key) {
+  try { return localStorage.getItem(key) === "1"; } catch (_) { return false; }
+}
+
+function remember(key) {
+  try { localStorage.setItem(key, "1"); } catch (_) { /* private mode */ }
+}
+
+function onPedalName() {
+  return !!pedal.name && location.hostname.toLowerCase() === pedal.name;
+}
+
+function installed() {
+  const mode = (m) => window.matchMedia && window.matchMedia(`(display-mode: ${m})`).matches;
+  return navigator.standalone === true || mode("standalone") || mode("fullscreen") || mode("minimal-ui");
+}
+
+// Opened by the pedal's address (or openrig.local, which only works on its
+// hotspot): offer the name, once it is known to work from this device. The
+// check loads an icon from the name; a phone that cannot resolve .local
+// names (Android 11 and older) never sees the offer.
+function offerName() {
+  const key = `openrig.move.${location.host}`;
+  if (!pedal.url || onPedalName() || installed() || remembered(key)) return;
+  const probe = new Image();
+  probe.onload = () => {
+    $("move-name").textContent = pedal.name;
+    $("move-go").textContent = `Open ${pedal.name}`;
+    $("move-go").href = `${pedal.url}/`;
+    $("move").hidden = false;
+  };
+  probe.src = `${pedal.url}/icon-192.png?check=${Date.now()}`;
+  $("move-later").onclick = () => {
+    remember(key);
+    $("move").hidden = true;
+  };
+}
+
+function homeSteps() {
+  const where = pedal.url ? `Open the remote at ${pedal.url}, then` : "Then";
+  const ios = "on iPhone and iPad: Share, then Add to Home Screen";
+  const android = "on Android: the browser menu (⋮), then Add to Home screen";
+  const steps = PLATFORM === "ios" ? ios : PLATFORM === "android" ? android : `${ios}; ${android}`;
+  return `${where} ${steps}. It opens this pedal at home and on its hotspot.`;
+}
+
+// Chrome only offers its own install over HTTPS; kept for when it does
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+});
+
+let installTimer = 0;
+function scheduleInstallHint() {
+  const key = "openrig.install-hint";
+  if (installTimer || !onPedalName() || installed() || remembered(key)) return;
+  if (PLATFORM === "other" && !installPrompt) return;
+  // Not over the first look at the pedal
+  installTimer = setTimeout(() => {
+    if ($("app").hidden) { installTimer = 0; return; }
+    $("install-text").textContent = installPrompt
+      ? "Add OpenRig to your home screen: it opens this pedal directly."
+      : PLATFORM === "ios"
+        ? "Add OpenRig to your Home Screen: tap Share, then Add to Home Screen."
+        : "Add OpenRig to your home screen: browser menu (⋮), then Add to Home screen.";
+    $("install-go").hidden = !installPrompt;
+    $("install").hidden = false;
+  }, 20000);
+  const close = () => {
+    remember(key);
+    $("install").hidden = true;
+  };
+  $("install-close").onclick = close;
+  $("install-go").onclick = async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => null);
+    installPrompt = null;
+    close();
+  };
 }
 
 start();

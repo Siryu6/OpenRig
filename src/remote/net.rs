@@ -89,6 +89,36 @@ pub fn local_names(hostname: &str) -> Vec<String> {
     names
 }
 
+/// The pedal's own mDNS name, `<host name>.local` ("openrig-3f2a.local" on
+/// the pedalboard OS, which announces it and answers it on its hotspot):
+/// the address a phone keeps, whatever the pedal's IP. None for an empty,
+/// `localhost` or invalid host name.
+pub fn mdns_name(hostname: &str) -> Option<String> {
+    let hostname = hostname
+        .trim()
+        .trim_end_matches(".local")
+        .to_ascii_lowercase();
+    let valid = !hostname.is_empty()
+        && hostname.len() <= 63
+        && hostname != "localhost"
+        && !hostname.starts_with('-')
+        && !hostname.ends_with('-')
+        && hostname
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    valid.then(|| format!("{hostname}.local"))
+}
+
+/// The address to open the remote at by name: `http://<name>` with the port
+/// when it is not 80
+pub fn url(name: &str, port: u16) -> String {
+    if port == 80 {
+        format!("http://{name}")
+    } else {
+        format!("http://{name}:{port}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +196,26 @@ mod tests {
         assert!(!is_same_origin(Some("null"), "10.42.0.1"));
         assert!(!is_same_origin(Some("http://evil.example"), "10.42.0.1"));
         assert!(!is_same_origin(Some("http://10.42.0.1:8080"), "10.42.0.1"));
+    }
+
+    #[test]
+    fn mdns_name_of_the_pedal() {
+        assert_eq!(
+            mdns_name("openrig-3f2a\n").as_deref(),
+            Some("openrig-3f2a.local")
+        );
+        assert_eq!(mdns_name("Studio-PC").as_deref(), Some("studio-pc.local"));
+        assert_eq!(mdns_name("pedal.local").as_deref(), Some("pedal.local"));
+        for none in ["", "localhost", "-x", "x-", "a b", "a.b", "(none)"] {
+            assert_eq!(mdns_name(none), None, "{none}");
+        }
+        assert!(local_names("openrig-3f2a")
+            .iter()
+            .any(|n| n == "openrig-3f2a.local"));
+        assert_eq!(url("openrig-3f2a.local", 80), "http://openrig-3f2a.local");
+        assert_eq!(
+            url("openrig-3f2a.local", 8080),
+            "http://openrig-3f2a.local:8080"
+        );
     }
 }
