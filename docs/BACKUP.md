@@ -33,7 +33,7 @@ for the code:
 | Part | Files in `<data>` | In a backup |
 |---|---|---|
 | Settings | `session.json`, `routing.json`, `eq-profiles.json`, `hardware.json`, `network-midi.json`, `param-layout.json`, `favorite-blocks.json` | Always |
-| Presets | `presets/`, `block-presets/` (block settings) | Always |
+| Presets | `presets/`, `block-presets/` (block settings), `lv2-state/` (files that saved plugin states name) | Always |
 | Setlists | `scenes/` | Always |
 | Rigs | `rigs/` | Always |
 | Loops | `loops/` | Always |
@@ -47,6 +47,7 @@ Never in a backup:
   Sign in again after a restore on another pedal.
 - Wi-Fi networks and their keys (kept by the OS, outside `<data>`).
 - Caches: `store/` and `update/`.
+- `lv2-state/scratch/`: what running plugins are making, removed at start.
 
 A restore never touches these files either: they stay as they are.
 

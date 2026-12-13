@@ -20,6 +20,7 @@
 //!   world of a running catalogue (instantiation, freeing an instance,
 //!   saving, restoring).
 
+use super::lv2_state_dir::{FILES_DIR, SCRATCH_DIR, STATE_DIR};
 use crate::sync::MutexExt;
 use lilv::sys as lib;
 use lv2_raw::core::LV2Feature;
@@ -42,8 +43,6 @@ pub const VIRTUAL_ROOT: &str = "/openrig-data/";
 const STATE_URI: &str = "urn:openrig:state";
 /// A state larger than this is not kept (presets stay small to load)
 pub const MAX_STATE_BYTES: usize = 256 * 1024;
-/// Folder of the data directory with the files of saved states
-const STATE_DIR: &str = "lv2-state";
 
 // LV2_State_Flags
 const IS_POD: u32 = 1;
@@ -58,7 +57,7 @@ pub fn lock() -> MutexGuard<'static, ()> {
 /// Remove what instances of a previous run made at run time and no state
 /// copied (their scratch folders). At start-up, before any instance.
 pub fn clean_scratch(data_dir: &Path) {
-    let scratch = data_dir.join(STATE_DIR).join("scratch");
+    let scratch = data_dir.join(STATE_DIR).join(SCRATCH_DIR);
     if scratch.exists() {
         if let Err(e) = std::fs::remove_dir_all(&scratch) {
             warn!(path = %scratch.display(), error = %e, "Cannot clean the LV2 scratch folder");
@@ -132,12 +131,13 @@ fn keep_made_file(data_dir: &Path, file: &Path) -> std::io::Result<PathBuf> {
         .ok_or_else(|| std::io::Error::other("no file name"))?;
     let dir = data_dir
         .join(STATE_DIR)
-        .join("files")
+        .join(FILES_DIR)
         .join(format!("{:016x}", hasher.finish()));
     let copy = dir.join(name);
     if !copy.exists() {
         std::fs::create_dir_all(&dir)?;
-        let partial = dir.join(".partial");
+        // `.tmp`: never taken by a backup half written
+        let partial = dir.join(".partial.tmp");
         std::fs::write(&partial, &bytes)?;
         std::fs::rename(&partial, &copy)?;
     }
@@ -302,7 +302,7 @@ impl PathFeatures {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let scratch = data_dir
             .join(STATE_DIR)
-            .join("scratch")
+            .join(SCRATCH_DIR)
             .join(format!("{}-{n}", std::process::id()));
         let context = Box::new(PathContext {
             data_dir: normalize(data_dir).unwrap_or_else(|| data_dir.to_path_buf()),
