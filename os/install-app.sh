@@ -13,10 +13,10 @@
 
 set -eu
 
-[ $# -ge 1 ] && [ $# -le 2 ] || {
-	sed -n '5s/^# \{0,1\}//p' "$0" >&2
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+	sed -n '6s/^# \{0,1\}//p' "$0" >&2
 	exit 2
-}
+fi
 bundle=$(cd "$(dirname "$0")" && pwd)/output/$1/images/app.raucb
 dest=${2:-ssh://root@127.0.0.1:2222}
 [ -f "$bundle" ] || {
