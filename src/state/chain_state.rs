@@ -151,6 +151,10 @@ pub struct EffectChainState {
     /// (see `plugins::lv2_state`): taken from the running instances before
     /// the chain is rebuilt or saved
     pub states: HashMap<usize, String>,
+    /// States the user replaced (block settings loaded): an edit of the
+    /// preset, unlike what plugins change in their state by themselves.
+    /// Not saved.
+    pub state_edits: u64,
 }
 
 impl Default for EffectChainState {
@@ -173,6 +177,7 @@ impl Default for EffectChainState {
             held_values: HashMap::new(),
             held_midi: HashMap::new(),
             states: HashMap::new(),
+            state_edits: 0,
         }
     }
 }
@@ -551,8 +556,9 @@ impl EffectChainState {
     }
 
     /// True if this chain and `other` save as the same preset, whatever
-    /// scene each one plays. Plugin states are left out: plugins may
-    /// change what they keep by themselves, which is no edit.
+    /// scene each one plays. Plugin states are left out (plugins may
+    /// change what they keep by themselves, which is no edit), except the
+    /// ones the user replaced.
     pub fn same_preset(&self, other: &Self) -> bool {
         /// The tree without what scenes change
         fn structure(nodes: &[ChainNode]) -> Vec<ChainNode> {
@@ -606,6 +612,7 @@ impl EffectChainState {
             && self.midi == other.midi
             && self.pedals == other.pedals
             && self.heard_scenes() == other.heard_scenes()
+            && self.state_edits == other.state_edits
     }
 
     /// Rebuild from a saved chain. Parameters are read by port symbol when

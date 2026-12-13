@@ -1,6 +1,6 @@
 use crate::sync::MutexExt;
 use anyhow::{anyhow, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -75,6 +75,9 @@ struct AudioLink {
     /// states are only taken from instances built for it or later, never
     /// from those of the chain it replaced
     states_from: u64,
+    /// The same for single blocks given a state of their own (a block
+    /// setting loaded): the first spec whose instance holds it
+    block_states_from: HashMap<usize, u64>,
 }
 
 /// Global application state, shared by the UI callbacks
@@ -387,11 +390,17 @@ impl AppState {
     /// same plugin. Plugins may change what they keep at any time (a file
     /// loaded, something learned), so this runs before a rebuild or a save.
     fn take_states(&self, chain: &mut EffectChainState) {
-        let since = self.audio.locked().states_from;
+        let (since, block_since) = {
+            let audio = self.audio.locked();
+            (audio.states_from, audio.block_states_from.clone())
+        };
         for (id, saved) in self.lv2_host.save_states(since) {
             let same =
                 matches!(chain.find(id), Some(ChainNode::Plugin { uri, .. }) if *uri == saved.uri);
-            if !same {
+            let current = block_since
+                .get(&id)
+                .is_none_or(|&from| saved.generation >= from);
+            if !same || !current {
                 continue;
             }
             match saved.state {
@@ -399,6 +408,24 @@ impl AppState {
                 None => chain.states.remove(&id),
             };
         }
+    }
+
+    /// Rebuild the chain with block `instance_id` given `state` (a block
+    /// setting loaded): the state of its running instance is not taken
+    /// again, neither now nor until its new instance runs
+    fn send_spec_with_state(
+        &self,
+        chain: &mut EffectChainState,
+        instance_id: usize,
+        state: String,
+    ) {
+        {
+            let mut audio = self.audio.locked();
+            let next = audio.generation + 1;
+            audio.block_states_from.insert(instance_id, next);
+        }
+        chain.states.insert(instance_id, state);
+        self.send_spec(chain);
     }
 
     /// The live chain with the plugin states as they are now: what a

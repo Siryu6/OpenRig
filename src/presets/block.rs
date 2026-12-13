@@ -32,6 +32,12 @@ pub struct BlockPreset {
     /// Files of an LV2 plugin's file parameters, by parameter URI
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub files: BTreeMap<String, String>,
+    /// What the LV2 plugin keeps besides its controls (the state
+    /// extension), as in a preset's `chain.states`: Turtle, files under
+    /// `/openrig-data/`. None: the plugin keeps nothing, or the setting
+    /// was saved before states were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 /// The file of one plugin
@@ -341,6 +347,30 @@ mod tests {
         assert!(file_name("urn:pedalboard:nam-amp-cab").starts_with("nam-amp-cab-"));
         assert!(file_name("").starts_with("plugin-"));
         assert_eq!(a, file_name("http://example.org/plugins/fx#delay"));
+    }
+
+    #[test]
+    fn plugin_states_are_kept_and_only_when_there_is_one() {
+        let dir = temp();
+        let mut presets = BlockPresets::load(&dir);
+        let turtle = "<urn:openrig:state> <urn:x#v> \"1\" .";
+        let stateful = BlockPreset {
+            state: Some(turtle.to_string()),
+            ..preset("Stateful", 0.3)
+        };
+        presets.save(FX, stateful.clone()).unwrap();
+        presets.save(FX, preset("Plain", 0.4)).unwrap();
+
+        let text = std::fs::read_to_string(dir.join(DIR).join(file_name(FX))).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["presets"][1]["state"], turtle);
+        // No state: no field, as settings saved before states were
+        assert!(json["presets"][0].get("state").is_none());
+
+        let again = BlockPresets::load(&dir);
+        assert_eq!(again.get(FX, "stateful"), Some(&stateful));
+        assert_eq!(again.get(FX, "plain").map(|p| &p.state), Some(&None));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

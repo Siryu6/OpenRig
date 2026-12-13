@@ -18,7 +18,8 @@ What OpenRig does, in more technical detail than the
   port) get them back. The state is saved through lilv off the audio thread
   (on the UI thread, while the plugin keeps running, which the extension
   allows), whenever the chain is about to be rebuilt, a preset is stored or
-  the session is written, and lands in the preset as `chain.states`
+  the session is written or a block setting is saved, and lands in the
+  preset as `chain.states`
   (Turtle text per block; older presets have none and still load). It is
   restored on the builder thread right after instantiation, before the
   saved parameters and files, so a file parameter of the preset wins; the
@@ -368,11 +369,12 @@ What OpenRig does, in more technical detail than the
   Save button and as a dot by the scene name. A setlist maps footswitch
   slots to presets, all preloaded in memory.
 - **Block settings** (block presets): the editor's Settings card saves a
-  block's values (and its model or files) under a name, for every block of
-  that plugin, and loads them in any preset. The list shows the saved ones
+  block's values (and its model or files, and the plugin's LV2 state when it
+  keeps one) under a name, for every block of that plugin, and loads them
+  in any preset. The list shows the saved ones
   (rename, delete) first, then the plugin's factory presets; the knob
   strip's Settings field lists both. Loading one is an ordinary edit of the
-  current scene, applied live unless it changes a file. Stored in
+  current scene, applied live unless it changes a file or the plugin state. Stored in
   `<data>/block-presets/` and backed up with the presets. See
   [SCENES.md](SCENES.md#block-settings).
 - **Rigs**: share a preset as a `.openrig` file with the plugins and models

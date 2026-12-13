@@ -38,6 +38,8 @@ pub struct Lv2Host {
 pub struct SavedState {
     /// The plugin of the instance it was saved from
     pub uri: String,
+    /// Spec generation the instance was built for
+    pub generation: u64,
     /// The state (Turtle); None: the plugin keeps nothing
     pub state: Option<String>,
 }
@@ -213,6 +215,7 @@ impl Lv2Host {
                 .map(|(id, saved)| {
                     let saved = SavedState {
                         uri: saved.uri,
+                        generation: saved.generation,
                         state: saved.state,
                     };
                     (id, saved)

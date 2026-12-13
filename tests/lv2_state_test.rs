@@ -9,10 +9,13 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use pedalboard::audio::ChainNode;
+use pedalboard::audio::{ChainNode, ChainSwitcher};
+use pedalboard::plugins::chain::no_io;
 use pedalboard::plugins::lv2_host::host_with_data;
 use pedalboard::plugins::{ChainCommand, ChainSpec, EffectChain};
+use pedalboard::state::app_state::AppState;
 
 mod support;
 
@@ -250,6 +253,91 @@ fn plugin_state_is_saved_and_restored_with_its_files() {
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(output(&mut chain), 0.0);
     drop(chain);
+
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(data);
+}
+
+/// Run the switcher until its output is `want` (the chain sent built and
+/// crossfaded in)
+fn settle(switcher: &mut ChainSwitcher, want: f32) {
+    let start = std::time::Instant::now();
+    let mut last = f32::NAN;
+    while start.elapsed() < std::time::Duration::from_secs(10) {
+        let (mut left, mut right) = (vec![0.0f32; 128], vec![0.0f32; 128]);
+        let crossfading = no_io(|io| switcher.process_io(&mut left, &mut right, io));
+        last = left[127];
+        if last == want && !crossfading {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("output {last}, not {want}");
+}
+
+#[test]
+fn block_settings_bring_the_state_back() {
+    let Some(root) = support::build_bundle("state", SOURCE, MANIFEST, TTL) else {
+        eprintln!("skipped: cannot compile the test plugin (no C compiler or LV2 headers)");
+        return;
+    };
+    let data = data_dir();
+    let host = Arc::new(host_with_data(&support::lv2_path(&root), &data));
+    let state = AppState::with_host(host.clone(), data.clone()).unwrap();
+    let (mut switcher, control) = ChainSwitcher::new(host, 48000.0, 128, 5.0).unwrap();
+    state.set_audio_control(control);
+
+    // Level 7 puts 70 in the plugin's state; back at 3 it keeps it
+    let first = state.add_plugin(URI).unwrap();
+    settle(&mut switcher, 0.0);
+    state.set_parameter(first, 0, 7.0).unwrap();
+    settle(&mut switcher, 70.0);
+    state.set_parameter(first, 0, 3.0).unwrap();
+    settle(&mut switcher, 70.0);
+    state.save_block_setting(first, "Seventy").unwrap();
+    let saved = state.block_settings(first);
+    assert_eq!(saved[0].name, "Seventy");
+    let text = std::fs::read_to_string(
+        data.join("block-presets")
+            .join(pedalboard::presets::block::file_name(URI)),
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let turtle = json["presets"][0]["state"].as_str().unwrap().to_string();
+    assert!(
+        turtle.contains("file:///openrig-data/lv2-state/files/"),
+        "{turtle}"
+    );
+
+    // A new block of the plugin starts empty, then gets the setting
+    state.remove_node(first).unwrap();
+    let other = state.add_plugin(URI).unwrap();
+    settle(&mut switcher, 0.0);
+    state.apply_block_setting(other, 0).unwrap();
+    // Saved before the new instance runs, the preset has the setting's
+    // state, not the one of the instance it replaces
+    let id = state.save_preset("Before".into()).unwrap();
+    let preset = std::fs::read_to_string(data.join("presets").join(format!("{id}.json"))).unwrap();
+    let preset: serde_json::Value = serde_json::from_str(&preset).unwrap();
+    assert_eq!(
+        preset["chain"]["states"][other.to_string()],
+        turtle.as_str()
+    );
+    // The plugin read its value back from the file the state names
+    settle(&mut switcher, 71.0);
+    // From now on the new instance's state is the one taken
+    let id = state.save_preset("After".into()).unwrap();
+    let preset = std::fs::read_to_string(data.join("presets").join(format!("{id}.json"))).unwrap();
+    let preset: serde_json::Value = serde_json::from_str(&preset).unwrap();
+    let now = preset["chain"]["states"][other.to_string()]
+        .as_str()
+        .unwrap();
+    // 71 now, kept in a file of its own
+    assert_ne!(now, turtle);
+    assert!(
+        now.contains("file:///openrig-data/lv2-state/files/"),
+        "{now}"
+    );
 
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::remove_dir_all(data);
