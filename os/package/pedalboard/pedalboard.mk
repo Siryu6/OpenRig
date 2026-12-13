@@ -43,12 +43,18 @@ PEDALBOARD_CARGO_ENV = \
 # build (cargo is ready by then, unlike at the rsync step). Before the
 # build rather than the configure step, so `pedalboard-rebuild` picks up a
 # changed Cargo.lock. Needs network access for new crates (they are cached
-# in the Buildroot download dir).
+# in the Buildroot download dir). Only when Cargo.lock changed since the
+# last vendoring: vendoring writes every crate again, and the build scripts
+# that watch their files (aws-lc-sys, Slint's compiler) would run again,
+# with all that depends on them.
 define PEDALBOARD_VENDOR_CRATES
 	cd $(@D) && mkdir -p .cargo $(BR_CARGO_HOME) && \
+	if ! cmp -s Cargo.lock .cargo/vendored.lock; then \
 		$(HOST_MAKE_ENV) CARGO_HOME=$(BR_CARGO_HOME) \
 		flock $(BR_CARGO_HOME)/.br-lock \
-		cargo vendor --locked VENDOR > .cargo/config.toml
+		cargo vendor --locked VENDOR > .cargo/config.toml && \
+		cp Cargo.lock .cargo/vendored.lock; \
+	fi
 endef
 PEDALBOARD_PRE_BUILD_HOOKS += PEDALBOARD_VENDOR_CRATES
 
