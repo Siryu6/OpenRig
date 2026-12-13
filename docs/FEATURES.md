@@ -224,6 +224,12 @@ What OpenRig does, in more technical detail than the
   without NetworkManager) Settings says Wi-Fi is managed by the system.
   The card also shows the IPv4 address of each connected Ethernet and Wi-Fi
   device, to reach the pedal over SSH.
+- **Pedal name and home screen app**: each pedal answers as
+  `openrig-xxxx.local` on the network (mDNS) and on its hotspot (DNS), the
+  same xxxx as the hotspot `OpenRig-XXXX`. The web remote can be added to a
+  phone's home screen from that name and then opens this pedal at home or
+  on stage; opened by an IP it offers the name, and it hints at Add to Home
+  Screen once. See [REMOTE.md](REMOTE.md#on-the-phones-home-screen).
 - **Light theme**: Settings → Display switches the screen to light panels
   and dark text, for daylight; dark stays the default. The rack blocks,
   knobs, faders, footswitches and LEDs keep their dark hardware look. Kept

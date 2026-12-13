@@ -12,6 +12,9 @@ export global RemoteControl {
     in property <bool> headless: false;
     // Where to open it ("http://10.42.0.1"), one per line
     in property <string> addresses: "";
+    // Where to open it by the pedal's name ("http://openrig-3f2a.local"),
+    // "" without one: the address a phone's home screen app keeps
+    in property <string> url: "";
     in property <int> clients: 0;
     // The pedal's own Wi-Fi: "" (not on this system), "off", "waiting",
     // "on OpenRig-1A2B", "unavailable <why>"
@@ -101,7 +104,16 @@ export component RemoteCard inherits Card {
 
         if RemoteControl.enabled: VerticalLayout {
             spacing: Theme.space-sm;
-            if RemoteControl.addresses != "": Text {
+            if RemoteControl.url != "": Text {
+                text: "Open in the browser: " + RemoteControl.url;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+            if RemoteControl.url != "": Line {
+                text: "This name stays when the pedal's address changes, and works on its hotspot too: add the page to your phone's home screen from there. Or by address: " + (RemoteControl.addresses != "" ? RemoteControl.addresses : "none yet") + ".";
+            }
+            if RemoteControl.url == "" && RemoteControl.addresses != "": Text {
                 text: "Open in the browser: " + RemoteControl.addresses;
                 color: Theme.text-primary;
                 font-size: Theme.font-body;

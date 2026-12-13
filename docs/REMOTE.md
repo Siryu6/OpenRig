@@ -90,6 +90,60 @@ dnsmasq). It reaches nothing else: no Internet through the pedal. Wi-Fi
 cards that cannot be an access point (some x86 ones) say so in Settings and
 on the Status page; the remote control still works over Ethernet or Wi-Fi.
 
+## On the phone's home screen
+
+The remote can sit on a phone's home screen like an app and open its own
+pedal directly, at home or on the hotspot, with no Internet and no screen on
+the pedal. Steps for users: [Install the Editor on your phone](https://docs.openrig.eu/setup/home-screen/).
+
+- **Add it from the pedal's name**, `http://<host name>.local`
+  (`openrig-xxxx.local` on the pedalboard OS), shown first in Settings →
+  Remote control and on the Status page. The home screen app opens the
+  address it was added from. Added from `http://openrig-xxxx.local` it finds the
+  pedal whatever its IP, and on the hotspot too (the hotspot's DNS answers
+  the name). Added from an IP, it breaks when the router gives the pedal
+  another one.
+- **Opened by an address, the page offers the name.** When the page is
+  opened by an IP or `openrig.local` (which only works on the hotspot), it
+  loads an icon from `http://openrig-xxxx.local` first; if that works from
+  this phone, a banner offers to open the remote there ("Not now" is
+  remembered for that address). A phone that cannot resolve `.local` names
+  never sees the offer. Cookies belong to an address: the user signs in
+  again on the name.
+- **Install hint.** On the name, signed in, 20 s after the remote opens and
+  not already on the home screen, a small bar says how to add it: iPhone and
+  iPad, Share → Add to Home Screen; Android, browser menu → Add to Home
+  screen. Closed once, it never comes back; the Status page keeps the steps.
+- **What the page gives the phone**: a manifest (`id`, `start_url` and
+  `scope` `/`, name, theme, PNG icons 192 and 512 and a maskable 512), an
+  `apple-touch-icon` (180 × 180), the Apple web app meta tags (capable,
+  title, `black-translucent` status bar), `viewport-fit=cover` with the
+  safe areas kept clear of the notch. The PNGs are made from `web/icon.svg`
+  by `web/icons.sh` (rsvg-convert) and committed.
+
+What browsers do with a local plain-HTTP page (checked December 2026):
+
+| | iPhone / iPad | Android (Chrome) |
+|---|---|---|
+| Add to home screen | Share → Add to Home Screen, Safari and (iOS 16.4+) Chrome, Edge… | Menu → Add to Home screen |
+| Opens as | A web app, full screen with the status bar ([WebKit, iOS 16.4](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/); every site by default since [iOS 26](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/)) | A shortcut that opens a browser tab: installing as an app (WebAPK, install prompt) needs HTTPS ([web.dev](https://web.dev/articles/install-criteria)); the shortcut still takes the manifest's name, icon and `start_url` (Chromium source) |
+| Display modes | `standalone`, `browser`; `fullscreen` falls back to `standalone` ([firt.dev](https://firt.dev/notes/pwa-ios/)) | Browser tab only on HTTP |
+| Icon | `apple-touch-icon` first, then the manifest's | Manifest, maskable preferred ([web.dev](https://web.dev/articles/maskable-icon)) |
+| `.local` names | Bonjour, always; Safari needs no Local Network permission, Chrome asks for it ([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)) | Android 12 and later (mDNS in the system resolver, [AOSP](https://source.android.com/docs/core/ota/modular-system/dns-resolver)), not over a VPN; Chrome sends `.local` to the system resolver even with Secure DNS. Android 11 and older: the address, or the hotspot (its DNS answers the name) |
+| Pedal not reachable | The system's "cannot open the page" screen | Chrome's error page |
+
+No service worker on plain HTTP (they need a secure context), so there is
+no offline page: when the pedal is off or on another network, the phone
+shows its own error. The docs and the Status page say what to do: same
+network as the pedal, or its hotspot `OpenRig-XXXX`, where the name works
+too (`http://10.42.0.1` always does).
+
+Other devices on a LAN do the same: Volumio (`volumio.local`, its hotspot
+at 192.168.211.1), MOD Dwarf (`moddwarf.local` or 192.168.51.1 over USB),
+WLED (`<name>.local`, its access point at 4.3.2.1), Pi-hole (`pi.hole`,
+answered by its own DNS like our hotspot). Home Assistant gets an installed
+app on Android only over HTTPS and steers users to its native app.
+
 ## Security
 
 What it protects against: someone on the same network, or a web page open
@@ -117,8 +171,13 @@ password.
   session; the upload also needs the same `Origin`. A backup never holds
   the password, and an uploaded one is checked in full before the pedal
   restarts to restore it. See [BACKUP.md](BACKUP.md).
-- Strict Content-Security-Policy (`default-src 'self'`, no inline script),
-  `X-Frame-Options: DENY`, `nosniff`, no referrer, no caching.
+- Strict Content-Security-Policy (`default-src 'self'`, no inline script;
+  images may also come from the pedal's own name, for the check above),
+  `X-Frame-Options: DENY`, `nosniff`, no referrer, no caching. Only the PNG
+  icons may be loaded by another origin (`Cross-Origin-Resource-Policy:
+  cross-origin`); the rest is `same-origin`.
+- `GET /api/session` tells the pedal's name before signing in, as mDNS
+  already does on the network; nothing else is shown without a session.
 
 Limits:
 

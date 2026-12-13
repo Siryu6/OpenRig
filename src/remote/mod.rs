@@ -73,6 +73,9 @@ pub struct Remote {
     status: Mutex<Status>,
     /// Names of the pedal accepted in the Host header
     names: Vec<String>,
+    /// The pedal's own mDNS name ("openrig-3f2a.local"), the address the
+    /// phone app keeps
+    name: Option<String>,
     /// Where backups are read from and restored to
     data_dir: std::path::PathBuf,
     /// Called once a backup uploaded is ready: the app restarts to restore it
@@ -100,6 +103,7 @@ impl Remote {
             dispatcher: Mutex::new(None),
             status: Mutex::new(status),
             names: net::local_names(&hostname),
+            name: net::mdns_name(&hostname),
             data_dir: data_dir.to_path_buf(),
             restore_hook: Mutex::new(None),
         })
@@ -131,6 +135,17 @@ impl Remote {
 
     pub fn status(&self) -> Status {
         self.status.locked().clone()
+    }
+
+    /// The pedal's own mDNS name ("openrig-3f2a.local"), if it has one
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Where to open the remote by name ("http://openrig-3f2a.local")
+    pub fn url(&self) -> Option<String> {
+        let port = self.status.locked().port;
+        self.name.as_deref().map(|name| net::url(name, port))
     }
 
     pub fn set_port(&self, port: u16) {

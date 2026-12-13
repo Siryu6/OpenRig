@@ -6,12 +6,26 @@
 <meta name="theme-color" content="#16181d">
 <meta name="color-scheme" content="dark">
 <title>OpenRig</title>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="OpenRig">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
 </head>
 <body>
+
+<aside id="move" class="banner" hidden>
+  <p>This pedal has its own name, <b id="move-name"></b>. It stays the same when the pedal's address changes, at home and on its hotspot: open the remote there (and sign in again), then add it to your home screen.</p>
+  <div class="row">
+    <a id="move-go" class="button primary" href="/">Open</a>
+    <button id="move-later">Not now</button>
+  </div>
+</aside>
 
 <section id="login" class="login" hidden>
   <form id="login-form" class="login-card" autocomplete="on">
@@ -94,6 +108,9 @@
       <button id="logout-all" class="danger">Sign out all devices</button>
     </div>
 
+    <h2 class="section">On your home screen</h2>
+    <p class="muted" id="home-steps"></p>
+
     <h2 class="section">Backup</h2>
     <p class="muted">One file with presets, setlists, rigs, loops and settings. Passwords, accounts and Wi-Fi keys are never in it.</p>
     <label class="check"><input id="backup-full" type="checkbox"> Include models and plugins (larger)</label>
@@ -106,6 +123,13 @@
       <button id="backup-restore" class="danger">Restore</button>
     </div>
   </div>
+
+  <aside id="install" class="install" hidden>
+    <img src="/icon-192.png" alt="" class="install-icon">
+    <p id="install-text"></p>
+    <button id="install-go" class="primary" hidden>Install</button>
+    <button id="install-close" class="install-close" aria-label="Close">&#10005;</button>
+  </aside>
 
   <div id="toast" class="toast" hidden></div>
 </section>

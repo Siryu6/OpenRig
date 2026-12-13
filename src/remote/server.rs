@@ -143,6 +143,10 @@ fn router(state: Shared) -> Router {
         .route("/app.js", get(web::script))
         .route("/app.css", get(web::style))
         .route("/icon.svg", get(web::icon))
+        .route("/icon-192.png", get(web::icon_192))
+        .route("/icon-512.png", get(web::icon_512))
+        .route("/icon-maskable-512.png", get(web::icon_maskable))
+        .route("/apple-touch-icon.png", get(web::apple_touch_icon))
         .route("/manifest.webmanifest", get(web::manifest))
         .route("/api/session", get(session))
         .route("/api/login", post(login))
@@ -203,10 +207,15 @@ async fn guard(
             return plain(StatusCode::FORBIDDEN, "Forbidden");
         }
     }
+    // The icons may be loaded by the page opened at another address of the
+    // pedal: it checks that the pedal's name works from the phone
+    let icon = request.uri().path().starts_with("/icon-");
     let mut response = next.run(request).await;
     let h = response.headers_mut();
+    let by_name = state.remote.url().unwrap_or_default();
     let csp = format!(
-        "default-src 'self'; connect-src 'self' ws://{host} wss://{host}; img-src 'self' data: blob:; \
+        "default-src 'self'; connect-src 'self' ws://{host} wss://{host}; \
+         img-src 'self' data: blob: {by_name}; \
          style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; \
          base-uri 'none'; form-action 'self'"
     );
@@ -229,7 +238,7 @@ async fn guard(
     );
     h.insert(
         "Cross-Origin-Resource-Policy",
-        HeaderValue::from_static("same-origin"),
+        HeaderValue::from_static(if icon { "cross-origin" } else { "same-origin" }),
     );
     response
 }
@@ -252,7 +261,14 @@ fn signed_in(state: &Shared, headers: &HeaderMap) -> bool {
 }
 
 async fn session(State(state): State<Shared>, headers: HeaderMap) -> Response {
-    Json(serde_json::json!({ "signed_in": signed_in(&state, &headers) })).into_response()
+    // The name is announced over mDNS anyway: the page offers it before
+    // signing in, so the phone app is added with the address that stays
+    Json(serde_json::json!({
+        "signed_in": signed_in(&state, &headers),
+        "name": state.remote.name(),
+        "url": state.remote.url(),
+    }))
+    .into_response()
 }
 
 #[derive(serde::Deserialize)]
@@ -350,6 +366,8 @@ async fn status(State(state): State<Shared>, headers: HeaderMap) -> Response {
     let status = state.remote.status();
     Json(serde_json::json!({
         "version": status.version,
+        "name": state.remote.name(),
+        "url": state.remote.url(),
         "editor": status.editor,
         "port": status.port,
         "clients": state.remote.clients(),

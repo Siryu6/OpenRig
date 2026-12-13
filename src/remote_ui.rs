@@ -320,6 +320,7 @@ fn stop(app: &App) {
     global.set_enabled(false);
     global.set_clients(0);
     global.set_addresses("".into());
+    global.set_url("".into());
     write_status_file("off");
 }
 
@@ -327,6 +328,7 @@ fn refresh_card(app: &App) {
     let Some(remote) = active() else { return };
     let global = app.global::<RemoteControl>();
     global.set_clients(remote.clients() as i32);
+    global.set_url(remote.url().unwrap_or_default().into());
     let hotspot = std::fs::read_to_string(HOTSPOT_STATUS)
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
