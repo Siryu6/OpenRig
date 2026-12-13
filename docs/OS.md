@@ -328,7 +328,8 @@ one network have two names.
 (respawned), runs only while the remote control (a password is set) or
 Network MIDI is on: mDNS on the wired and Wi-Fi interfaces (UDP 5353), to
 announce `openrig-xxxx.local` and the Network MIDI session
-(`_apple-midi._udp`), IPv4 only: a global IPv6 address published there
+(`_apple-midi._udp`), IPv4 only (no IPv6 address record either, even over
+IPv4): a global IPv6 address published there
 would send phones to an address the remote control refuses (it serves
 private and link-local clients). It starts again when a network card comes
 or goes.
