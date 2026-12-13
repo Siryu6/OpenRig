@@ -1103,4 +1103,71 @@ mod tests {
         drop(server);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// Every built-in file through the router, with the guard: a route
+    /// lost on the way (or a wrong content type) fails here
+    #[test]
+    fn every_web_file_is_served() {
+        use axum::extract::connect_info::MockConnectInfo;
+        use tower::ServiceExt;
+
+        let (remote, dir, _) = remote();
+        let shared = Shared {
+            remote,
+            hashing: Arc::new(Semaphore::new(1)),
+        };
+        let app = router(shared).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5000))));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        assert!(!web::FILES.is_empty());
+        for file in web::FILES {
+            let request = Request::builder()
+                .uri(file.path)
+                .header(header::HOST, "127.0.0.1:8080")
+                .body(axum::body::Body::empty())
+                .expect("request");
+            let (status, content_type, body) = runtime.block_on(async {
+                let response = app.clone().oneshot(request).await.expect("response");
+                let status = response.status();
+                let content_type = response
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string();
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .expect("body");
+                (status, content_type, body)
+            });
+            assert_eq!(status, StatusCode::OK, "{}", file.path);
+            assert_eq!(content_type, file.content_type, "{}", file.path);
+            assert!(body.as_ref() == file.body, "{}: other bytes", file.path);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Every file of web/ is in the table (icons.sh only makes the PNGs)
+    #[test]
+    fn every_file_of_web_is_listed() {
+        let web_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+        let entries = std::fs::read_dir(&web_dir).expect("web/");
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".sh") {
+                continue;
+            }
+            let path = if name == "index.html" {
+                "/".to_string()
+            } else {
+                format!("/{name}")
+            };
+            assert!(
+                web::FILES.iter().any(|f| f.path == path),
+                "web/{name} is not in web::FILES"
+            );
+        }
+    }
 }

@@ -130,7 +130,10 @@ the pedal. Steps for users: [Install the Editor on your phone](https://docs.open
   `apple-touch-icon` (180 × 180), the Apple web app meta tags (capable,
   title, `black-translucent` status bar), `viewport-fit=cover` with the
   safe areas kept clear of the notch. The PNGs are made from `web/icon.svg`
-  by `web/icons.sh` (rsvg-convert) and committed.
+  by `web/icons.sh` (rsvg-convert) and committed. Every file of `web/` is
+  listed once in `src/remote/web.rs` (path, content type) and built into
+  the program; a test fetches each one through the server's router and
+  fails when a file of `web/` is missing from that table.
 
 What browsers do with a local plain-HTTP page (checked December 2026):
 
