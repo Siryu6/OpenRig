@@ -106,7 +106,9 @@ image in `os/output/x86_64/qemu`, with a root shell on the serial console
 `disk.img` there to start again from a first boot (the keys are only copied
 then). `QEMU_SCREEN=1024x600` sets
 the display size. `QEMU_GPU=std` swaps virtio-gpu for a plain VGA card the
-image has no driver for, to check the `simpledrm` fallback. The copy's JACK buffer is
+image has no driver for, to check the `simpledrm` fallback, and
+`QEMU_GPU=none` boots with no display at all (no VNC), as a pedal without a
+screen: the app runs headless and only the web remote shows it. The copy's JACK buffer is
 1024 x 3: QEMU's sound card cannot keep up with 128 x 2.
 
 ## Flash

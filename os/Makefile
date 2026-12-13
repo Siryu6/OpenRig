@@ -88,7 +88,8 @@ docker-%:
 # SSH on 127.0.0.1:2222 with QEMU_KEYS (a public key file), VNC on :5900.
 # The disk is kept in output/x86_64/qemu; delete it for a first boot again.
 # QEMU_SCREEN sets the display size, e.g. 1024x600 for a 10" screen.
-# QEMU_GPU=std boots with a plain VGA card (no driver: simpledrm fallback).
+# QEMU_GPU=std boots with a plain VGA card (no driver: simpledrm fallback),
+# QEMU_GPU=none without any display (headless app, web remote only).
 QEMU_DIR = $(OUTPUT)/x86_64/qemu
 QEMU_KEYS ?=
 QEMU_SCREEN ?= 1280x800
