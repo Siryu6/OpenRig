@@ -26,6 +26,9 @@ if [ -z "$card" ] || ! grep -q "\[$card *\]" /proc/asound/cards; then
 	exit 1
 fi
 
+# A card that just appeared gets its mixer settings from udev
+# (/usr/libexec/pedalboard/mixer): wait for them, or JACK can time out
+udevadm settle --timeout=10 2>/dev/null
 logger -t jackd "starting on $card: $sample_rate Hz, $period x $periods frames"
 # Real-time priority for the server and its clients, without root (util-linux
 # prlimit and setpriv, not the BusyBox applets of the same name)

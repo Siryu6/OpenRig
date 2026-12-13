@@ -1,0 +1,3 @@
+# Mixer settings of a sound card, restored when it appears: before jackd
+# starts at boot, or when it is plugged in (/usr/libexec/pedalboard/mixer)
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC*", KERNELS!="card*", RUN+="/usr/libexec/pedalboard/mixer restore %n"

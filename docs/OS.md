@@ -282,6 +282,32 @@ restarts two services:
 NetworkManager (Wi-Fi, Ethernet), chrony (time) and dropbear (SSH) run as
 well, with what they need (udev, syslog, D-Bus); nothing else by default.
 
+### Mixer settings
+
+A sound card's mixer (its inputs, routing and gains) starts with the
+driver's defaults, and some codecs route nothing then: JACK times out on
+the card (`ALSA: poll time out` in the log). So when a card appears, before
+jackd starts at boot or when it is plugged in, a udev rule runs
+`/usr/libexec/pedalboard/mixer restore`, which applies, in this order:
+
+1. the settings saved for that card in `/var/lib/alsa/asound.state` (on
+   `/data`);
+2. the image's default for the card, in `/usr/share/pedalboard/alsa/`.
+   The Raspberry Pi Codec Zero (card `Zero`, or `IQaudIOCODEC` for the
+   IQaudIO board) gets AUX IN as the input and the headphone jack as the
+   output, from Raspberry Pi's
+   [Pi-Codec](https://github.com/raspberrypi/Pi-Codec) states;
+3. otherwise the driver's defaults stay, as before.
+
+Settings changed over SSH (`amixer`) are saved at power off
+(`/etc/init.d/S02mixer`), for the changed cards only: a card left alone
+keeps following the image's default, which an update can improve. After a
+power cut nothing is saved: run `alsactl store` to save every card at
+once. Removing `/var/lib/alsa/asound.state` goes back to the defaults at
+the next boot. A default for another card is one more `.state` file in
+`os/board/common/rootfs-overlay/usr/share/pedalboard/alsa/`
+(`alsactl -f <file> store <card>` writes one).
+
 Network MIDI (off by default, Settings → MIDI, see [MIDI.md](MIDI.md#network-midi))
 adds two, started by `/usr/libexec/pedalboard/network-midi` from inittab
 (respawned) only while it is on:
@@ -373,6 +399,12 @@ lies behind them:
   security of the network (`grep -E "nmcli|Wi-Fi" /var/log/messages`), and
   `pedalboard-report` adds what NetworkManager and wpa_supplicant said.
   `wifi_country` matters for channels 12–13 and 5 GHz DFS channels.
+- **JACK times out on a sound HAT** (`ALSA: poll time out`, then
+  `Reached max retry cnt`): the codec's mixer routes nothing. Set it with
+  `amixer -c <card> sset <control> <value>`, then `alsactl store`;
+  `pedalboard-report` shows the saved cards and what `mixer` restored at
+  boot. See
+  [Mixer settings](#mixer-settings).
 - **A silent output.** `cat /proc/asound/card<card>/pcm0p/sub0/hw_params`
   shows how many channels JACK opened the card with. After
   `killall jackd; speaker-test …`, init starts jackd again 2 s later and
