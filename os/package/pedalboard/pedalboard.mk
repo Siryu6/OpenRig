@@ -41,6 +41,13 @@ PEDALBOARD_CARGO_ENV = \
 	PKG_CONFIG_ALLOW_CROSS=1 \
 	TARGET_CMAKE_TOOLCHAIN_FILE="$(HOST_DIR)/share/buildroot/toolchainfile.cmake"
 
+# Incremental for the quick app builds (pedalboard-app below): a one-line
+# change then rebuilds in about half the time. Images and releases are not.
+# Going from one to the other compiles every crate again, once.
+ifeq ($(PEDALBOARD_INCREMENTAL),y)
+PEDALBOARD_CARGO_ENV += CARGO_PROFILE_RELEASE_INCREMENTAL=true
+endif
+
 # The cargo infrastructure vendors the crates when it downloads a source
 # archive; a local source is not downloaded, so vendor it before each
 # build (cargo is ready by then, unlike at the rsync step). Before the
@@ -84,3 +91,18 @@ endef
 PEDALBOARD_POST_INSTALL_TARGET_HOOKS += PEDALBOARD_INSTALL_OPENRIG_FX
 
 $(eval $(cargo-package))
+
+# The app alone, to try a change on a pedalboard running this build's
+# system (`make -C os app-<board>`, docs/OS.md "Try an app change"): the
+# app built again, stripped as in the image, then images/app.raucb for the
+# system of the last image build. No root filesystem, images or system
+# update.
+.PHONY: pedalboard-app
+pedalboard-app: pedalboard-rebuild
+	@test -f $(TARGET_DIR)/etc/pedalboard-release || \
+		{ echo "pedalboard-app: build the image first" >&2; exit 1; }
+	$(STRIPCMD) $(TARGET_DIR)/usr/bin/pedalboard
+	PATH=$(BR_PATH) BUILD_DIR=$(BUILD_DIR) BINARIES_DIR=$(BINARIES_DIR) \
+		TARGET_DIR=$(TARGET_DIR) HOST_DIR=$(HOST_DIR) \
+		$(BR2_EXTERNAL_PEDALBOARD_PATH)/board/common/make-bundle.sh \
+		$$(sed -n 's/^compatible=//p' $(TARGET_DIR)/etc/rauc/system.conf)

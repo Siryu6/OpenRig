@@ -61,7 +61,7 @@ system as an update (see [Updates](#updates)).
 
 The first run downloads Buildroot (pinned, checked by sha256) into
 `os/.cache`, then every source into `os/.cache/dl`. A first build takes about
-20 GB of disk and one to two hours (the x86_64 image also builds LLVM, for
+20 GB of disk and one to three hours (the x86_64 image also builds LLVM, for
 the Intel graphics driver); later ones reuse what is built.
 
 On macOS, Windows (WSL 2) or a Linux without the requirements, build in a
@@ -74,7 +74,8 @@ make -C os docker-rpi5               # Podman: make -C os DOCKER=podman docker-r
 
 Other targets, for one board: `make -C os rpi5-menuconfig`,
 `rpi5-linux-menuconfig`, `rpi5-pedalboard-rebuild rpi5` (rebuild the app,
-then the image), `rpi5-clean`. `make -C os help` lists them.
+then the image), `app-rpi5` (the app alone, see
+[Try an app change](#try-an-app-change)), `rpi5-clean`. `make -C os help` lists them.
 
 The app is built with `--no-default-features --features
 kms,headless,lv2,nam,tone3000,midi,splash,update,store,rigs-online,remote` (plus
@@ -110,6 +111,33 @@ image has no driver for, to check the `simpledrm` fallback, and
 `QEMU_GPU=none` boots with no display at all (no VNC), as a pedal without a
 screen: the app runs headless and only the web remote shows it. The copy's JACK buffer is
 1024 x 3: QEMU's sound card cannot keep up with 128 x 2.
+
+### Try an app change
+
+Once an image is built and running (in QEMU, or on a pedalboard flashed
+with it), an app change does not need a new image: build the app alone and
+install it as an app update (see [Updates](#updates)):
+
+```bash
+make -C os app-x86_64              # or docker-app-x86_64, app-rpi5
+make -C os install-app-x86_64      # the QEMU VM
+make -C os install-app-rpi5 PEDAL=root@openrig-1a2b.local
+```
+
+`app-<board>` builds the app again, then `images/app.raucb` for the system
+of the last image build; nothing else of the image is touched. A one-line
+change takes about two minutes on x86_64, against five to six for
+`x86_64-pedalboard-rebuild x86_64` and a new image. `install-app-<board>`
+sends the bundle over SSH (`SSH="ssh -i key"` for another key), installs it
+and restarts the app, which then runs the new build as a trial, like any app
+update.
+
+The app is built incrementally there (images and releases are not): going
+from one to the other compiles every crate again, once, and a later image
+build takes this app as it is until `x86_64-pedalboard-rebuild`. The
+pedalboard must run the same system (`OS_ID`) as the last image build and
+trust its update key: after a change under `os/board` or `os/package`,
+build and install the image again.
 
 ## Flash
 
