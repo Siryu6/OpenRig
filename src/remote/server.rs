@@ -138,16 +138,14 @@ struct Shared {
 }
 
 fn router(state: Shared) -> Router {
-    Router::new()
-        .route("/", get(web::index))
-        .route("/app.js", get(web::script))
-        .route("/app.css", get(web::style))
-        .route("/icon.svg", get(web::icon))
-        .route("/icon-192.png", get(web::icon_192))
-        .route("/icon-512.png", get(web::icon_512))
-        .route("/icon-maskable-512.png", get(web::icon_maskable))
-        .route("/apple-touch-icon.png", get(web::apple_touch_icon))
-        .route("/manifest.webmanifest", get(web::manifest))
+    let files = web::FILES.iter().fold(Router::new(), |router, file| {
+        let (content_type, body) = (file.content_type, file.body);
+        router.route(
+            file.path,
+            get(move || async move { ([(header::CONTENT_TYPE, content_type)], body) }),
+        )
+    });
+    files
         .route("/api/session", get(session))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
