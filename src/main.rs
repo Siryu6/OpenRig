@@ -370,6 +370,25 @@ fn setup_power(app: &App) {
             let _ = slint::quit_event_loop();
         });
     });
+    // The computer's power button (OS image only): Power off, as from the
+    // menu. The first press wins; the others come while switching off.
+    if app.global::<Features>().get_power() {
+        let weak = app.as_weak();
+        let buttons = pedalboard::power_button::watch(move || {
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_power_dialog() && app.get_power_action() == "poweroff" {
+                    return;
+                }
+                info!("Power button pressed");
+                app.set_power_action("poweroff".into());
+                app.set_power_dialog(true);
+                app.invoke_power("poweroff".into());
+            });
+        });
+        info!(buttons, "Power buttons watched");
+    }
     // Without the OS image: quit from the menu; quitting saves the session
     app.on_quit_app(|| {
         info!("Quitting from the menu");

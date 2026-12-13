@@ -230,7 +230,10 @@ What OpenRig does, in more technical detail than the
   in the session (`light_theme`).
 - **Power off / restart** from the menu ⋮ on the OS image (the launcher sets
   `PEDALBOARD_POWER_REQUEST`; the app saves the session and quits, the
-  launcher switches the board off). Hidden on a desktop.
+  launcher switches the board off). Hidden on a desktop. The computer's
+  power button does the same on a short press (`src/power_button.rs`: the
+  input devices declaring `KEY_POWER` at the start, such as the ACPI
+  button of a PC or the Raspberry Pi 5's button).
 - **TONE3000 Connect** (feature `tone3000`, default): Settings → TONE3000
   Connect links a [tone3000.com](https://www.tone3000.com) account with the
   OAuth device flow (QR code and short code on the screen, approved on a

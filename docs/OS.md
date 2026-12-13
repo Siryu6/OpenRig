@@ -273,8 +273,11 @@ restarts two services:
   the audio, keeping the session. Menu ⋮ → Power off switches the board
   off (or restarts it) cleanly: the app saves the session and quits, then
   its launcher runs `poweroff` / `reboot` as root. An update being tried
-  is kept first, and Restart also starts an installed update. On a Pi 5,
-  its power button starts it again.
+  is kept first, and Restart also starts an installed update. A short
+  press on the computer's power button (a mini PC's ACPI button, the Pi 5's
+  button) does the same as Power off: the app reads the input devices that
+  have a power key (its user is in `input`), no acpid is needed. On a Pi 5,
+  its power button starts it again, and holding it still cuts the power.
 
 NetworkManager (Wi-Fi, Ethernet), chrony (time) and dropbear (SSH) run as
 well, with what they need (udev, syslog, D-Bus); nothing else by default.
