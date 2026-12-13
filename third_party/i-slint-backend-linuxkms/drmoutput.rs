@@ -47,18 +47,29 @@ pub struct DrmOutput {
 
 impl DrmOutput {
     pub fn new(device_opener: &DeviceOpener) -> Result<Self, PlatformError> {
-        let mut last_err = None;
-        if let Ok(drm_devices) = std::fs::read_dir("/dev/dri/") {
-            for device in drm_devices {
-                if let Ok(device) = device.map_err(|e| format!("Error opening DRM device: {e}")) {
-                    match Self::new_with_path(device_opener, &device.path()) {
-                        Ok(dsp) => return Ok(dsp),
-                        Err(e) => last_err = Some(e),
-                    }
-                }
+        // Patched: only the primary nodes (card*), in order. Render nodes
+        // (renderD*) cannot drive a display and refuse the mode setting
+        // calls with "Permission denied", which, tried last, hid the real
+        // reason (e.g. no connected connector). Every card's error is kept.
+        let mut cards: Vec<std::path::PathBuf> = std::fs::read_dir("/dev/dri/")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("card"))
+            .map(|entry| entry.path())
+            .collect();
+        cards.sort();
+        let mut errors = Vec::new();
+        for card in cards {
+            match Self::new_with_path(device_opener, &card) {
+                Ok(dsp) => return Ok(dsp),
+                Err(e) => errors.push(format!("{}: {e}", card.display())),
             }
         }
-        Err(last_err.unwrap_or_else(|| "Could not create an egl display".into()))
+        if errors.is_empty() {
+            return Err("No DRM card in /dev/dri".into());
+        }
+        Err(errors.join("; ").into())
     }
 
     fn new_with_path(

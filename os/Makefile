@@ -4,12 +4,14 @@
 #   make -C os x86_64             x86_64 (UEFI) disk image
 #   make -C os rpi5-menuconfig    any Buildroot target, for one board
 #   make -C os rpi5-pedalboard-rebuild rpi5   rebuild the app, then the image
+#   make -C os app-x86_64         rebuild the app alone (images/app.raucb)
+#   make -C os install-app-x86_64 install it on the QEMU VM, or PEDAL=root@host
 #   make -C os qemu-x86_64        boot the x86_64 image in QEMU (SSH :2222, VNC :5900)
 #   make -C os docker-rpi5        build in a container (macOS, Windows, other
 #                                 Linux distributions)
 #
 # Outputs go to os/output/<board>/images; downloads are cached in os/.cache.
-# A first build takes about 20 GB of disk and one to two hours.
+# A first build takes about 20 GB of disk and one to three hours.
 
 BR_VERSION = 2026.02.3
 BR_SHA256 = 5a59e7501b0b4ec52c41f4bfa79412320e0b37eae5f719605a258e8d0c6fc7fb
@@ -40,7 +42,7 @@ BR_MAKE = $(MAKE) -C $(BR_DIR) O=$(OUTPUT)/$(1) BR2_EXTERNAL=$(OS_DIR) \
 all: $(BOARDS)
 
 help:
-	@sed -n '3,12s/^# \{0,1\}//p' $(OS_DIR)/Makefile
+	@sed -n '3,14s/^# \{0,1\}//p' $(OS_DIR)/Makefile
 
 buildroot: $(BR_DIR)/Makefile
 
@@ -69,6 +71,17 @@ $(1)-%: $$(OUTPUT)/$(1)/.config
 endef
 $(foreach b,$(BOARDS),$(eval $(call BOARD_TARGET,$(b))))
 
+# Try an app change (docs/OS.md): app-<board> builds the app again,
+# incrementally, and its app update for the system of the last image build;
+# install-app-<board> installs that update over SSH on the QEMU VM, or on
+# the pedalboard PEDAL (an SSH destination, e.g. root@openrig-1a2b.local)
+PEDAL ?=
+app-%: $(OUTPUT)/%/.config
+	$(call BR_MAKE,$*) pedalboard-app PEDALBOARD_INCREMENTAL=y
+
+install-app-%:
+	$(OS_DIR)/install-app.sh $* $(PEDAL)
+
 # The checkout is mounted at the same path, so Buildroot's absolute paths
 # stay valid inside and outside the container. Files are written as the
 # calling user (rootless podman, also behind a `docker` command, needs
@@ -88,7 +101,8 @@ docker-%:
 # SSH on 127.0.0.1:2222 with QEMU_KEYS (a public key file), VNC on :5900.
 # The disk is kept in output/x86_64/qemu; delete it for a first boot again.
 # QEMU_SCREEN sets the display size, e.g. 1024x600 for a 10" screen.
-# QEMU_GPU=std boots with a plain VGA card (no driver: simpledrm fallback).
+# QEMU_GPU=std boots with a plain VGA card (no driver: simpledrm fallback),
+# QEMU_GPU=none without any display (headless app, web remote only).
 QEMU_DIR = $(OUTPUT)/x86_64/qemu
 QEMU_KEYS ?=
 QEMU_SCREEN ?= 1280x800

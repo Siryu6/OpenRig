@@ -204,14 +204,18 @@ pub(crate) fn restart(_app: &App) {
     });
 }
 
-/// Start this program again with the same arguments (no supervisor)
-fn start_again() {
+/// Start this program again with the same arguments, plus `env` (in
+/// place, on Unix: same process id, for the supervisor)
+fn start_again(env: Option<(&str, String)>) {
     let Ok(exe) = std::env::current_exe() else {
         error!("Cannot find the program to start again");
         return;
     };
     let mut command = std::process::Command::new(exe);
     command.args(std::env::args_os().skip(1));
+    if let Some((key, value)) = env {
+        command.env(key, value);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -461,33 +465,103 @@ fn install_panic_hook() {
     }));
 }
 
-/// Whether the UI runs without a screen, streamed to the web remote (see
-/// pedalboard::remote::display): `display=remote`, or `auto` with no
-/// display connected. Without the remote set up, the app runs on the
-/// display as it always did.
-fn headless_mode() -> bool {
+/// Where the UI goes: on the display, or headless (drawn in memory and
+/// streamed to the web remote's Editor, see pedalboard::remote::display)
+#[derive(Default)]
+#[cfg_attr(not(all(feature = "remote", feature = "headless")), allow(dead_code))]
+struct Display {
+    headless: bool,
+    /// Drawn straight on the display (the OS image): a display that
+    /// cannot be opened makes the app run headless
+    kms: bool,
+    /// Watch for a display plugged in later
+    watch: bool,
+    /// The connectors that could not be opened (`display::FAILED_ENV`)
+    failed: Option<Vec<String>>,
+}
+
+fn choose_display() -> Display {
+    let kms = std::env::var("SLINT_BACKEND").is_ok_and(|b| b.starts_with("linuxkms"));
     #[cfg(all(feature = "remote", feature = "headless"))]
     {
         use pedalboard::remote::display;
         let mode = display::Mode::from_env();
-        let kms = std::env::var("SLINT_BACKEND").is_ok_and(|b| b.starts_with("linuxkms"));
-        let remote_on = || {
-            pedalboard::remote::auth::PasswordStore::open(&pedalboard::state::data_dir()).is_set()
-        };
-        // The password is only looked at when it matters
-        let remote_on = mode == display::Mode::Auto && kms && remote_on();
-        let decision = display::decide(mode, kms, remote_on, || {
+        let failed = std::env::var(display::FAILED_ENV)
+            .ok()
+            .map(|v| display::parse_failed(&v));
+        let decision = display::decide(mode, kms, failed.as_deref(), || {
             display::displays_waiting(display::DRIVER_WAIT)
         });
         if decision.headless {
-            info!(reason = %decision.reason, "No display: the UI is for the web remote");
-        } else if mode != display::Mode::Auto || remote_on {
+            // Without a remote password, remote_ui says how to reach it
+            info!(reason = %decision.reason, "No display: the UI runs headless, for the web remote");
+        } else if kms {
             info!(reason = %decision.reason, "UI on the display");
         }
-        decision.headless
+        Display {
+            headless: decision.headless,
+            kms,
+            watch: decision.watch,
+            failed,
+        }
     }
     #[cfg(not(all(feature = "remote", feature = "headless")))]
-    false
+    Display {
+        kms,
+        ..Display::default()
+    }
+}
+
+/// The display could not be opened, or failed while the UI ran: start
+/// again headless (in place: the same process), so the pedal never stops
+/// because it cannot draw. Returns only if that fails, or for an error
+/// that is not the display's.
+fn display_failed(display: &Display, e: slint::PlatformError) -> anyhow::Error {
+    #[cfg(all(feature = "remote", feature = "headless"))]
+    if display.kms && !display.headless {
+        use pedalboard::remote::display;
+        let found = display::connected_displays(std::path::Path::new("/sys/class/drm"));
+        warn!(
+            error = %e,
+            displays = %found.join(", "),
+            "The display cannot be opened: running headless until one is plugged in"
+        );
+        start_again(Some((display::FAILED_ENV, found.join(","))));
+    }
+    #[cfg(not(all(feature = "remote", feature = "headless")))]
+    let _ = display;
+    anyhow::anyhow!("{e}")
+}
+
+/// Set by the display watch: start again, now that a display is there
+static DISPLAY_PLUGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Headless because of no display (or one that failed), while the user
+/// wants the screen: read the connectors now and then, off the UI thread,
+/// and start again on the display once one is plugged in
+#[cfg(all(feature = "remote", feature = "headless"))]
+fn watch_displays(app: &App, display: &Display) {
+    use pedalboard::remote::display;
+    if !display.watch {
+        return;
+    }
+    let weak = app.as_weak();
+    let failed = display.failed.clone();
+    spawn("display-watch", move || {
+        let drm = std::path::Path::new("/sys/class/drm");
+        let mut hotplug = display::Hotplug::new(display::connected_displays(drm), failed);
+        loop {
+            std::thread::sleep(display::HOTPLUG_POLL);
+            if let Some(found) = hotplug.poll(display::connected_displays(drm)) {
+                info!(displays = %found.join(", "), "Display plugged in: starting again on it");
+                DISPLAY_PLUGGED.store(true, std::sync::atomic::Ordering::Relaxed);
+                ui(&weak, |_| {
+                    let _ = slint::quit_event_loop();
+                });
+                return;
+            }
+        }
+    });
 }
 
 /// `pedalboard remote-setup <pedalboard.txt> <data dir> <connections dir>
@@ -524,11 +598,19 @@ fn main() -> Result<()> {
     init_logs();
     install_panic_hook();
     info!(version = env!("CARGO_PKG_VERSION"), "OpenRig starting");
+    let display = choose_display();
     #[cfg_attr(
         not(any(feature = "headless", feature = "remote")),
         allow(unused_variables)
     )]
-    let headless = headless_mode();
+    let headless = display.headless;
+    // The window first, before the audio: a display that cannot be opened
+    // makes the app start again headless, with no sound to cut
+    #[cfg(feature = "headless")]
+    if headless {
+        headless::install().map_err(|e| anyhow::anyhow!("Headless UI: {e}"))?;
+    }
+    let app = App::new().map_err(|e| display_failed(&display, e))?;
 
     // A restore staged before the last quit is swapped in before anything
     // reads the data directory
@@ -591,11 +673,6 @@ fn main() -> Result<()> {
     state.apply_dsp_cores();
     state.apply_interface_input_level();
 
-    #[cfg(feature = "headless")]
-    if headless {
-        headless::install().map_err(|e| anyhow::anyhow!("Headless UI: {e}"))?;
-    }
-    let app = App::new()?;
     browser_ui::setup(&app, &state);
     browser_ui::set_plugins(&app, &state);
     app.set_audio_running(engine.is_some());
@@ -629,6 +706,8 @@ fn main() -> Result<()> {
     app.global::<Features>().set_flat(headless);
     #[cfg(feature = "remote")]
     remote_ui::setup(&app, &state, headless);
+    #[cfg(all(feature = "remote", feature = "headless"))]
+    watch_displays(&app, &display);
     let _routing_meters = routing_ui::setup(&app, &state, engine.as_deref());
     let _block_sound = block_sound::start(&app, &state);
     refresh_all(&app, &state);
@@ -647,7 +726,9 @@ fn main() -> Result<()> {
         backup_ui::restored(&app, manifest);
     }
 
-    app.run()?;
+    // The display can also fail once the UI runs (e.g. presenting a
+    // picture is refused): the same way out, once the session is saved
+    let ran = app.run();
 
     if let Err(e) = state.save_session() {
         error!(error = format_args!("{e:#}"), "Session not saved");
@@ -656,11 +737,17 @@ fn main() -> Result<()> {
     drop(_monitor);
     drop(_audio_watch);
     drop(engine);
-    // Under the OS image's supervisor, quitting is enough
-    if RESTART.load(std::sync::atomic::Ordering::Relaxed)
-        && std::env::var_os(EXIT_ON_AUDIO_CHANGE).is_none()
+    if let Err(e) = ran {
+        return Err(display_failed(&display, e));
+    }
+    // Under the OS image's supervisor, quitting is enough, except for a
+    // display plugged in: the same process goes on, keeping what it knows
+    // of a display that failed (`display::FAILED_ENV`)
+    if DISPLAY_PLUGGED.load(std::sync::atomic::Ordering::Relaxed)
+        || (RESTART.load(std::sync::atomic::Ordering::Relaxed)
+            && std::env::var_os(EXIT_ON_AUDIO_CHANGE).is_none())
     {
-        start_again();
+        start_again(None);
     }
     Ok(())
 }

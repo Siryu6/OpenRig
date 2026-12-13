@@ -27,6 +27,15 @@ taking the app down. Without the xkb data (/usr/share/X11/xkb),
 the first key pressed segfaulted in libxkbcommon (and a keymap that failed
 to compile panicked). Still present in 1.18.1.
 
+Change, in `drmoutput.rs` (`DrmOutput::new`): only the primary nodes
+(`/dev/dri/card*`) are tried, in order, and the error of each is kept.
+Every entry of `/dev/dri` was tried in directory order and only the last
+error was reported, usually the render node's (`renderD128`, which cannot
+drive a display and refuses mode setting with "Permission denied"): with no
+monitor plugged in, the log said "Error reading DRM resource handles:
+Permission denied" instead of "No connected display connector found".
+Still present in 1.18.1.
+
 Also, so the app's builds have no warning: in `drmoutput.rs`,
 `get_supported_formats` allows dead code when the software display is not
 built (femtovg alone, as here); in `display/gbmdisplay.rs`, the catch-all

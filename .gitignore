@@ -4,5 +4,7 @@
 # Pedalboard OS: Buildroot downloads and build outputs
 /os/.cache/
 /os/output/
+# Compiler cache of the OS builds (BR2_CCACHE_DIR)
+/os/.ccache/
 # Signing key of the OS updates (os/board/common/update-keys.sh)
 /os/keys/
