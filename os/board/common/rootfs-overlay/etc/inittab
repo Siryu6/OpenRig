@@ -11,7 +11,8 @@ null::sysinit:/bin/ln -sf /proc/self/fd /dev/fd
 null::sysinit:/bin/ln -sf /proc/self/fd/0 /dev/stdin
 null::sysinit:/bin/ln -sf /proc/self/fd/1 /dev/stdout
 null::sysinit:/bin/ln -sf /proc/self/fd/2 /dev/stderr
-::sysinit:/bin/hostname -F /etc/hostname
+# Until /etc/init.d/S11name sets the pedal's own name (openrig-xxxx)
+::sysinit:/bin/hostname openrig
 ::sysinit:/etc/init.d/rcS
 
 # Audio server and pedalboard UI, restarted whenever they exit
@@ -23,8 +24,11 @@ null::sysinit:/bin/ln -sf /proc/self/fd/2 /dev/stderr
 ::respawn:/usr/libexec/pedalboard/settings
 # Wi-Fi hotspot of the remote control (remote_hotspot in pedalboard.txt)
 ::respawn:/usr/libexec/pedalboard/hotspot
-# Network MIDI (rtpmidid, avahi-daemon): only runs when switched on
+# Network MIDI (rtpmidid): only runs when switched on
 ::respawn:/usr/libexec/pedalboard/network-midi
+# mDNS (avahi-daemon): the pedal's name and Network MIDI's session, only
+# while the remote control or Network MIDI is on
+::respawn:/usr/libexec/pedalboard/mdns
 # Ejects USB drives for the UI (as root; udev mounts them)
 ::respawn:/usr/libexec/pedalboard/drives serve
 

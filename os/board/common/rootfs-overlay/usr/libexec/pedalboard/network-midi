@@ -4,8 +4,10 @@
 #
 #   network-midi                  run by init and started again when it
 #                                 exits: off, nothing runs and nothing
-#                                 listens; on, starts avahi-daemon and runs
-#                                 rtpmidid as the pedalboard user
+#                                 listens; on, runs rtpmidid as the
+#                                 pedalboard user (its session is announced
+#                                 by avahi-daemon, run by mdns while
+#                                 Network MIDI is on)
 #   network-midi set on|off NAME  switch it and name the session (empty:
 #                                 the host name), for the settings helper
 #
@@ -30,10 +32,6 @@ valid_name() {
 
 enabled() {
 	[ "$(cat "$STATE/enabled" 2>/dev/null)" = on ]
-}
-
-stop_avahi() {
-	/usr/sbin/avahi-daemon -c 2>/dev/null && /usr/sbin/avahi-daemon -k 2>/dev/null
 }
 
 # What runs now stops; init starts this script again on the new state
@@ -76,7 +74,6 @@ install -d -m 755 "$RUN"
 echo $$ >"$RUN/pid"
 
 if ! enabled; then
-	stop_avahi
 	rm -f "$RUN/started"
 	# Waits for `set`
 	exec sleep 2147483647
@@ -88,23 +85,6 @@ touch "$RUN/started"
 
 # The ALSA sequencer (also loaded by the UI launcher)
 modprobe -q snd-seq
-
-# mDNS on the wired and Wi-Fi interfaces only (those backed by a device)
-if ! /usr/sbin/avahi-daemon -c 2>/dev/null; then
-	interfaces=
-	for dev in /sys/class/net/*; do
-		[ -e "$dev/device" ] || continue
-		interfaces="${interfaces:+$interfaces,}${dev##*/}"
-	done
-	if [ -n "$interfaces" ]; then
-		awk -v list="$interfaces" '{ print } /^\[server\]$/ { print "allow-interfaces=" list }' \
-			/etc/avahi/avahi-daemon.conf >"$RUN/avahi-daemon.conf"
-	else
-		cp /etc/avahi/avahi-daemon.conf "$RUN/avahi-daemon.conf"
-	fi
-	/usr/sbin/avahi-daemon -D -f "$RUN/avahi-daemon.conf" ||
-		logger -t network-midi "avahi-daemon did not start: the session is not announced"
-fi
 
 name=$(cat "$STATE/name" 2>/dev/null)
 valid_name "$name" || name=
