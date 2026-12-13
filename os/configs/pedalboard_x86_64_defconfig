@@ -6,7 +6,10 @@ BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_X86_64_V3_GLIBC_STABLE=y
 BR2_GLOBAL_PATCH_DIR="board/pc/patches $(BR2_EXTERNAL_PEDALBOARD_PATH)/board/common/patches $(BR2_EXTERNAL_PEDALBOARD_PATH)/board/x86_64/patches"
 BR2_DOWNLOAD_FORCE_CHECK_HASHES=y
 BR2_OPTIMIZE_2=y
-BR2_TARGET_GENERIC_HOSTNAME="pedalboard"
+# No host name from Buildroot: /etc/hostname links to the pedal's own name,
+# chosen at boot (post-build.sh, /etc/init.d/S11name). Buildroot would write
+# through that link when it builds over an earlier output.
+BR2_TARGET_GENERIC_HOSTNAME=""
 BR2_TARGET_GENERIC_ISSUE="Pedalboard OS"
 BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
 # BR2_TARGET_ENABLE_ROOT_LOGIN is not set
