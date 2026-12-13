@@ -573,6 +573,7 @@ impl Client {
                 on,
                 width,
                 height,
+                scale,
                 acks,
             } => {
                 if on {
@@ -580,7 +581,14 @@ impl Client {
                 }
                 self.set_stream(remote, on);
                 if on && width > 0 && height > 0 {
-                    self.handle_command(remote, Command::Resize { width, height });
+                    self.handle_command(
+                        remote,
+                        Command::Resize {
+                            width,
+                            height,
+                            scale,
+                        },
+                    );
                 }
             }
             ClientMessage::Command(command) => self.handle_command(remote, command),
@@ -598,8 +606,17 @@ impl Client {
         {
             return;
         }
-        if let Command::Resize { width, height } = command {
-            remote.request_size(width, height);
+        if let Command::Resize {
+            width,
+            height,
+            scale,
+        } = command
+        {
+            remote.request_size(frames::WindowSize {
+                width,
+                height,
+                scale,
+            });
             return;
         }
         match command.knob() {
@@ -773,7 +790,14 @@ mod tests {
         );
         assert!(remote.stream_wanted());
         let requests = remote.take_requests();
-        assert_eq!(requests.size, Some((800, 480)));
+        let size = |width, height, scale| {
+            Some(frames::WindowSize {
+                width,
+                height,
+                scale,
+            })
+        };
+        assert_eq!(requests.size, size(800, 480, 1.0));
         assert!(requests.keyframe);
         // A resize: the new size, the whole window goes because it is new
         client.handle(
@@ -781,7 +805,21 @@ mod tests {
             r#"{"type":"resize","width":1024,"height":600}"#,
             now,
         );
-        assert_eq!(remote.take_requests().size, Some((1024, 600)));
+        assert_eq!(remote.take_requests().size, size(1024, 600, 1.0));
+        // A phone (3 device pixels for one): drawn larger, within the
+        // largest picture
+        client.handle(
+            &remote,
+            r#"{"type":"resize","width":900,"height":480,"scale":2}"#,
+            now,
+        );
+        assert_eq!(remote.take_requests().size, size(900, 480, 2.0));
+        client.handle(
+            &remote,
+            r#"{"type":"resize","width":1440,"height":800,"scale":2}"#,
+            now,
+        );
+        assert_eq!(remote.take_requests().size, size(1440, 800, 1.41));
         client.handle(
             &remote,
             r#"{"type":"pointer","kind":"down","x":1,"y":1}"#,

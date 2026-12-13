@@ -144,15 +144,26 @@ Limits:
   control held on the touchscreen ignores the remote for 300 ms.
 - Editor: without a touchscreen, the app uses a Slint platform of its own: a
   window drawn in memory by the software renderer, at the size the browser
-  asks for (800 × 480 to 1920 × 1200; one window for all clients, the last
-  resize wins). Nothing is drawn while no client shows the Editor; then at
+  asks for (800 × 480 to 1920 × 1200 CSS pixels; one window for all clients,
+  the last resize wins).
+- High-density screens (a phone, a Retina display): the page also sends how
+  many device pixels show one pixel of the window once it fits the view
+  (`devicePixelRatio` times the fit). The pedal draws the window that much
+  larger with Slint's scale factor, so each pixel it sends is one pixel of
+  the screen and text is sharp; the layout keeps the same size in CSS
+  pixels. The scale is at least 1 and is lowered until the picture has
+  at most 1920 × 1200 pixels, the cost of the largest window: a phone in
+  landscape (932 × 480, about 2.4 wanted) is drawn at 2.26, nearly its full
+  density, a 1440 × 900 laptop at 1.4 instead of 2. Pointer positions come back in picture pixels
+  and are divided by the scale. Nothing is drawn while no client shows the Editor; then at
   most about 30 frames per second, and only the areas that changed. After
   a tap, drag or key, the frame showing its effect is sent as soon as the
   UI has handled it instead of waiting for the next slot. Drawn in memory,
   the UI turns on `Features.flat`: knobs, footswitches and rack blocks are
   drawn flat, without their rounded gradients, which the software renderer
   would draw without the rounded corners. Small areas go as
-  PNG, larger ones as JPEG (quality 80). `PEDALBOARD_REMOTE_FRAMES=png` or
+  PNG, larger ones as JPEG (quality 80); the limit is in pixels of the UI,
+  so a knob stays PNG on a high-density screen. `PEDALBOARD_REMOTE_FRAMES=png` or
   `jpeg` forces one. A frame is a 14-byte header (format, position, window
   size) and the picture; pointer and key events come back as JSON.
 - Pictures are encoded on a thread of their own: the UI thread only draws
@@ -218,6 +229,21 @@ reader limited to a given speed):
 | Fast link, page changes, 95th percentile | 41 ms | 0.4 ms |
 | 150 KB/s, knob dragged, median | 5.5 s, growing | 0.21 s |
 | 60 KB/s, page changes, median | 2.6 s, growing | 0.27 s |
+
+High-density screens (x86_64 desktop, release build, a 932 × 480 window as
+on a phone in landscape; the CPU of the app process, 100 % = one core, and
+what the Editor sends):
+
+| | Scale 1 | Scale 2.26 (5.1 × the pixels) |
+|---|---|---|
+| Page changes, every 0.5 s | 1.7 %, 44 KiB/s | 4.2 %, 138 KiB/s |
+| Small changes (a button, 3 a second) | 1.2 %, 18 KiB/s | 2.4 %, 51 KiB/s |
+| List scrolled | 7 %, 0.4 MB/s | 18 %, 1.1 MB/s |
+| Largest picture | 32 KiB | 132 KiB |
+
+The cost grows with the pixels, up to that of a 1920 × 1200 window, the
+largest the Editor already allowed; flow control lowers the frame rate of
+a link or phone that cannot keep up.
 
 ## Troubleshooting
 

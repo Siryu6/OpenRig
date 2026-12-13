@@ -217,16 +217,20 @@ function toggleFullscreen() {
 const canvas = $("screen");
 const ctx = canvas.getContext("2d", { alpha: false });
 let windowSize = [0, 0];
-let wanted = [0, 0];
+let wanted = [0, 0, 1];
 let paint = Promise.resolve();
 
-/// Window size for the pedal's UI: the space on this screen, within the
-/// sizes the UI is made for
+/// Window for the pedal's UI: the space on this screen, within the sizes
+/// the UI is made for, and how many device pixels show one of its pixels
+/// once it fits the view. The pedal draws it that much larger (within a
+/// limit of its own), so it is sharp on a phone or a Retina screen.
 function wantedSize() {
   const area = $("view-editor").getBoundingClientRect();
   const w = Math.round(Math.min(MAX_W, Math.max(MIN_W, area.width)));
   const h = Math.round(Math.min(MAX_H, Math.max(MIN_H, area.height)));
-  return [w, h];
+  const fit = Math.min(area.width / w, area.height / h) || 1;
+  const scale = Math.round(fit * (window.devicePixelRatio || 1) * 100) / 100;
+  return [w, h, Math.max(1, scale)];
 }
 
 function startStream() {
@@ -234,14 +238,15 @@ function startStream() {
   wanted = wantedSize();
   // acks: each frame is acknowledged once drawn, so the pedal never sends
   // more than this page and its link can take (no growing delay)
-  send({ type: "stream", on: true, width: wanted[0], height: wanted[1], acks: true });
+  send({ type: "stream", on: true, width: wanted[0], height: wanted[1], scale: wanted[2], acks: true });
   layoutCanvas();
 }
 
 /// Fit the canvas in the view (scaled down when the window is larger)
 function layoutCanvas() {
   const area = $("view-editor").getBoundingClientRect();
-  const [w, h] = windowSize[0] ? windowSize : wanted;
+  // The picture's own size once known; until then, what was asked
+  const [w, h] = windowSize[0] ? windowSize : [wanted[0] * wanted[2], wanted[1] * wanted[2]];
   if (!w || !h) return;
   const scale = Math.min(area.width / w, area.height / h, 4);
   // Whole device pixels: sharper pictures
@@ -258,9 +263,9 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(() => {
     if (view !== "editor" || !state || !state.editor) return;
     const size = wantedSize();
-    if (size[0] !== wanted[0] || size[1] !== wanted[1]) {
+    if (size.some((v, i) => v !== wanted[i])) {
       wanted = size;
-      send({ type: "resize", width: size[0], height: size[1] });
+      send({ type: "resize", width: size[0], height: size[1], scale: size[2] });
     }
   }, 300);
 });
