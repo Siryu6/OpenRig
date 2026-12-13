@@ -539,6 +539,9 @@ fn main() -> Result<()> {
             None
         }
     };
+    // Copies of plugin-made files no saved state names any more: before
+    // any plugin runs or any state is loaded
+    pedalboard::plugins::lv2_state_dir::remove_unused(&pedalboard::state::data_dir());
 
     let state = Arc::new(AppState::new()?);
     let demo = state.lv2_host.is_demo();
