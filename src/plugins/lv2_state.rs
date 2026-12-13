@@ -562,6 +562,8 @@ type Registered = (u64, Weak<Live>);
 /// The state saved from a block's instance
 pub struct Saved {
     pub uri: String,
+    /// Spec generation the instance was built for
+    pub generation: u64,
     /// None: the plugin keeps nothing (or nothing small enough)
     pub state: Option<String>,
 }
@@ -580,7 +582,7 @@ impl Registry {
     /// comes from spec `since` or later (older ones belong to a chain that
     /// was replaced, a preset loaded since for instance)
     pub fn save_all(&self, since: u64) -> HashMap<usize, Saved> {
-        let lives: Vec<(usize, Arc<Live>)> = {
+        let lives: Vec<(usize, u64, Arc<Live>)> = {
             let mut map = self.live.locked();
             map.retain(|_, entries| {
                 entries.retain(|(_, live)| live.strong_count() > 0);
@@ -589,12 +591,12 @@ impl Registry {
             map.iter()
                 .filter_map(|(&id, entries)| {
                     let (generation, live) = entries.iter().max_by_key(|(g, _)| *g)?;
-                    (*generation >= since).then(|| Some((id, live.upgrade()?)))?
+                    (*generation >= since).then(|| Some((id, *generation, live.upgrade()?)))?
                 })
                 .collect()
         };
         let mut saved = HashMap::new();
-        for (id, live) in lives {
+        for (id, generation, live) in lives {
             match live.save() {
                 Ok(state) => {
                     let state = state.filter(|s| {
@@ -608,6 +610,7 @@ impl Registry {
                         id,
                         Saved {
                             uri: live.uri().to_string(),
+                            generation,
                             state,
                         },
                     );

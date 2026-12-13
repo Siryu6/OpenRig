@@ -680,6 +680,77 @@ fn saved_block_settings_load_like_an_edit() {
 }
 
 #[test]
+fn block_settings_bring_back_the_plugin_state() {
+    const IR: &str = "urn:test:fx#ir";
+    const RUNNING: &str = "<urn:openrig:state> <urn:test:fx#model> \"a\" .";
+    const SAVED: &str = "<urn:openrig:state> <urn:test:fx#model> \"b\" .";
+    let (state, dir) = fx_state(&[("gain", 0.0), ("tone", 0.5)]);
+    let fx = state.add_plugin(FX).unwrap();
+    state
+        .set_param_file(fx, IR, Some("cabs/a.wav".into()))
+        .unwrap();
+    state
+        .edit(|c| {
+            c.states.insert(fx, RUNNING.to_string());
+            Ok(())
+        })
+        .unwrap();
+    state.save_preset("Song".into()).unwrap();
+    assert!(!state.edit_status().preset_modified);
+
+    // A setting saved before states were, and one with a state but no file
+    {
+        let mut presets = state.block_presets.locked();
+        let old = BlockPreset {
+            name: "Old".into(),
+            values: [("gain".to_string(), 0.2)].into(),
+            files: [(IR.to_string(), "cabs/b.wav".to_string())].into(),
+            ..Default::default()
+        };
+        presets.save(FX, old).unwrap();
+        let stateful = BlockPreset {
+            name: "Stateful".into(),
+            values: [("gain".to_string(), 0.4)].into(),
+            state: Some(SAVED.to_string()),
+            ..Default::default()
+        };
+        presets.save(FX, stateful).unwrap();
+    }
+
+    // The older one loads as before: its file joins, the state stays
+    state.apply_block_setting(fx, 0).unwrap();
+    let chain = state.chain();
+    assert_eq!(chain.parameters(fx), &[0.2, 0.5]);
+    assert_eq!(state.param_files(fx)[IR], "cabs/b.wav");
+    assert_eq!(chain.states[&fx], RUNNING);
+    assert_eq!(chain.state_edits, 0);
+
+    // A state replaces the block's, and its files with it: the file the
+    // block had would otherwise win over the one the state names
+    state.update_preset().unwrap();
+    assert!(!state.edit_status().preset_modified);
+    state.apply_block_setting(fx, 1).unwrap();
+    let chain = state.chain();
+    assert_eq!(chain.parameters(fx), &[0.4, 0.5]);
+    assert!(state.param_files(fx).is_empty());
+    assert_eq!(chain.states[&fx], SAVED);
+    assert!(state.edit_status().preset_modified);
+    // Saved with the preset, and no longer an edit once saved
+    state.update_preset().unwrap();
+    assert!(!state.edit_status().preset_modified);
+
+    // The state running already: nothing to replace
+    state.apply_block_setting(fx, 1).unwrap();
+    assert!(!state.edit_status().preset_modified);
+
+    // Saving a setting takes the block's state along
+    state.save_block_setting(fx, "Again").unwrap();
+    let again = state.block_presets.locked().get(FX, "Again").cloned();
+    assert_eq!(again.and_then(|p| p.state).as_deref(), Some(SAVED));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn sends_and_returns_are_blocks_of_the_preset() {
     use crate::plugins::scanner::{ret, RETURN_URI};
     let (state, dir) = state();

@@ -37,11 +37,13 @@ impl AppState {
 
     /// Save the settings of block `instance_id` under `name` for every
     /// block of its plugin (replacing a setting of that name); returns the
-    /// name as saved. Values that follow the tempo are left out.
+    /// name as saved. Values that follow the tempo are left out; the
+    /// plugin's state, if it keeps one, is taken as it is now.
     pub fn save_block_setting(&self, instance_id: usize, name: &str) -> Result<String> {
         let name = crate::presets::block::clean_name(name)?;
         let (uri, preset) = {
-            let c = self.effect_chain.locked();
+            let mut c = self.effect_chain.locked();
+            self.take_states(&mut c);
             let Some(ChainNode::Plugin { uri, .. }) = c.find(instance_id) else {
                 return Err(anyhow!("Plugin {} not found", instance_id));
             };
@@ -60,6 +62,7 @@ impl AppState {
                 values,
                 file: c.files.get(&instance_id).cloned(),
                 files: c.param_files.get(&instance_id).cloned().unwrap_or_default(),
+                state: c.states.get(&instance_id).cloned(),
             };
             (uri.clone(), preset)
         };
@@ -93,6 +96,7 @@ impl AppState {
                 |symbol| preset.values.get(symbol).copied(),
                 preset.file.clone(),
                 files,
+                preset.state.clone(),
             );
         }
         let scanner = self.lv2_host.scanner();
@@ -125,6 +129,7 @@ impl AppState {
             },
             None,
             files,
+            None,
         )
     }
 
@@ -133,6 +138,12 @@ impl AppState {
     /// out keeps its value, as do the values following the tempo. Live
     /// commands when only values change (tails ring on), a rebuild when a
     /// file does, since loading one is not real-time safe.
+    ///
+    /// A plugin `state` replaces the block's, through a rebuild (only a
+    /// new instance can take one) unless it is the one running. It covers
+    /// everything the plugin keeps, its files too: `files` then replace
+    /// the block's files instead of adding to them, or a file the block
+    /// had would win over the one in the state.
     fn load_block_values(
         &self,
         instance_id: usize,
@@ -140,6 +151,7 @@ impl AppState {
         value_of: impl Fn(&str) -> Option<f32>,
         file: Option<String>,
         files: Vec<(String, String)>,
+        state: Option<String>,
     ) -> Result<()> {
         let scanner = self.lv2_host.scanner();
         let info = scanner
@@ -166,13 +178,23 @@ impl AppState {
                 _ => value,
             })
             .collect();
+        let new_state = state.as_ref().is_some_and(|state| {
+            self.take_states(&mut c);
+            c.states.get(&instance_id) != Some(state)
+        });
         let saved_files = c.param_files.get(&instance_id);
-        let new_file = file
-            .as_ref()
-            .is_some_and(|f| c.files.get(&instance_id) != Some(f))
-            || files
+        let new_files = if state.is_some() {
+            let wanted: BTreeMap<String, String> = files.iter().cloned().collect();
+            saved_files.map_or(!wanted.is_empty(), |saved| *saved != wanted)
+        } else {
+            files
                 .iter()
-                .any(|(param, f)| saved_files.and_then(|s| s.get(param)) != Some(f));
+                .any(|(param, f)| saved_files.and_then(|s| s.get(param)) != Some(f))
+        };
+        let new_file = new_files
+            || file
+                .as_ref()
+                .is_some_and(|f| c.files.get(&instance_id) != Some(f));
         let changed: Vec<(usize, f32)> = values
             .iter()
             .enumerate()
@@ -180,6 +202,7 @@ impl AppState {
             .map(|(i, &v)| (i, v))
             .collect();
         let live = !new_file
+            && !new_state
             && c.parameters(instance_id).len() == values.len()
             && changed.len() <= crate::state::scenes::MAX_COMMANDS;
         if live {
@@ -196,10 +219,23 @@ impl AppState {
             if let Some(file) = file {
                 c.files.insert(instance_id, file);
             }
-            if !files.is_empty() {
+            if state.is_some() {
+                if files.is_empty() {
+                    c.param_files.remove(&instance_id);
+                } else {
+                    c.param_files
+                        .insert(instance_id, files.into_iter().collect());
+                }
+            } else if !files.is_empty() {
                 c.param_files.entry(instance_id).or_default().extend(files);
             }
-            self.send_spec(&mut c);
+            match state {
+                Some(state) if new_state => {
+                    c.state_edits += 1;
+                    self.send_spec_with_state(&mut c, instance_id, state);
+                }
+                _ => self.send_spec(&mut c),
+            }
         }
         self.mark_dirty();
         Ok(())

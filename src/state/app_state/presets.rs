@@ -189,6 +189,7 @@ impl AppState {
         {
             let mut audio = self.audio.locked();
             audio.states_from = audio.generation + 1;
+            audio.block_states_from.clear();
         }
         self.send_spec(&mut chain);
         self.mark_dirty();

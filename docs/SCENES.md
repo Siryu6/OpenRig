@@ -73,7 +73,9 @@ They are kept per plugin URI (built-in blocks have one too) in
     { "name": "Lead", "values": { "gate": -60.0, "bass": 5.5 },
       "file": "Tone3000/Some amp [1234]/lead.nam" },
     { "name": "Slap", "values": { "time": 120.0 },
-      "files": { "http://example.org/plugin#ir": "cabs/room.wav" } }
+      "files": { "http://example.org/plugin#ir": "cabs/room.wav" } },
+    { "name": "Plexi lead", "values": { "gain": 7.5 },
+      "state": "<Turtle written by lilv>" }
   ]
 }
 ```
@@ -82,8 +84,14 @@ They are kept per plugin URI (built-in blocks have one too) in
   setting does not name keeps its value when it loads, as do ports that
   follow the tempo (they are never saved). `file` is a built-in block's
   model and `files` an LV2 plugin's file parameters, relative to `models/`
-  when they are in it (as in presets). Every field but `name` has a
-  default; values JSON cannot hold (NaN) are not saved.
+  when they are in it (as in presets). `state` is what an LV2 plugin keeps
+  besides its controls (the state extension), taken from the running
+  block when the setting is saved, written like a preset's `chain.states`
+  (see [FEATURES.md](FEATURES.md), "LV2 plugin state"): files in the data
+  directory as `/openrig-data/` paths, files the plugin made copied to
+  `lv2-state/files/`. Every field but `name` has a default; values JSON
+  cannot hold (NaN) are not saved. Settings saved before states were (no
+  `state`) load as they always did.
 - Names are unique per plugin, whatever the case: saving under a name in
   use replaces that setting. At most 48 characters.
 - The Load list holds the saved settings first, by name, then the plugin's
@@ -100,7 +108,15 @@ They are kept per plugin URI (built-in blocks have one too) in
 - Loading one is an ordinary edit of the block: it changes the current
   scene and the session, and saving the preset keeps it. It is applied with
   live parameter changes (tails ring on), or with a chain rebuild when it
-  loads another file. There is no undo for parameter edits.
+  loads another file or another plugin state (only a new instance can take
+  a state; the usual crossfade swaps it in). There is no undo for
+  parameter edits.
+- A setting with a state gives the block that state, which covers every
+  file the plugin keeps: its `files` then replace the block's files rather
+  than add to them, so a model the block had does not win over the one the
+  state names. The state is not part of the scenes (like files), and
+  loading one marks the preset as changed even when the plugin's controls
+  stay the same.
 - Why not LV2 preset bundles in `~/.lv2`: built-in blocks are not LV2
   plugins, model files stay relative to the models folder as in presets,
   the data directory is what backups hold, and renaming or deleting a
