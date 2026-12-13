@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0](https://github.com/Siryu6/OpenRig/compare/v0.30.0...v0.31.0) - 2026-12-13
+
+### Added
+
+- move, copy and clear scenes from the Live page ([#424](https://github.com/Siryu6/OpenRig/pull/424))
+- *(lv2)* remove plugin state files nothing saved names any more ([#412](https://github.com/Siryu6/OpenRig/pull/412))
+- *(lv2)* keep the plugin state in block settings ([#408](https://github.com/Siryu6/OpenRig/pull/408))
+- *(lv2)* save and restore plugin state with presets and rigs ([#401](https://github.com/Siryu6/OpenRig/pull/401))
+- *(remote)* add the Editor to the phone's home screen and open it by the pedal's name ([#394](https://github.com/Siryu6/OpenRig/pull/394))
+- *(os)* give each pedal its own name, openrig-xxxx.local, at home and on the hotspot ([#393](https://github.com/Siryu6/OpenRig/pull/393))
+- *(os)* switch off with the computer's power button ([#389](https://github.com/Siryu6/OpenRig/pull/389))
+
+### Fixed
+
+- *(os)* build an image again over an earlier build ([#417](https://github.com/Siryu6/OpenRig/pull/417))
+- *(os)* keep the pedal's name on IPv4 only, without its IPv6 address ([#414](https://github.com/Siryu6/OpenRig/pull/414))
+- *(remote)* run headless when the display cannot be opened, instead of restarting in a loop ([#415](https://github.com/Siryu6/OpenRig/pull/415))
+- *(backup)* keep the files plugin states name with the presets ([#410](https://github.com/Siryu6/OpenRig/pull/410))
+- *(remote)* show the UI on any connected display with display=auto ([#406](https://github.com/Siryu6/OpenRig/pull/406))
+- *(midi)* keep MIDI working when the sequencer is not ready at boot ([#404](https://github.com/Siryu6/OpenRig/pull/404))
+- *(remote)* draw the Editor at the screen's pixel density so it is sharp on phones and Retina screens ([#391](https://github.com/Siryu6/OpenRig/pull/391))
+- *(os)* restore sound card mixer settings before JACK starts ([#390](https://github.com/Siryu6/OpenRig/pull/390))
+
+### Other
+
+- *(os)* build the image's app at opt-level 3 ([#421](https://github.com/Siryu6/OpenRig/pull/421))
+- *(os)* try an app change without building a new image ([#420](https://github.com/Siryu6/OpenRig/pull/420))
+- *(os)* keep the compiler cache out of the app's build copy ([#419](https://github.com/Siryu6/OpenRig/pull/419))
+- *(os)* vendor the app's crates again only when Cargo.lock changes ([#418](https://github.com/Siryu6/OpenRig/pull/418))
+- *(os)* boot the QEMU test without any display (QEMU_GPU=none) ([#416](https://github.com/Siryu6/OpenRig/pull/416))
+- *(remote)* serve every built-in web file through the router ([#407](https://github.com/Siryu6/OpenRig/pull/407))
+- tidy up the v0.31 batch before the release ([#395](https://github.com/Siryu6/OpenRig/pull/395))
+
 ## [0.30.0](https://github.com/Siryu6/OpenRig/compare/v0.29.0...v0.30.0) - 2026-12-10
 
 ### Added
