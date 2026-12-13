@@ -30,6 +30,7 @@ component SwitchTile inherits Rectangle {
     in property <LiveTile> tile;
     in property <int> number;      // 1-based
     in property <bool> assigning;  // waiting for a tap to choose its block
+    in property <bool> marked;     // the scene being moved or copied
     in property <bool> focused;    // the encoder is on it
     // On touch down, as a footswitch acts when the foot lands; released for
     // a momentary switch
@@ -38,8 +39,8 @@ component SwitchTile inherits Rectangle {
 
     border-radius: Theme.radius-lg;
     background: ta.pressed ? Theme.key-pressed : Theme.panel;
-    border-width: 1px;
-    border-color: root.assigning ? Theme.accent.with-alpha(0.7) : Theme.edge-dark-soft;
+    border-width: root.marked ? 2px : 1px;
+    border-color: root.marked ? Theme.accent : root.assigning ? Theme.accent.with-alpha(0.7) : Theme.edge-dark-soft;
 
     if !ta.pressed: Rectangle {
         x: Theme.radius-lg;
@@ -134,6 +135,53 @@ component SwitchTile inherits Rectangle {
     }
 }
 
+// A choice of the scene sheet: icon, what it does and a line about it
+component SheetRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> detail;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 52px;
+    border-radius: Theme.radius-md;
+    background: row-ta.pressed && root.enabled ? Theme.surface-hover : transparent;
+    opacity: root.enabled ? 1.0 : 0.4;
+    HorizontalLayout {
+        padding-left: Theme.space-md;
+        padding-right: Theme.space-md;
+        spacing: Theme.space-md;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                color: Theme.text-secondary;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: root.label;
+                color: Theme.text-primary;
+                font-size: Theme.font-body;
+            }
+            Text {
+                text: root.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-caption;
+                overflow: elide;
+            }
+        }
+    }
+    row-ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 // Live: what the footswitches do, mirrored on screen. Scenes of the preset,
 // stomp boxes or the presets of a setlist; tempo with a tap key.
 export component LiveView inherits Rectangle {
@@ -162,6 +210,9 @@ export component LiveView inherits Rectangle {
     callback tap();
     callback tempo-changed(float);
     callback rename-scene(int, string);
+    callback move-scene(int, int);        // from, to (slots)
+    callback copy-scene(int, int);        // from, to (slots)
+    callback clear-scene(int);
     callback assign-stomp(int, string);   // switch, "block id" or "block id:switch symbol" ("" = automatic)
     callback stomp-momentary(int, bool);  // switch, on while held
     callback open-setlists();
@@ -169,6 +220,15 @@ export component LiveView inherits Rectangle {
 
     private property <bool> assigning;
     private property <int> assign-slot: -1;
+    // Scenes mode, Edit: a tap on a scene opens its sheet (`scene-menu`);
+    // Move and Copy then wait for a tap on the slot it goes to (`pick`)
+    private property <bool> editing;
+    // Only in Scenes mode (a MIDI CC can change the mode meanwhile)
+    private property <bool> arranging: root.editing && root.mode == "scenes";
+    private property <int> scene-menu: -1;
+    private property <string> pick;       // "" | "move" | "copy"
+    private property <int> pick-from: -1;
+    private property <int> rename-slot: -1;
     private property <bool> renaming;
     private property <string> new-name;
     private property <bool> beat;
@@ -388,25 +448,39 @@ export component LiveView inherits Rectangle {
                 current-index: root.mode == "scenes" ? 0 : root.mode == "stomp" ? 1 : 2;
                 activated(i) => {
                     root.assigning = false;
+                    root.editing = false;
+                    root.pick = "";
                     root.mode-changed(i == 0 ? "scenes" : i == 1 ? "stomp" : "setlist");
                 }
             }
             Text {
                 horizontal-stretch: 1;
-                text: root.assigning ? "Tap a switch to choose its block" : "";
+                text: root.assigning ? "Tap a switch to choose its block"
+                    : !root.arranging ? ""
+                    // Short enough for 800×480: the scene moved or copied
+                    // is the tile marked
+                    : root.pick == "move" ? "Tap where it goes"
+                    : root.pick == "copy" ? "Tap where to copy it"
+                    : root.pick == "" ? "Tap a scene to edit it" : "";
                 color: Theme.accent;
                 font-size: Theme.font-small;
                 horizontal-alignment: right;
                 vertical-alignment: center;
                 overflow: elide;
             }
+            // Rename, move, copy or clear scenes; Cancel while a target is
+            // awaited
             if root.mode == "scenes": Button {
                 horizontal-stretch: 0;
-                icon: "edit";
-                text: "Rename";
+                icon: root.pick != "" ? "close" : root.editing ? "check" : "edit";
+                text: root.pick != "" ? "Cancel" : root.editing ? "Done" : "Edit";
+                active: root.editing;
                 clicked => {
-                    root.new-name = root.scene-name;
-                    root.renaming = true;
+                    if (root.pick != "") {
+                        root.pick = "";
+                    } else {
+                        root.editing = !root.editing;
+                    }
                 }
             }
             // Saves the preset, the scene as it sounds now; lit when there
@@ -463,11 +537,20 @@ export component LiveView inherits Rectangle {
                 height: grid.cell-h;
                 tile: tile;
                 number: i + 1;
-                assigning: root.assigning;
+                assigning: root.assigning || root.arranging;
+                marked: root.arranging && root.pick != "" && i == root.pick-from;
                 focused: i == root.focused;
                 pressed => {
                     if (root.assigning) {
                         root.assign-slot = i;
+                    } else if (root.arranging && root.pick == "move") {
+                        root.pick = "";
+                        root.move-scene(root.pick-from, i);
+                    } else if (root.arranging && root.pick == "copy") {
+                        root.pick = "";
+                        root.copy-scene(root.pick-from, i);
+                    } else if (root.arranging) {
+                        root.scene-menu = i;
                     } else {
                         root.tile-pressed(i);
                     }
@@ -625,15 +708,115 @@ export component LiveView inherits Rectangle {
         }
     }
 
+    // ---------------- Scene sheet (Edit) ----------------
+    if root.arranging && root.scene-menu >= 0: Rectangle {
+        background: Theme.scrim;
+        TouchArea {
+            clicked => {
+                root.scene-menu = -1;
+            }
+        }
+
+        Card {
+            x: (parent.width - self.width) / 2;
+            y: max(Theme.space-lg, (parent.height - self.height) / 2);
+            width: 420px;
+            height: min(parent.height - 2 * Theme.space-lg, 4 * 56px + 2 * Theme.space-lg + Theme.touch-target + Theme.space-md);
+            background: Theme.surface-raised;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: Theme.space-lg;
+                spacing: Theme.space-md;
+
+                HorizontalLayout {
+                    height: Theme.touch-target;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Scene " + (root.scene-menu + 1) + (root.tiles[root.scene-menu].empty ? "" : " · " + root.tiles[root.scene-menu].title);
+                        color: Theme.text-primary;
+                        font-size: Theme.font-title;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Button {
+                        horizontal-stretch: 0;
+                        icon: "close";
+                        variant: "ghost";
+                        clicked => {
+                            root.scene-menu = -1;
+                        }
+                    }
+                }
+
+                Flickable {
+                    vertical-stretch: 1;
+                    min-height: 0px;
+                    content-height: 4 * 56px;
+                    interactive: self.content-height > self.height;
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        SheetRow {
+                            icon: "edit";
+                            label: "Rename";
+                            detail: "Name the part of the song it plays";
+                            clicked => {
+                                root.rename-slot = root.scene-menu;
+                                root.new-name = root.tiles[root.scene-menu].title;
+                                root.scene-menu = -1;
+                                root.renaming = true;
+                            }
+                        }
+                        SheetRow {
+                            icon: "arrange";
+                            label: "Move";
+                            detail: root.tiles[root.scene-menu].empty ? "Nothing to move yet" : "To another switch; the scenes in between shift";
+                            enabled: !root.tiles[root.scene-menu].empty;
+                            clicked => {
+                                root.pick-from = root.scene-menu;
+                                root.pick = "move";
+                                root.scene-menu = -1;
+                            }
+                        }
+                        SheetRow {
+                            icon: "copy";
+                            label: "Copy";
+                            detail: root.tiles[root.scene-menu].empty ? "Nothing to copy yet" : "Onto another switch, to start a variation";
+                            enabled: !root.tiles[root.scene-menu].empty;
+                            clicked => {
+                                root.pick-from = root.scene-menu;
+                                root.pick = "copy";
+                                root.scene-menu = -1;
+                            }
+                        }
+                        SheetRow {
+                            icon: "trash";
+                            label: "Clear";
+                            detail: root.tiles[root.scene-menu].active ? "Playing: select another scene first"
+                                : root.tiles[root.scene-menu].empty ? "Already empty" : "Back to empty";
+                            enabled: !root.tiles[root.scene-menu].active && !root.tiles[root.scene-menu].empty;
+                            clicked => {
+                                root.clear-scene(root.scene-menu);
+                                root.scene-menu = -1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ---------------- Scene name ----------------
     if root.renaming: TextDialog {
-        title: "Scene " + (root.scene-index + 1);
+        title: "Scene " + (root.rename-slot + 1);
         hint: "Name the part of the song it plays: Verse, Chorus, Solo…";
         placeholder: "Scene name";
         submit-label: "Rename";
         text <=> root.new-name;
         submit(name) => {
-            root.rename-scene(root.scene-index, name);
+            root.rename-scene(root.rename-slot, name);
             root.renaming = false;
         }
         cancel => {

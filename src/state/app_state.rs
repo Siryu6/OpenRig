@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::{debug, info, warn};
 
-use super::scenes::SceneEdits;
+use super::scenes::{SceneEdits, SceneSwitch};
 use super::stomp::{Held, Pressed, Stomp, StompMode};
 use super::tempo::TapTempo;
 use crate::audio::transport::TransportEvent;

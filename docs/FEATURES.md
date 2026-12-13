@@ -376,7 +376,9 @@ What OpenRig does, in more technical detail than the
   rebuilding the chain. Settings → Scenes chooses whether stomps and tweaks
   stay in a scene when leaving it (Keep) or every scene comes back as saved
   (Discard); saving stores the scene as heard, and unsaved edits show on the
-  Save button and as a dot by the scene name. A setlist maps footswitch
+  Save button and as a dot by the scene name. Scenes are renamed, moved
+  (the ones in between shift), copied and cleared from the Live page
+  (Edit in Scenes mode); switches and MIDI follow the slots. A setlist maps footswitch
   slots to presets, all preloaded in memory.
 - **Block settings** (block presets): the editor's Settings card saves a
   block's values (and its model or files, and the plugin's LV2 state when it

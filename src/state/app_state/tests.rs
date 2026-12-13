@@ -1505,3 +1505,43 @@ fn plugin_states_travel_with_presets() {
     assert!(back.states.is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn rearranged_scenes_are_a_change_to_save() {
+    let (state, dir) = state();
+    clear_chain(&state);
+    let od = state.add_plugin(OD).unwrap();
+    state.rename_scene(0, "Clean").unwrap();
+    state.select_scene(1).unwrap();
+    state.rename_scene(1, "Lead").unwrap();
+    state.set_block_enabled(od, false).unwrap();
+    state.select_scene(2).unwrap();
+    state.rename_scene(2, "Clean 2").unwrap();
+    state.set_block_enabled(od, true).unwrap();
+    let id = state.save_preset("Song".into()).unwrap();
+    assert!(!state.edit_status().preset_modified);
+
+    // The new clean scene goes next to the other one, and keeps playing
+    state.move_scene(2, 1).unwrap();
+    assert!(state.edit_status().preset_modified);
+    assert_eq!(state.chain().scene, 1);
+    assert_eq!(state.chain().scene_name(2), "Lead");
+    // Back where it was: nothing left to save
+    state.move_scene(1, 2).unwrap();
+    assert!(!state.edit_status().preset_modified);
+
+    // The lead copied onto the scene played is heard at once
+    state.move_scene(2, 1).unwrap();
+    state.copy_scene(2, 1).unwrap();
+    assert_eq!(state.chain().is_enabled(od), Some(false));
+    assert!(state.clear_scene(1).is_err());
+    state.clear_scene(0).unwrap();
+    state.update_preset().unwrap();
+    state.load_preset(&id).unwrap();
+    let chain = state.chain();
+    let names: Vec<String> = (0..3).map(|s| chain.scene_name(s)).collect();
+    assert_eq!(names, ["Scene 1", "Lead", "Lead"]);
+    assert!(!chain.scene_used(0));
+    assert_eq!(chain.scene, 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

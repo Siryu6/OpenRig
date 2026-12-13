@@ -151,6 +151,95 @@ impl EffectChainState {
         Ok(())
     }
 
+    /// Eight slots, the current one holding its scene: what moving, copying
+    /// and clearing work on
+    fn scene_slots(&mut self) {
+        if self.scenes.len() < SCENE_COUNT {
+            self.scenes.resize(SCENE_COUNT, None);
+        }
+        self.store_scene_once();
+    }
+
+    fn check_slots(&self, slots: &[usize]) -> Result<()> {
+        match slots.iter().find(|&&slot| slot >= SCENE_COUNT) {
+            Some(slot) => Err(anyhow!("No scene {}", slot.saturating_add(1))),
+            None => Ok(()),
+        }
+    }
+
+    /// Move scene `from` to slot `to`. Onto an empty slot it only changes
+    /// place; onto a scene it takes that slot and the scenes in between
+    /// shift by one towards the slot it left, as when reordering a list.
+    /// Footswitches address slots: they play what lands on them. The scene
+    /// played keeps playing (edits too) under its new number, so nothing
+    /// is sent to the audio chain.
+    pub fn move_scene(&mut self, from: usize, to: usize) -> Result<()> {
+        self.check_slots(&[from, to])?;
+        if from == to {
+            return Ok(());
+        }
+        self.scene_slots();
+        if !self.scene_used(from) {
+            return Err(anyhow!("Scene {} is empty", from.saturating_add(1)));
+        }
+        let current = self.scene;
+        if self.scene_used(to) {
+            let scene = self.scenes.remove(from);
+            self.scenes.insert(to, scene);
+            self.scene = if current == from {
+                to
+            } else if from < to && (from + 1..=to).contains(&current) {
+                current - 1
+            } else if to < from && (to..from).contains(&current) {
+                current + 1
+            } else {
+                current
+            };
+        } else {
+            self.scenes.swap(from, to);
+            if current == from {
+                self.scene = to;
+            }
+        }
+        Ok(())
+    }
+
+    /// Copy scene `from` onto slot `to`, its name too. The scene played is
+    /// copied as heard (as an empty slot selected copies it). Copied onto
+    /// the scene played, the copy is recalled: the commands that do it.
+    pub fn copy_scene(&mut self, from: usize, to: usize) -> Result<SceneSwitch> {
+        self.check_slots(&[from, to])?;
+        if from == to {
+            return Ok(SceneSwitch::default());
+        }
+        self.scene_slots();
+        if !self.scene_used(from) {
+            return Err(anyhow!("Scene {} is empty", from.saturating_add(1)));
+        }
+        let copy = if from == self.scene {
+            Some(self.capture_scene(self.scene_name(from)))
+        } else {
+            self.scenes[from].clone()
+        };
+        self.scenes[to].clone_from(&copy);
+        match copy.filter(|s| to == self.scene && !s.enabled.is_empty()) {
+            Some(copy) => Ok(self.recall(&copy)),
+            None => Ok(SceneSwitch::default()),
+        }
+    }
+
+    /// Clear scene `slot` back to empty, its name too. The scene played
+    /// cannot be: something is always played.
+    pub fn clear_scene(&mut self, slot: usize) -> Result<()> {
+        self.check_slots(&[slot])?;
+        if slot == self.scene {
+            return Err(anyhow!("Select another scene before clearing this one"));
+        }
+        self.scene_slots();
+        self.scenes[slot] = None;
+        Ok(())
+    }
+
     /// Store the live state in the current slot: the scene becomes what
     /// it sounds like now
     pub fn store_scene(&mut self) {
@@ -636,6 +725,122 @@ mod tests {
             .is_empty());
         assert_eq!(chain.scene_name(3), "Solo");
         assert_eq!(chain.is_enabled(0), Some(false));
+    }
+
+    /// Scenes 1-3 named A, B, C, block 0 off in B; playing `current`
+    fn three_scenes(current: usize) -> EffectChainState {
+        let mut chain = chain();
+        chain.store_scene();
+        chain.rename_scene(0, "A").unwrap();
+        chain.select_scene(1, SceneEdits::Keep).unwrap();
+        chain.rename_scene(1, "B").unwrap();
+        chain.set_enabled(0, false).unwrap();
+        chain.select_scene(2, SceneEdits::Keep).unwrap();
+        chain.rename_scene(2, "C").unwrap();
+        chain.set_enabled(0, true).unwrap();
+        chain.select_scene(current, SceneEdits::Keep).unwrap();
+        chain
+    }
+
+    fn names(chain: &EffectChainState) -> Vec<String> {
+        (0..SCENE_COUNT)
+            .map(|slot| match chain.scene_used(slot) {
+                true => chain.scene_name(slot),
+                false => "-".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn moving_onto_a_scene_shifts_the_ones_in_between() {
+        // The new clean scene goes back with the other cleans
+        let mut chain = three_scenes(0);
+        chain.move_scene(2, 0).unwrap();
+        assert_eq!(names(&chain), ["C", "A", "B", "-", "-", "-", "-", "-"]);
+        // Scene A is still played, now on switch 2
+        assert_eq!(chain.scene, 1);
+        chain.move_scene(0, 2).unwrap();
+        assert_eq!(names(&chain), ["A", "B", "C", "-", "-", "-", "-", "-"]);
+        assert_eq!(chain.scene, 0);
+        // Each scene kept what it holds
+        chain.select_scene(1, SceneEdits::Keep).unwrap();
+        assert_eq!(chain.is_enabled(0), Some(false));
+    }
+
+    #[test]
+    fn moving_onto_an_empty_slot_only_changes_its_place() {
+        let mut chain = three_scenes(1);
+        chain.move_scene(1, 5).unwrap();
+        assert_eq!(names(&chain), ["A", "-", "C", "-", "-", "B", "-", "-"]);
+        assert_eq!(chain.scene, 5);
+        assert!(chain.move_scene(3, 4).is_err());
+        assert!(chain.move_scene(0, SCENE_COUNT).is_err());
+        // Nothing changed for the audio: B still plays, edits included
+        assert_eq!(chain.is_enabled(0), Some(false));
+    }
+
+    #[test]
+    fn moving_the_scene_played_keeps_its_edits() {
+        let mut chain = three_scenes(0);
+        chain.set_parameter(0, 0, 0.9).unwrap();
+        chain.move_scene(0, 2).unwrap();
+        assert_eq!(chain.scene, 2);
+        assert_eq!(chain.parameters(0), &[0.9, 1.0]);
+        // Still an edit: Discard drops it when leaving
+        chain.select_scene(0, SceneEdits::Discard).unwrap();
+        chain.select_scene(2, SceneEdits::Discard).unwrap();
+        assert_eq!(chain.parameters(0), &[0.5, 1.0]);
+    }
+
+    #[test]
+    fn copying_a_scene_takes_its_state_and_name() {
+        let mut chain = three_scenes(0);
+        chain.copy_scene(1, 4).unwrap();
+        assert_eq!(names(&chain), ["A", "B", "C", "-", "B", "-", "-", "-"]);
+        assert_eq!(chain.scenes[4], chain.scenes[1]);
+        assert!(chain.copy_scene(6, 3).is_err());
+
+        // The scene played is copied as heard
+        chain.set_parameter(0, 1, 0.3).unwrap();
+        chain.copy_scene(0, 6).unwrap();
+        chain.select_scene(6, SceneEdits::Discard).unwrap();
+        assert_eq!(chain.parameters(0), &[0.5, 0.3]);
+    }
+
+    #[test]
+    fn copying_onto_the_scene_played_recalls_the_copy() {
+        let mut chain = three_scenes(0);
+        let switch = chain.copy_scene(1, 0).unwrap();
+        assert_eq!(switch.commands.len(), 1);
+        assert_eq!(chain.is_enabled(0), Some(false));
+        assert_eq!(chain.scene_name(0), "B");
+        assert!(!chain.differs_from(chain.scenes[0].as_ref()));
+    }
+
+    #[test]
+    fn clearing_a_scene_empties_it() {
+        let mut chain = three_scenes(0);
+        chain.clear_scene(1).unwrap();
+        assert_eq!(names(&chain), ["A", "-", "C", "-", "-", "-", "-", "-"]);
+        assert_eq!(chain.scene_name(1), "Scene 2");
+        // Selected again, it starts as a copy of the scene left
+        assert!(chain
+            .select_scene(1, SceneEdits::Keep)
+            .unwrap()
+            .commands
+            .is_empty());
+        assert!(chain.clear_scene(1).is_err());
+    }
+
+    #[test]
+    fn scenes_rearranged_are_saved_as_such() {
+        // Scene 1 moved away: the preset saves scenes, scene 1 empty
+        let mut chain = chain();
+        chain.move_scene(0, 3).unwrap();
+        let saved = chain.saved_scenes();
+        assert_eq!(saved.len(), SCENE_COUNT);
+        assert!(saved[0].is_none() && saved[3].is_some());
+        assert_eq!(chain.scene, 3);
     }
 
     #[test]

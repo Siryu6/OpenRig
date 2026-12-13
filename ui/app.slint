@@ -558,6 +558,9 @@ export component App inherits Window {
     callback tap-tempo();
     callback set-tempo(float);
     callback rename-scene(int, string);
+    callback move-scene(int, int);
+    callback copy-scene(int, int);
+    callback clear-scene(int);
     callback assign-stomp(int, string);
     callback stomp-momentary(int, bool);
     callback tap-switch-changed(bool);
@@ -2025,6 +2028,15 @@ export component App inherits Window {
                 }
                 rename-scene(slot, name) => {
                     root.rename-scene(slot, name);
+                }
+                move-scene(from, to) => {
+                    root.move-scene(from, to);
+                }
+                copy-scene(from, to) => {
+                    root.copy-scene(from, to);
+                }
+                clear-scene(slot) => {
+                    root.clear-scene(slot);
                 }
                 assign-stomp(slot, id) => {
                     root.assign-stomp(slot, id);

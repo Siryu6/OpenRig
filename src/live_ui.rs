@@ -88,6 +88,32 @@ pub fn setup(app: &App, state: &Arc<AppState>) {
         refresh(&app, &st);
     });
     let (weak, st) = (app.as_weak(), state.clone());
+    app.on_move_scene(move |from, to| {
+        if let (Some(app), Ok(from), Ok(to)) =
+            (weak.upgrade(), usize::try_from(from), usize::try_from(to))
+        {
+            report(&app, st.move_scene(from, to));
+            refresh(&app, &st);
+        }
+    });
+    let (weak, st) = (app.as_weak(), state.clone());
+    app.on_copy_scene(move |from, to| {
+        if let (Some(app), Ok(from), Ok(to)) =
+            (weak.upgrade(), usize::try_from(from), usize::try_from(to))
+        {
+            report(&app, st.copy_scene(from, to));
+            // Onto the scene played, the blocks change (refreshes this page)
+            crate::refresh_chain(&app, &st);
+        }
+    });
+    let (weak, st) = (app.as_weak(), state.clone());
+    app.on_clear_scene(move |slot| {
+        if let (Some(app), Ok(slot)) = (weak.upgrade(), usize::try_from(slot)) {
+            report(&app, st.clear_scene(slot));
+            refresh(&app, &st);
+        }
+    });
+    let (weak, st) = (app.as_weak(), state.clone());
     app.on_assign_stomp(move |slot, choice| {
         let Some(app) = weak.upgrade() else { return };
         if let Ok(slot) = usize::try_from(slot) {
