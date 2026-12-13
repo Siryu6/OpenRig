@@ -30,7 +30,10 @@ What OpenRig does, in more technical detail than the
   makes while saving is copied to `<data>/lv2-state/files/<hash>/`
   (by content, so saving again does not pile copies up), which backups
   hold with the presets; a file elsewhere
-  keeps its absolute path and only works on that machine. A state over
+  keeps its absolute path and only works on that machine. At start, before
+  any plugin runs, the copies no saved preset, block setting, session,
+  setlist or rig names any more are removed (the log names each one;
+  nothing goes when a saved file cannot be read). A state over
   256 KiB is not kept (the log says so). States from a rig are handed to
   the plugin's own code, so a rig keeps only the states it can check (see
   [RIGS.md](RIGS.md), "Plugin states").
