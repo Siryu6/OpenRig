@@ -27,7 +27,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
-use crate::plugins::lv2_dir;
+use crate::plugins::{lv2_dir, lv2_state_dir};
 use crate::rigs::format::is_safe_relative_path;
 
 /// Version of the archive layout; newer ones are refused
@@ -104,7 +104,13 @@ impl Part {
                 "eq-profiles.json",
                 "network-midi.json",
             ],
-            Part::Presets => &["presets", crate::presets::block::DIR],
+            // The files plugin states name (block settings and presets
+            // hold the states)
+            Part::Presets => &[
+                "presets",
+                crate::presets::block::DIR,
+                lv2_state_dir::STATE_DIR,
+            ],
             Part::Setlists => &["scenes"],
             Part::Rigs => &["rigs"],
             Part::Loops => &["loops"],
@@ -238,7 +244,8 @@ impl Options {
 }
 
 /// Every regular file under `dir` (relative, `/`-separated, sorted), with
-/// sizes. Links, temporary files and unsafe names are skipped.
+/// sizes. Links, temporary files, unsafe names and the plugins' scratch
+/// folder are skipped.
 fn walk(root: &Path, rel: &str, out: &mut Vec<(String, u64)>) {
     let path = root.join(rel);
     let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -250,7 +257,7 @@ fn walk(root: &Path, rel: &str, out: &mut Vec<(String, u64)>) {
         }
         return;
     }
-    if !meta.is_dir() {
+    if !meta.is_dir() || is_scratch(rel) {
         return;
     }
     let Ok(entries) = fs::read_dir(&path) else {
@@ -264,6 +271,14 @@ fn walk(root: &Path, rel: &str, out: &mut Vec<(String, u64)>) {
     for name in names {
         walk(root, &format!("{rel}/{name}"), out);
     }
+}
+
+/// The folder where running plugins make their files: nothing a saved state
+/// names (those are copied out of it), removed at start
+fn is_scratch(rel: &str) -> bool {
+    rel.strip_prefix(lv2_state_dir::STATE_DIR)
+        .and_then(|r| r.strip_prefix('/'))
+        == Some(lv2_state_dir::SCRATCH_DIR)
 }
 
 /// The files of `parts` in `data_dir`
@@ -922,6 +937,8 @@ mod tests {
         );
         put(dir, "lv2/zam.lv2/manifest.ttl", b"ttl");
         put(dir, "lv2/hand.lv2/manifest.ttl", b"ttl");
+        put(dir, "lv2-state/files/0123456789abcdef/take.wav", b"made");
+        put(dir, "lv2-state/scratch/42-0/half.wav", b"scratch");
     }
 
     fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
@@ -1008,8 +1025,14 @@ mod tests {
             }]
         );
         assert_eq!(manifest.local_models, vec!["Mine/own.nam".to_string()]);
-        // Two presets and the block settings of one plugin
-        assert_eq!(manifest.count(Part::Presets), 3);
+        // Two presets, the block settings of one plugin and the file a
+        // plugin state names; never what a running plugin is making
+        assert_eq!(manifest.count(Part::Presets), 4);
+        assert!(manifest
+            .files
+            .iter()
+            .any(|f| f == "lv2-state/files/0123456789abcdef/take.wav"));
+        assert!(!manifest.files.iter().any(|f| f.contains("scratch")));
 
         // Restored on a fresh pedalboard: those are missing until downloaded
         let fresh = temp("needs-fresh");
@@ -1254,6 +1277,64 @@ mod tests {
             &[("tone3000.json", Regular, b"x")],
         ));
         assert!(e.contains("must not"), "{e}");
+    }
+
+    #[test]
+    fn plugin_state_files_follow_the_presets() {
+        // A backup made before plugin states had files: no lv2-state/
+        let json = format!(
+            r#"{{"format":{FORMAT},"app_version":"0.30.0","created":"","arch":"x","parts":["settings","presets","setlists","rigs","loops"],"files":["session.json","presets/Lead.json"]}}"#
+        );
+        let mut old = Vec::new();
+        {
+            let gz = flate2::write::GzEncoder::new(&mut old, flate2::Compression::fast());
+            let mut tar = tar::Builder::new(gz);
+            tar.append_data(
+                &mut file_header(json.len() as u64),
+                MANIFEST,
+                json.as_bytes(),
+            )
+            .unwrap();
+            for (path, data) in [
+                ("session.json", &b"old"[..]),
+                ("presets/Lead.json", b"lead"),
+            ] {
+                tar.append_data(&mut file_header(data.len() as u64), path, data)
+                    .unwrap();
+            }
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+        let dst = temp("states");
+        let kept = "lv2-state/files/0123456789abcdef/take.wav";
+        put(&dst, kept, b"made");
+        put(&dst, "lv2-state/scratch/1-0/x.wav", b"scratch");
+        // Restored with the presets it goes with: the files of the states
+        // the replaced presets named go aside with them, for the undo
+        stage(&dst, old.as_slice()).unwrap();
+        apply_pending(&dst).unwrap();
+        assert_eq!(fs::read(dst.join("presets/Lead.json")).unwrap(), b"lead");
+        assert!(!dst.join("lv2-state").exists());
+        let undo = undo_manifest(&dst).unwrap();
+        assert_eq!(
+            undo.files
+                .iter()
+                .filter(|f| f.starts_with("lv2-state/"))
+                .count(),
+            1
+        );
+        stage_undo(&dst).unwrap();
+        apply_pending(&dst).unwrap();
+        assert_eq!(fs::read(dst.join(kept)).unwrap(), b"made");
+
+        // A new backup carries them to another pedal
+        let bytes = backup(&dst, Options::default());
+        let other = temp("states-other");
+        stage(&other, bytes.as_slice()).unwrap();
+        apply_pending(&other).unwrap();
+        assert_eq!(fs::read(other.join(kept)).unwrap(), b"made");
+        assert!(!other.join("lv2-state/scratch").exists());
+        fs::remove_dir_all(dst).unwrap();
+        fs::remove_dir_all(other).unwrap();
     }
 
     #[test]

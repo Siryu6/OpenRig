@@ -28,7 +28,8 @@ What OpenRig does, in more technical detail than the
   is written as `/openrig-data/<path>`, so a preset survives a data
   directory moved or restored on another pedalboard; a file the plugin
   makes while saving is copied to `<data>/lv2-state/files/<hash>/`
-  (by content, so saving again does not pile copies up); a file elsewhere
+  (by content, so saving again does not pile copies up), which backups
+  hold with the presets; a file elsewhere
   keeps its absolute path and only works on that machine. A state over
   256 KiB is not kept (the log says so). States from a rig are handed to
   the plugin's own code, so a rig keeps only the states it can check (see
