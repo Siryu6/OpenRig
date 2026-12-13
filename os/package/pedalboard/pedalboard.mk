@@ -15,9 +15,12 @@ PEDALBOARD_DEPENDENCIES = \
 	alsa-lib jack2 lilv libinput libxkbcommon libdrm \
 	fontconfig mesa3d # fontconfig-sys runs pkg-config, the KMS backend links -lgbm
 
-# Build outputs and Buildroot trees of the checkout
+# Build outputs, Buildroot trees, the compiler cache (os/.ccache, gigabytes
+# by the time the app builds) and the app's fallback data folder of the
+# checkout: none of them is needed to build the app
 PEDALBOARD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
-	--exclude /target --exclude /os/output --exclude /os/.cache --exclude /os/keys
+	--exclude /target --exclude /os/output --exclude /os/.cache \
+	--exclude /os/.ccache --exclude /os/keys --exclude /pedalboard-data
 
 PEDALBOARD_FEATURES = kms,headless,lv2,nam,tone3000,midi,splash,update,store,rigs-online,remote
 ifeq ($(BR2_PACKAGE_PEDALBOARD_GPIO),y)
