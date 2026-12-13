@@ -39,9 +39,11 @@ before the first start, is in the user guide:
   `wifi_password=(saved)`: the card holds no secret afterwards.
   `remote_password=off` turns the remote control off (the password, the
   hotspot and every session go).
-- With Network MIDI on, avahi also announces the pedal's name:
-  `http://pedalboard.local` works next to its address and the hotspot's
-  `http://10.42.0.1`.
+- Each pedal has its own name, `openrig-xxxx.local` (see
+  [OS.md](OS.md)): avahi announces it on the network while the remote
+  control is on, and the hotspot's DNS answers it, so
+  `http://openrig-xxxx.local` opens the same pedal at home and on stage,
+  next to its addresses and the hotspot's `http://10.42.0.1`.
 
 ## Where the screen is
 
@@ -79,8 +81,10 @@ While the hotspot is on, the card is an access point and NetworkManager does
 not scan. Joining a network from Settings → Wi-Fi takes the hotspot down
 first, waits up to 15 s for a scan that sees the network, then joins it.
 
-The network is `OpenRig-XXXX` (the end of the Wi-Fi card's address), WPA2
-(AES), its key the remote control password; the pedal is `10.42.0.1` and
+The network is `OpenRig-XXXX` (the same four characters as the pedal's name
+`openrig-xxxx`), WPA2 (AES), its key the remote control password; the pedal
+is `10.42.0.1`, also answered as `openrig-xxxx.local` and `openrig.local`,
+and
 gives addresses to the devices that join (NetworkManager's shared mode with
 dnsmasq). It reaches nothing else: no Internet through the pedal. Wi-Fi
 cards that cannot be an access point (some x86 ones) say so in Settings and

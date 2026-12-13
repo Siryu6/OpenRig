@@ -15,9 +15,13 @@ mkdir -p "$TARGET/boot" "$TARGET/data" "$TARGET/media" "$TARGET/root/.ssh" \
 # (DHCP and DNS on 10.42.0.1), not as a system service
 rm -f "$TARGET/etc/init.d/S80dnsmasq"
 
-# avahi-daemon only runs with Network MIDI, started by
-# /usr/libexec/pedalboard/network-midi
+# avahi-daemon only runs with the remote control or Network MIDI, started
+# by /usr/libexec/pedalboard/mdns
 rm -f "$TARGET/etc/init.d/S50avahi-daemon"
+
+# The host name is the pedal's own name, chosen at boot by
+# /etc/init.d/S11name (the root filesystem is read-only)
+ln -sf /run/pedalboard/hostname "$TARGET/etc/hostname"
 
 # Updates are accepted when signed with this build's key (update-keys.sh)
 # shellcheck source=update-keys.sh

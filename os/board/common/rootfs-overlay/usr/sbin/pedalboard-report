@@ -183,10 +183,17 @@ section "Remote control"
 echo "app: $(cat /run/pedalboard/app/remote 2>/dev/null || echo "(no status: app not running?)")"
 echo "hotspot: $(cat /run/pedalboard/remote/hotspot 2>/dev/null || echo "(no status)")"
 [ -e /data/pedalboard/remote.json ] && echo "password: set" || echo "password: not set"
+echo "name: $(hostname).local (id: $(cat /data/pedal-id 2>/dev/null || echo "not saved"))"
+if /usr/sbin/avahi-daemon -c 2>/dev/null; then
+	echo "mDNS: avahi-daemon announces the name"
+else
+	echo "mDNS: avahi-daemon not running"
+fi
+echo "hotspot DNS: $(cat /run/pedalboard/hosts 2>/dev/null || echo "(no hosts file)")"
 if command -v nmcli >/dev/null 2>&1; then
 	nmcli -f NAME,TYPE,DEVICE,ACTIVE connection show 2>&1 | grep -E '^NAME|OpenRig-hotspot'
 fi
-grep -E ' (pedalboard-hotspot|dnsmasq-dhcp|dnsmasq)(\[[0-9]+\])?: ' /var/log/messages 2>/dev/null | tail -30
+grep -E ' (pedalboard-name|pedalboard-mdns|pedalboard-hotspot|dnsmasq-dhcp|dnsmasq)(\[[0-9]+\])?: ' /var/log/messages 2>/dev/null | tail -30
 
 section "USB drives"
 grep ' /media/' /proc/mounts || echo "(none mounted)"

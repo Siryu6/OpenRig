@@ -1,0 +1,91 @@
+#!/bin/sh
+#
+# The pedal's own name on the network: openrig-xxxx, its host name. It is
+# announced over mDNS as openrig-xxxx.local (/usr/libexec/pedalboard/mdns)
+# and answered by the DNS of the remote control's hotspot, so the web
+# remote, and the phone app made from it, find this pedal by the same name
+# at home and on stage. Two pedals on one network have two names.
+#
+# xxxx is chosen once and kept in $ID_FILE (the data partition), so the
+# name stays when the network card or the address changes: the end of the
+# Wi-Fi card's address (the hotspot is OpenRig-XXXX, the same four
+# characters), else of the wired card's, else random.
+#
+# Runs after udev (network cards are there) and before NetworkManager,
+# which reads the name from /etc/hostname (a link to $HOSTNAME_FILE).
+
+[ "$1" = start ] || exit 0
+
+ID_FILE=/data/pedal-id
+RUN=/run/pedalboard
+HOSTNAME_FILE=$RUN/hostname
+HOSTS_FILE=$RUN/hosts
+
+valid_id() {
+	case "$1" in
+	[0-9a-f][0-9a-f][0-9a-f][0-9a-f]) return 0 ;;
+	esac
+	return 1
+}
+
+# The last four hex digits of an interface's address, lower case; nothing
+# for a missing, null or random (locally administered) address
+mac_id() {
+	mac=$(cat "$1/address" 2>/dev/null)
+	case "$mac" in
+	"" | 00:00:00:00:00:00) return 1 ;;
+	?[26aAeE]:*) return 1 ;;
+	esac
+	echo "$mac" | tr -d ':\n' | tr A-F a-f | sed -n 's/.*\([0-9a-f]\{4\}\)$/\1/p'
+}
+
+wifi_id() {
+	for dev in /sys/class/net/*; do
+		[ -e "$dev/phy80211" ] || continue
+		mac_id "$dev" && return 0
+	done
+	return 1
+}
+
+wired_id() {
+	for dev in /sys/class/net/*; do
+		if [ -e "$dev/device" ] && [ ! -e "$dev/phy80211" ]; then
+			mac_id "$dev" && return 0
+		fi
+	done
+	return 1
+}
+
+new_id() {
+	# The Wi-Fi card can come up a few seconds after udev settled
+	n=0
+	while [ $n -lt 8 ]; do
+		id=$(wifi_id) && [ -n "$id" ] && break
+		sleep 1
+		n=$((n + 1))
+	done
+	valid_id "$id" || id=$(wired_id)
+	valid_id "$id" || id=$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')
+	echo "$id"
+}
+
+install -d -m 755 "$RUN"
+id=$(cat "$ID_FILE" 2>/dev/null)
+if ! valid_id "$id"; then
+	id=$(new_id)
+	if valid_id "$id" && echo "$id" >"$ID_FILE.tmp" && mv -f "$ID_FILE.tmp" "$ID_FILE"; then
+		sync
+		logger -t pedalboard-name "chose openrig-$id"
+	else
+		logger -t pedalboard-name "$ID_FILE could not be saved: the name may change at the next start"
+	fi
+fi
+valid_id "$id" || id=0000
+name=openrig-$id
+
+echo "$name" >"$HOSTNAME_FILE"
+hostname "$name"
+# The hotspot's dnsmasq (addn-hosts in
+# /etc/NetworkManager/dnsmasq-shared.d/openrig.conf)
+printf '10.42.0.1\t%s.local %s\n' "$name" "$name" >"$HOSTS_FILE"
+logger -t pedalboard-name "$name.local"

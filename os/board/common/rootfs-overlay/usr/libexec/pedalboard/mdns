@@ -1,0 +1,73 @@
+#!/bin/sh
+#
+# mDNS (avahi-daemon), run by init and started again when it exits. It
+# announces the pedal's own name, openrig-xxxx.local (/etc/init.d/S11name),
+# for the web remote, and the Network MIDI session (rtpmidid publishes it).
+#
+# avahi runs only while one of them is on: a remote control password is set
+# ($REMOTE), or Network MIDI is switched on ($MIDI). Otherwise nothing
+# listens on UDP 5353. Checked every few seconds; avahi starts again when a
+# network card comes or goes, on the wired and Wi-Fi interfaces only (those
+# backed by a device: no loopback, no VPN).
+
+REMOTE=/data/pedalboard/remote.json
+MIDI=/data/network-midi/enabled
+RUN=/run/pedalboard/mdns
+CONF=$RUN/avahi-daemon.conf
+
+wanted() {
+	[ -e "$REMOTE" ] || [ "$(cat "$MIDI" 2>/dev/null)" = on ]
+}
+
+running() {
+	/usr/sbin/avahi-daemon -c 2>/dev/null
+}
+
+stop() {
+	running && /usr/sbin/avahi-daemon -k 2>/dev/null
+	return 0
+}
+
+interfaces() {
+	list=
+	for dev in /sys/class/net/*; do
+		[ -e "$dev/device" ] || continue
+		list="${list:+$list,}${dev##*/}"
+	done
+	echo "$list"
+}
+
+start() {
+	if [ -n "$1" ]; then
+		awk -v list="$1" '{ print } /^\[server\]$/ { print "allow-interfaces=" list }' \
+			/etc/avahi/avahi-daemon.conf >"$CONF"
+	else
+		cp /etc/avahi/avahi-daemon.conf "$CONF"
+	fi
+	if /usr/sbin/avahi-daemon -D -f "$CONF"; then
+		logger -t pedalboard-mdns "announcing $(hostname).local${1:+ on $1}"
+	else
+		logger -t pedalboard-mdns "avahi-daemon did not start: the pedal's name is not announced"
+	fi
+}
+
+install -d -m 755 "$RUN"
+started_on=
+while :; do
+	if wanted; then
+		now=$(interfaces)
+		if running && [ "$now" != "$started_on" ]; then
+			stop
+			sleep 1
+		fi
+		if ! running; then
+			start "$now"
+			started_on=$now
+		fi
+	elif running; then
+		logger -t pedalboard-mdns "remote control and Network MIDI off: stopping avahi-daemon"
+		stop
+		started_on=
+	fi
+	sleep 5
+done

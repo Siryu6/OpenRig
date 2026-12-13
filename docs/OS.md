@@ -308,13 +308,32 @@ the next boot. A default for another card is one more `.state` file in
 `os/board/common/rootfs-overlay/usr/share/pedalboard/alsa/`
 (`alsactl -f <file> store <card>` writes one).
 
-Network MIDI (off by default, Settings → MIDI, see [MIDI.md](MIDI.md#network-midi))
-adds two, started by `/usr/libexec/pedalboard/network-midi` from inittab
-(respawned) only while it is on:
+**The pedal's name.** Each pedal has its own host name, `openrig-xxxx`,
+chosen once by `/etc/init.d/S11name` (after udev, before NetworkManager)
+and kept in `/data/pedal-id`: the end of the Wi-Fi card's address (the
+same four characters as the hotspot `OpenRig-XXXX`), else of the wired
+card's, else random. A new network card or address does not change it;
+recreating `/data` may. `/etc/hostname` links to
+`/run/pedalboard/hostname`, which that script writes, together with
+`/run/pedalboard/hosts` for the hotspot's DNS (dnsmasq answers
+`openrig-xxxx.local` and `openrig.local` with `10.42.0.1`). Two pedals on
+one network have two names.
 
-- **avahi-daemon**, mDNS on the wired and Wi-Fi interfaces (UDP 5353), to
-  announce the session (`_apple-midi._udp`). No host info, no workstation
-  service, no wide-area, no reflector, no avahi-autoipd.
+**avahi-daemon**, started by `/usr/libexec/pedalboard/mdns` from inittab
+(respawned), runs only while the remote control (a password is set) or
+Network MIDI is on: mDNS on the wired and Wi-Fi interfaces (UDP 5353), to
+announce `openrig-xxxx.local` and the Network MIDI session
+(`_apple-midi._udp`), IPv4 only: a global IPv6 address published there
+would send phones to an address the remote control refuses (it serves
+private and link-local clients). It starts again when a network card comes
+or goes.
+No host info, no workstation service, no wide-area, no reflector, no
+avahi-autoipd.
+
+Network MIDI (off by default, Settings → MIDI, see [MIDI.md](MIDI.md#network-midi))
+adds one more, started by `/usr/libexec/pedalboard/network-midi` from
+inittab (respawned) only while it is on:
+
 - **rtpmidid** 26.01 (`os/package/rtpmidid`), as user `pedalboard`: RTP-MIDI
   on UDP 5004–5005, each session an ALSA sequencer port the app listens to
   once the device is allowed. Configuration in `/etc/rtpmidid/default.ini`
@@ -612,6 +631,6 @@ kernel and give the user real-time limits (`@audio - rtprio 95`,
   make a backup first.
 - AMD graphics on x86_64 (needs the amdgpu firmware and driver; until then
   the UI shows through `simpledrm`, rendered on the CPU), `.local` names
-  (mDNS) while Network MIDI is off.
+  (mDNS) while both the remote control and Network MIDI are off.
 - The remote control's hotspot is not tested on hardware yet (QEMU has no
   Wi-Fi).

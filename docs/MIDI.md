@@ -183,7 +183,8 @@ one. The clock has no channel and is always heard.
 On the pedalboard OS, a computer on the same network can play the pedal
 without a cable, over RTP-MIDI (AppleMIDI), the protocol of macOS's Network
 MIDI. Settings → MIDI → **Network MIDI** switches it on (it is off by
-default) and names the session: the host name (`pedalboard`) unless set,
+default) and names the session: the pedal's name (`openrig-xxxx`, see
+[OS.md](OS.md)) unless set,
 up to 32 letters, digits, spaces, dots, dashes or underscores.
 
 Once on, the pedal is announced over mDNS/Bonjour (`_apple-midi._udp`) and
@@ -215,8 +216,9 @@ RTP-MIDI has no authentication: anyone who can reach UDP 5004 can open a
 session, and a session can change presets, scenes, parameters, the tuner…
 So:
 
-- **Off by default.** Off, rtpmidid and avahi-daemon do not run: nothing
-  listens.
+- **Off by default.** Off, rtpmidid does not run, nor avahi-daemon unless
+  the remote control is on (it announces the pedal's name): nothing
+  listens for MIDI.
 - **New devices are asked about.** The first time a computer opens a
   session, the screen asks "Allow <name> (<address>) to control OpenRig?".
   Until the answer, its MIDI is ignored (the app does not listen to its
