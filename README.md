@@ -63,8 +63,8 @@ It is a young project: expect rough edges, and
 
 1. **[Gather the hardware](https://docs.openrig.eu/getting-started/hardware/)**: a Raspberry Pi 5
    (or an x86_64 mini PC with AVX2, e.g. an Intel N100), a class-compliant USB audio interface
-   and a micro SD card. A touchscreen is recommended; without one, your phone or tablet is the
-   screen ([remote control](https://docs.openrig.eu/setup/remote/)). Footswitches and a MIDI
+   and a micro SD card. A touchscreen is recommended; without a display, your phone or tablet is
+   the screen ([remote control](https://docs.openrig.eu/setup/remote/)). Footswitches and a MIDI
    pedal are optional.
 2. **Write the image** from [openrig.eu/download](https://openrig.eu/download) or the
    [latest release](https://github.com/Siryu6/OpenRig/releases/latest):

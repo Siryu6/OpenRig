@@ -6,7 +6,7 @@ app; open it in any recent browser on the same network. It has two modes:
 - **Editor**: the pedal's own UI, the same screens as on a touchscreen
   (rack, presets, store, settings…), drawn on the pedal and streamed to the
   browser. Taps, drags, scrolling and typing go back to the pedal. This is
-  the main mode, and the only screen of a pedal built without a touchscreen.
+  the main mode, and the only screen of a pedal built without a display.
   It needs a landscape view of at least 800 × 480 CSS pixels: a tablet, or a
   phone turned sideways.
 - **Live**: a portrait page made for the stage: preset and scene switching,
@@ -51,21 +51,32 @@ before the first start, is in the user guide:
 
 | Value | |
 |---|---|
-| `auto` (default) | The touchscreen. With a remote control password set and no touchscreen (no display, or a display without touch input, such as a plain HDMI monitor), the UI is for the remote control |
-| `screen` | Always the touchscreen |
-| `remote` | Always the remote control |
+| `auto` (default) | Any connected display, touchscreen or plain monitor. With a remote control password set and no display connected, the UI is for the remote control |
+| `screen` | Always the display |
+| `remote` | Always the remote control; a connected display keeps the boot logo |
 
-In `auto`, with the remote control on and a display connected, the app waits
-up to 10 s for its touch input (some panels bring it up late) before
-deciding; the log says what it found:
+A display without touch input (an HDMI monitor, a laptop's screen) shows the
+UI too: a USB keyboard and mouse, the encoder, footswitches and MIDI control
+it, and the remote's Live view works next to it. The phone is a remote, not a
+replacement for a monitor someone plugged in. The Editor tab is only there
+when the pedal has no display: the UI is drawn on the display or in memory
+for the browser, not both.
+
+In `auto`, with the remote control on, the app looks at the DRM connectors
+(`/sys/class/drm`; writeback connectors are not displays). While only the
+firmware's framebuffer is there (simpledrm, which reads connected with or
+without a monitor) it waits up to 10 s for the real display driver (the Pi's
+vc4 and Intel's i915 load as modules; a card without connectors, such as the
+Pi's v3d GPU, does not count). The choice is made once, at start: a
+monitor plugged in later shows the UI at the next start. The log says what
+it found:
 
 ```
-No touchscreen: the UI is for the web remote reason=a display, no touch input
+No display: the UI is for the web remote reason=no display connected
+UI on the display reason=display connected: HDMI-A-1
 ```
 
-Without a touchscreen, the display (if any) keeps the boot logo. Without a
-password, nothing changes: the UI is on the display as before, and the log
-says to set `remote_password`.
+Without a password, nothing changes: the UI is on the display as before.
 
 ## Hotspot
 
@@ -205,7 +216,7 @@ Limits:
   MIDI: loading a preset, a scene, a setlist slot, bypass, a control, tap
   tempo. Two writers to the same control: the last one wins, except that a
   control held on the touchscreen ignores the remote for 300 ms.
-- Editor: without a touchscreen, the app uses a Slint platform of its own: a
+- Editor: without a display, the app uses a Slint platform of its own: a
   window drawn in memory by the software renderer, at the size the browser
   asks for (800 × 480 to 1920 × 1200 CSS pixels; one window for all clients,
   the last resize wins).

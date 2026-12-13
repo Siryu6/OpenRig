@@ -1,4 +1,4 @@
-//! The app without a touchscreen: the UI is drawn in memory by Slint's
+//! The app without a display: the UI is drawn in memory by Slint's
 //! software renderer and streamed to the full editor of the web remote,
 //! whose pointer and keys come back as window events.
 //!
