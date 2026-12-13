@@ -1,0 +1,8 @@
+#!/bin/sh
+#
+# Mixer settings of the sound cards changed since boot (amixer),
+# saved at power off. udev restores them when a card appears
+# (/usr/libexec/pedalboard/mixer).
+
+[ "$1" = stop ] || exit 0
+/usr/libexec/pedalboard/mixer store

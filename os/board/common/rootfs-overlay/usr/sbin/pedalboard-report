@@ -135,6 +135,8 @@ for card in /proc/asound/card[0-9]*; do
 	echo "card $n:"
 	amixer -c "$n" scontents 2>&1 | head -100
 done
+echo "saved settings: $(grep '^state\.' /var/lib/alsa/asound.state 2>/dev/null | tr -d '{' | tr '\n' ' ')"
+grep ' mixer: ' /var/log/messages 2>/dev/null | tail -10
 
 section "Kernel messages (audio)"
 dmesg | grep -i -E 'snd|asoc|i2s|codec|dac|adc|hifiberry|audio|dma|xrun|underrun|usb.*(audio|midi)' | tail -80

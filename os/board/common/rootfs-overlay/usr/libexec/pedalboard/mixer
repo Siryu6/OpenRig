@@ -1,0 +1,92 @@
+#!/bin/sh
+#
+# Mixer settings of the sound cards (ALSA controls: inputs, routing, gains).
+# The kernel starts a card with its driver's defaults, and some codecs route
+# nothing then: JACK times out on a Raspberry Pi Codec Zero. So:
+#
+#   mixer restore <card number>
+#       When a card appears (udev: before jackd starts at boot, or when it
+#       is plugged in): the settings saved for it, else the image's default
+#       for it (/usr/share/pedalboard/alsa), else the driver's are kept.
+#   mixer store
+#       At power off (/etc/init.d/S02mixer): the settings of the cards
+#       changed since they appeared (amixer) are saved on the
+#       data partition. Cards left alone keep following the image's
+#       defaults, which an update can improve. `alsactl store` saves every
+#       card at once by hand; removing the file goes back to the defaults.
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# /var/lib is kept on the data partition (S00storage)
+STATE=/var/lib/alsa/asound.state
+DEFAULTS=/usr/share/pedalboard/alsa
+# Settings of each card when it appeared, to see what changed since
+SEEN=/run/pedalboard/mixer
+
+log() {
+	logger -t mixer "$*"
+}
+
+# True when file $2 holds settings for card id $1
+has_state() {
+	[ -r "$2" ] && grep -q "^state\.$1 {" "$2"
+}
+
+# ALSA card id of card number $1 (letters, digits, _ and -)
+card_id() {
+	id=$(cat "/proc/asound/card$1/id" 2>/dev/null) || return 1
+	case "$id" in
+	'' | *[!A-Za-z0-9_-]*) return 1 ;;
+	esac
+	echo "$id"
+}
+
+restore() {
+	case "$1" in
+	'' | *[!0-9]*) echo "usage: mixer restore <card number>" >&2 && exit 2 ;;
+	esac
+	id=$(card_id "$1") || exit 0
+	file=
+	if has_state "$id" "$STATE"; then
+		file=$STATE
+	else
+		for f in "$DEFAULTS"/*.state; do
+			has_state "$id" "$f" && file=$f && break
+		done
+	fi
+	if [ -n "$file" ]; then
+		# -I: only the controls in the file, no "alsactl init" for the rest
+		if out=$(alsactl -I -f "$file" restore "$1" 2>&1); then
+			log "$id: settings of $file"
+		else
+			log "$id: settings of $file not all restored: $out"
+		fi
+	fi
+	mkdir -p "$SEEN"
+	rm -f "${SEEN:?}/$id.state"
+	alsactl -f "$SEEN/$id.state" store "$1" >/dev/null 2>&1
+}
+
+store() {
+	mkdir -p "$SEEN" "${STATE%/*}"
+	for card in /proc/asound/card[0-9]*; do
+		n=${card##*card}
+		id=$(card_id "$n") || continue
+		now="$SEEN/$id.now"
+		rm -f "$now"
+		alsactl -f "$now" store "$n" >/dev/null 2>&1 || continue
+		if ! cmp -s "$now" "$SEEN/$id.state"; then
+			if out=$(alsactl -f "$STATE" store "$n" 2>&1); then
+				log "$id: settings saved in $STATE"
+			else
+				log "$id: settings not saved: $out"
+			fi
+		fi
+		rm -f "$now"
+	done
+}
+
+case "$1" in
+restore) restore "$2" ;;
+store) store ;;
+*) echo "usage: mixer restore <card number> | store" >&2 && exit 2 ;;
+esac
