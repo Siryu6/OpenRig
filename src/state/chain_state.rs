@@ -147,6 +147,10 @@ pub struct EffectChainState {
     /// Port symbol of the parameters learned on these blocks, by
     /// (instance_id, position)
     pub held_midi: HashMap<(usize, usize), String>,
+    /// Saved state of the LV2 plugins that have one, per block instance_id
+    /// (see `plugins::lv2_state`): taken from the running instances before
+    /// the chain is rebuilt or saved
+    pub states: HashMap<usize, String>,
 }
 
 impl Default for EffectChainState {
@@ -168,6 +172,7 @@ impl Default for EffectChainState {
             pedals: HashMap::new(),
             held_values: HashMap::new(),
             held_midi: HashMap::new(),
+            states: HashMap::new(),
         }
     }
 }
@@ -330,6 +335,7 @@ impl EffectChainState {
             self.trails.remove(&id);
             self.pedals.remove(&id);
             self.held_values.remove(&id);
+            self.states.remove(&id);
         }
         self.held_midi.retain(|(id, _), _| !ids.contains(id));
         Ok(())
@@ -540,11 +546,13 @@ impl EffectChainState {
             stomp_modes,
             midi,
             pedals: self.pedals.clone(),
+            states: self.states.clone(),
         }
     }
 
     /// True if this chain and `other` save as the same preset, whatever
-    /// scene each one plays
+    /// scene each one plays. Plugin states are left out: plugins may
+    /// change what they keep by themselves, which is no edit.
     pub fn same_preset(&self, other: &Self) -> bool {
         /// The tree without what scenes change
         fn structure(nodes: &[ChainNode]) -> Vec<ChainNode> {
@@ -703,6 +711,12 @@ impl EffectChainState {
             .iter()
             .filter(|(id, _)| keep(id))
             .map(|(id, pedal)| (*id, *pedal))
+            .collect();
+        state.states = chain
+            .states
+            .iter()
+            .filter(|(id, _)| keep(id))
+            .map(|(id, saved)| (*id, saved.clone()))
             .collect();
         // The scene it plays, as saved
         state.store_scene_once();

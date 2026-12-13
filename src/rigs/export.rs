@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::format::{
-    is_safe_relative_path, BlockDisplay, Dependencies, FileDependency, Meta, PluginDependency,
-    RackDisplay, Report, Rig, Source, Tone3000Model,
+    is_safe_relative_path, limits, state_files, BlockDisplay, Dependencies, FileDependency, Meta,
+    PluginDependency, RackDisplay, Report, Rig, Source, Tone3000Model,
 };
 use super::CatalogPlugin;
 use crate::plugins::scanner::{self, PluginCategory, PluginInfo};
@@ -45,6 +45,9 @@ pub struct Exported {
     pub report: Report,
     /// Files left out because their path leaves the models directory
     pub dropped: Vec<String>,
+    /// Plugins whose saved state was left out (it names files another
+    /// pedalboard would not have), by name
+    pub dropped_states: Vec<String>,
 }
 
 impl Exported {
@@ -67,11 +70,13 @@ impl Exported {
 pub fn export(preset: &Preset, context: &Context, options: Options) -> Result<Exported> {
     let mut value = serde_json::to_value(preset).context("Preset not serializable")?;
     let mut dropped = Vec::new();
+    let mut dropped_state_ids = Vec::new();
     if let Some(chain) = value.get_mut("chain").and_then(|c| c.as_object_mut()) {
         if !options.include_midi {
             chain.remove("midi");
         }
         dropped = drop_unsafe_paths(chain);
+        dropped_state_ids = drop_unportable_states(chain);
     }
     if let Some(preset) = value.as_object_mut() {
         // Kept for exports to come; the manifest below carries them
@@ -102,6 +107,12 @@ pub fn export(preset: &Preset, context: &Context, options: Options) -> Result<Ex
     }
 
     let view = rig.chain();
+    let dropped_states = view
+        .plugins()
+        .iter()
+        .filter(|placed| dropped_state_ids.contains(&placed.block.instance_id.to_string()))
+        .map(|placed| placed.block.name.clone())
+        .collect();
     let mut plugins: Vec<PluginDependency> = Vec::new();
     for placed in view.plugins() {
         let uri = &placed.block.uri;
@@ -141,7 +152,49 @@ pub fn export(preset: &Preset, context: &Context, options: Options) -> Result<Ex
         rig,
         report,
         dropped,
+        dropped_states,
     })
+}
+
+/// Remove the plugin states another pedalboard could not restore as they
+/// are: over the size limit, or naming a file it would not get. A state
+/// may name files of the plugins' bundles (`lv2/`, the same on every
+/// board for a store plugin) and models the block also loads as a file
+/// parameter (they travel in the manifest); not a file the plugin made
+/// itself (`lv2-state/files/`) nor one outside the data directory.
+/// Returns the ids of the blocks whose state was removed.
+fn drop_unportable_states(chain: &mut serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    let param_files = chain.get("param_files").cloned().unwrap_or_default();
+    let Some(states) = chain.get_mut("states").and_then(|s| s.as_object_mut()) else {
+        return Vec::new();
+    };
+    let mut dropped = Vec::new();
+    states.retain(|id, state| {
+        let block_files: Vec<&str> = param_files
+            .get(id)
+            .and_then(|f| f.as_object())
+            .map(|f| f.values().filter_map(|p| p.as_str()).collect())
+            .unwrap_or_default();
+        let portable = state.as_str().is_some_and(|state| {
+            state.len() <= limits::STATE
+                && state_files(state).is_ok_and(|files| {
+                    files.iter().all(|file| {
+                        file.starts_with("lv2/")
+                            || file
+                                .strip_prefix("models/")
+                                .is_some_and(|model| block_files.contains(&model))
+                    })
+                })
+        });
+        if !portable {
+            dropped.push(id.clone());
+        }
+        portable
+    });
+    if states.is_empty() {
+        chain.remove("states");
+    }
+    dropped
 }
 
 /// Remove the files whose path is not a plain relative one (they could not

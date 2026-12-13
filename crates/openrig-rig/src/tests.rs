@@ -355,3 +355,33 @@ fn checks_display_entries() {
     rig.display.blocks.get_mut("1").unwrap().category = "x".repeat(201);
     assert!(!rig.validate().is_valid());
 }
+
+#[test]
+fn checks_plugin_states() {
+    let mut rig = fixture();
+    let good = "<urn:s> <urn:p> <file:///openrig-data/models/a.wav> .";
+    rig.preset["chain"]["states"] = json!({"2": good, "3": "<urn:s> <urn:p> 3 ."});
+    assert!(rig.validate().is_valid());
+    assert_eq!(state_files(good).unwrap(), ["models/a.wav"]);
+
+    for (state, code) in [
+        (
+            json!("<urn:s> <urn:p> <file:///etc/passwd> ."),
+            Code::UnsafePath,
+        ),
+        (
+            json!("<urn:s> <urn:p> <file:///openrig-data/openrig.json> ."),
+            Code::UnsafePath,
+        ),
+        (json!("x".repeat(limits::STATE + 1)), Code::TooLong),
+        (json!(3), Code::InvalidPreset),
+    ] {
+        rig.preset["chain"]["states"] = json!({ "2": state });
+        assert!(
+            codes(&rig.validate()).contains(&(Level::Invalid, code)),
+            "{code:?}"
+        );
+    }
+    rig.preset["chain"]["states"] = json!([]);
+    assert!(codes(&rig.validate()).contains(&(Level::Invalid, Code::InvalidPreset)));
+}

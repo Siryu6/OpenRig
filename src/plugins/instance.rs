@@ -54,6 +54,9 @@ pub const TAIL_LIMIT_SECONDS: f32 = 30.0;
 const ATOM_CAPACITY: usize = 8192;
 /// MIDI messages kept for the next run of a plugin
 const MIDI_QUEUE: usize = 64;
+/// How long a new LV2 instance may take to apply its saved state
+#[cfg(feature = "lv2")]
+const STATE_RESTORE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Buffer of an atom port (u64 for 8-byte alignment)
 struct AtomPort {
@@ -76,19 +79,68 @@ enum Backend {
     DemoDelay(Box<DelayLine>),
     #[cfg(feature = "lv2")]
     Lv2 {
+        // Declared first: a save of the state from the UI thread must end
+        // before anything below goes
+        live: Option<(
+            std::sync::Arc<super::lv2_state::Live>,
+            super::lv2_state::LiveGuard,
+        )>,
         // Declared before the instance: its thread must stop before the
         // plugin is freed
         worker: Option<super::lv2_worker::Worker>,
-        // Declared before `_features`: the instance must be dropped first
+        // Declared before `features`: the instance must be dropped first
         // because the plugin may hold pointers into the feature data.
-        instance: lilv::instance::ActiveInstance,
-        _features: Box<super::lv2_features::FeatureSet>,
+        instance: LilvDrop<lilv::instance::ActiveInstance>,
+        features: Box<super::lv2_features::FeatureSet>,
     },
     /// Built-in neural amp; passes audio through until a model is chosen
     #[cfg(feature = "nam")]
     Nam(Box<NamBlock>),
     /// Built-in impulse response loader (cabinets, spaces)
     Ir(Box<IrBlock>),
+}
+
+/// A lilv instance freed under the lilv lock (freeing it touches the
+/// world, which the UI thread may be using to save a state)
+#[cfg(feature = "lv2")]
+struct LilvDrop<T>(std::mem::ManuallyDrop<T>);
+
+#[cfg(feature = "lv2")]
+impl<T> LilvDrop<T> {
+    fn new(value: T) -> Self {
+        Self(std::mem::ManuallyDrop::new(value))
+    }
+
+    fn into_inner(mut self) -> T {
+        // SAFETY: taken once, `self` forgotten right after: never dropped
+        let value = unsafe { std::mem::ManuallyDrop::take(&mut self.0) };
+        std::mem::forget(self);
+        value
+    }
+}
+
+#[cfg(feature = "lv2")]
+impl<T> std::ops::Deref for LilvDrop<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+#[cfg(feature = "lv2")]
+impl<T> std::ops::DerefMut for LilvDrop<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
+#[cfg(feature = "lv2")]
+impl<T> Drop for LilvDrop<T> {
+    fn drop(&mut self) {
+        let _lilv = super::lv2_state::lock();
+        // SAFETY: dropped once, here
+        unsafe { std::mem::ManuallyDrop::drop(&mut self.0) }
+    }
 }
 
 /// Convolution with an impulse response. Controls: level dB, mix %,
@@ -369,29 +421,38 @@ impl PluginInstance {
         }
     }
 
-    /// Instantiate, connect and activate a real LV2 plugin
+    /// Instantiate, connect and activate a real LV2 plugin of `world`, and
+    /// give it `state` (made by [`super::lv2_state::Live::save`]) if any;
+    /// the files of its state are kept in `data_dir`
     #[cfg(feature = "lv2")]
+    #[allow(clippy::too_many_arguments)]
     pub fn lv2(
         world: &lilv::World,
         info: PluginInfo,
         instance_id: usize,
         sample_rate: f32,
         max_block: usize,
+        data_dir: &std::path::Path,
+        state: Option<&str>,
     ) -> anyhow::Result<Self> {
         use super::lv2_features::{map_uri, FeatureSet, ATOM_CHUNK, ATOM_SEQUENCE};
 
         debug!(uri = %info.uri, sample_rate, "Instantiating LV2 plugin");
-        let plugin = world
-            .plugins()
-            .plugin(&world.new_uri(&info.uri))
-            .ok_or_else(|| anyhow::anyhow!("Plugin not in LV2 world: {}", info.uri))?;
-
-        let features = Box::new(FeatureSet::new(sample_rate, max_block));
-        // SAFETY: the features (and what they point to) outlive the
-        // instance: both are kept in `Backend::Lv2`, the instance dropped
-        // first
-        let mut instance = unsafe { plugin.instantiate(sample_rate as f64, features.features()) }
-            .ok_or_else(|| anyhow::anyhow!("Failed to instantiate {}", info.name))?;
+        let features = Box::new(FeatureSet::new(sample_rate, max_block, data_dir));
+        let (plugin, instance) = {
+            let _lilv = super::lv2_state::lock();
+            let plugin = world
+                .plugins()
+                .plugin(&world.new_uri(&info.uri))
+                .ok_or_else(|| anyhow::anyhow!("Plugin not in LV2 world: {}", info.uri))?;
+            // SAFETY: the features (and what they point to) outlive the
+            // instance: both are kept in `Backend::Lv2`, the instance
+            // dropped first
+            let instance = unsafe { plugin.instantiate(sample_rate as f64, features.features()) }
+                .ok_or_else(|| anyhow::anyhow!("Failed to instantiate {}", info.name))?;
+            (plugin, instance)
+        };
+        let mut instance = LilvDrop::new(instance);
 
         let uri = info.uri.clone();
         let mut this = Self::with_buffers(info, instance_id, sample_rate, max_block);
@@ -452,7 +513,7 @@ impl PluginInstance {
 
         this.reset_atoms();
         // SAFETY: every port is connected
-        let instance = unsafe { instance.activate() };
+        let instance = LilvDrop::new(unsafe { instance.into_inner().activate() });
         // Plugins doing slow jobs (loading files, applying a state) off
         // the audio thread
         // (lilv returns None when the plugin has no extension_data)
@@ -474,12 +535,79 @@ impl PluginInstance {
             }?),
             None => None,
         };
+        // SAFETY: the URI asks for the State interface, only checked for
+        let stateful = unsafe {
+            instance
+                .instance()
+                .extension_data::<std::ffi::c_void>(super::lv2_state::INTERFACE)
+                .is_some()
+        };
+        let live = if stateful {
+            // SAFETY: an instance of `plugin` from `world`; it and its
+            // features outlive the guard (dropped first in `Backend::Lv2`)
+            unsafe {
+                super::lv2_state::Live::new(
+                    &uri,
+                    world,
+                    plugin,
+                    instance.instance(),
+                    features.save_features(),
+                )
+            }
+        } else {
+            None
+        };
         this.backend = Backend::Lv2 {
+            live,
             worker,
             instance,
-            _features: features,
+            features,
         };
+        if let Some(state) = state.filter(|_| stateful) {
+            this.restore_state(world, state);
+        }
         Ok(this)
+    }
+
+    /// Give a new instance its saved state, then run it on silence until
+    /// it has applied it (its worker is idle)
+    #[cfg(feature = "lv2")]
+    fn restore_state(&mut self, world: &lilv::World, state: &str) {
+        let Backend::Lv2 {
+            instance, features, ..
+        } = &self.backend
+        else {
+            return;
+        };
+        // SAFETY: a new instance, not running anywhere yet; the features
+        // live as long as it
+        let restored = unsafe {
+            super::lv2_state::restore(
+                world,
+                &self.info.uri,
+                instance.instance(),
+                &features.restore_features(),
+                state,
+            )
+        };
+        match restored {
+            Ok(()) => self.run_until_idle(STATE_RESTORE_TIMEOUT),
+            Err(e) => warn!(
+                plugin = %self.info.name,
+                error = format_args!("{e:#}"),
+                "Saved plugin state not restored"
+            ),
+        }
+    }
+
+    /// What saves the state of this instance from another thread, for
+    /// plugins with the state interface
+    #[cfg(feature = "lv2")]
+    pub fn live_state(&self) -> Option<&std::sync::Arc<super::lv2_state::Live>> {
+        match &self.backend {
+            Backend::Lv2 { live, .. } => live.as_ref().map(|(live, _)| live),
+            _ => None,
+        }
     }
 
     /// Built-in neural amp block, loading the model at `file` if given
@@ -662,14 +790,7 @@ impl PluginInstance {
                     }
                     sent += written.max(1);
                 }
-                for input in &mut self.audio_in {
-                    input.fill(0.0);
-                }
-                self.run(frames);
-                let idle = match &self.backend {
-                    Backend::Lv2 { worker, .. } => worker.as_ref().is_none_or(|w| w.is_idle()),
-                    _ => true,
-                };
+                let idle = self.run_silence(frames);
                 if sent >= sets.len() && idle {
                     break;
                 }
@@ -682,6 +803,36 @@ impl PluginInstance {
             self.reset_atoms();
         }
         let _ = (files, timeout);
+    }
+
+    /// Run once on silence; true when the plugin's worker has nothing
+    /// left to do
+    #[cfg(feature = "lv2")]
+    fn run_silence(&mut self, frames: usize) -> bool {
+        for input in &mut self.audio_in {
+            input.fill(0.0);
+        }
+        self.run(frames);
+        match &self.backend {
+            Backend::Lv2 { worker, .. } => worker.as_ref().is_none_or(|w| w.is_idle()),
+            _ => true,
+        }
+    }
+
+    /// Run on silence until the plugin's worker is idle, at most `timeout`
+    #[cfg(feature = "lv2")]
+    fn run_until_idle(&mut self, timeout: std::time::Duration) {
+        let start = std::time::Instant::now();
+        self.reset_atoms();
+        while !self.run_silence(self.max_block) {
+            if start.elapsed() > timeout {
+                warn!(plugin = %self.info.name, ?timeout, "Plugin still applying its state, going on");
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            self.reset_atoms();
+        }
+        self.reset_atoms();
     }
 
     /// Where the music is at the start of the next block given to

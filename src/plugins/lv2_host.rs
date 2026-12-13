@@ -24,6 +24,22 @@ pub struct Lv2Host {
     /// Sample rate the controls given in fractions of it (lv2:sampleRate)
     /// are read at, as f32 bits: the engine's once it runs
     sample_rate: AtomicU32,
+    /// Where plugin states keep their files: the data directory (paths in
+    /// it are portable, see `lv2_state`)
+    #[cfg_attr(not(feature = "lv2"), allow(dead_code))]
+    data_dir: PathBuf,
+    /// The running instances whose state can be saved
+    #[cfg(feature = "lv2")]
+    states: super::lv2_state::Registry,
+}
+
+/// A block's saved plugin state, as the UI side gets it back
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedState {
+    /// The plugin of the instance it was saved from
+    pub uri: String,
+    /// The state (Turtle); None: the plugin keeps nothing
+    pub state: Option<String>,
 }
 
 /// Set by the OS launcher when no update (system or app) is on trial: the
@@ -143,10 +159,11 @@ impl Lv2Host {
                 bundled::remove_superseded(&sources.bundled, data);
             }
         }
-        Ok(Self::with(
-            Catalogue::scan(&sources, NOMINAL_SAMPLE_RATE),
-            sources,
-        ))
+        let host = Self::with(Catalogue::scan(&sources, NOMINAL_SAMPLE_RATE), sources);
+        // Left by a run that did not end cleanly; no instance yet
+        #[cfg(feature = "lv2")]
+        super::lv2_state::clean_scratch(&host.data_dir);
+        Ok(host)
     }
 
     /// Host with the demo catalogue only (no LV2 world)
@@ -155,11 +172,57 @@ impl Lv2Host {
     }
 
     fn with(catalogue: Catalogue, sources: Sources) -> Self {
+        // The data folder holds the LV2 one; without it (tests), a
+        // temporary folder
+        let data_dir = sources
+            .data
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| std::env::temp_dir().join("openrig-lv2-state"));
         Self {
             current: RwLock::new(Arc::new(catalogue)),
             retired: Mutex::new(Vec::new()),
             sources,
             sample_rate: AtomicU32::new(NOMINAL_SAMPLE_RATE.to_bits()),
+            data_dir,
+            #[cfg(feature = "lv2")]
+            states: super::lv2_state::Registry::default(),
+        }
+    }
+
+    /// `instance` runs block `instance_id` in the chain built for spec
+    /// `generation`: its state can be saved from now on
+    pub fn register_state(&self, instance_id: usize, generation: u64, instance: &PluginInstance) {
+        #[cfg(feature = "lv2")]
+        if let Some(live) = instance.live_state() {
+            self.states.register(instance_id, generation, live);
+        }
+        let _ = (instance_id, generation, instance);
+    }
+
+    /// Save the state of the running blocks whose plugin has one, from
+    /// chains built for spec `since` or later. Not real-time safe; runs
+    /// while the chain plays.
+    pub fn save_states(&self, since: u64) -> HashMap<usize, SavedState> {
+        #[cfg(feature = "lv2")]
+        {
+            self.states
+                .save_all(since)
+                .into_iter()
+                .map(|(id, saved)| {
+                    let saved = SavedState {
+                        uri: saved.uri,
+                        state: saved.state,
+                    };
+                    (id, saved)
+                })
+                .collect()
+        }
+        #[cfg(not(feature = "lv2"))]
+        {
+            let _ = since;
+            HashMap::new()
         }
     }
 
@@ -232,11 +295,13 @@ impl Lv2Host {
         max_block: usize,
         file: Option<&Path>,
     ) -> Result<PluginInstance> {
-        self.instantiate_channel(uri, instance_id, sample_rate, max_block, file, None)
+        self.instantiate_channel(uri, instance_id, sample_rate, max_block, file, None, None)
     }
 
     /// Like `instantiate`; impulse response blocks load the given channel
-    /// of their file (one side of a stereo response)
+    /// of their file (one side of a stereo response), LV2 plugins get
+    /// their saved `state` (see `lv2_state`)
+    #[allow(clippy::too_many_arguments)]
     pub fn instantiate_channel(
         &self,
         uri: &str,
@@ -245,6 +310,7 @@ impl Lv2Host {
         max_block: usize,
         file: Option<&Path>,
         channel: Option<usize>,
+        state: Option<&str>,
     ) -> Result<PluginInstance> {
         let catalogue = self.scanner();
         let info = catalogue
@@ -283,10 +349,18 @@ impl Lv2Host {
 
         #[cfg(feature = "lv2")]
         if let Some(world) = &catalogue.world {
-            return PluginInstance::lv2(world, info, instance_id, sample_rate, max_block);
+            return PluginInstance::lv2(
+                world,
+                info,
+                instance_id,
+                sample_rate,
+                max_block,
+                &self.data_dir,
+                state,
+            );
         }
 
-        let _ = sample_rate;
+        let _ = (sample_rate, state);
         Err(anyhow::anyhow!("No LV2 world to instantiate {}", uri))
     }
 }
@@ -297,6 +371,17 @@ impl Lv2Host {
 pub fn host_from_path(path: &str) -> Lv2Host {
     host_on(Sources {
         path: Some(path.to_string()),
+        ..Sources::default()
+    })
+}
+
+/// Like `host_from_path`, with `data_dir` as the data directory (where
+/// plugin states keep their files), for tests
+#[cfg(feature = "lv2")]
+pub fn host_with_data(path: &str, data_dir: &Path) -> Lv2Host {
+    host_on(Sources {
+        path: Some(path.to_string()),
+        data: Some(data_dir.join("lv2")),
         ..Sources::default()
     })
 }

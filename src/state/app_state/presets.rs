@@ -9,7 +9,7 @@ impl AppState {
         let mut chain = self.effect_chain.locked();
         let switch = chain.select_scene(slot, edits)?;
         if switch.rebuild {
-            self.send_spec(&chain);
+            self.send_spec(&mut chain);
         } else {
             for command in switch.commands {
                 self.send_command(command);
@@ -170,7 +170,7 @@ impl AppState {
 
     /// Put the current chain into `preset`
     fn store_chain(&self, preset: &mut Preset) {
-        let chain = self.chain();
+        let chain = self.chain_with_states();
         // The flat list of the first versions is read, no longer written
         preset.plugins.clear();
         preset.stereo_mode = chain.stereo_mode;
@@ -182,10 +182,17 @@ impl AppState {
         self.loads.fetch_add(1, Ordering::Relaxed);
         self.auto_engages.locked().clear();
         self.set_saved(state.clone());
-        self.edit(|c| {
-            *c = state;
-            Ok(())
-        })
+        let mut chain = self.effect_chain.locked();
+        *chain = state;
+        // A new lineage: the instances running now belong to the chain
+        // replaced, their states are not this chain's
+        {
+            let mut audio = self.audio.locked();
+            audio.states_from = audio.generation + 1;
+        }
+        self.send_spec(&mut chain);
+        self.mark_dirty();
+        Ok(())
     }
 
     /// The chain of a saved preset, the expression pedal assigned to the

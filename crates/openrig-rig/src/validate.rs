@@ -134,6 +134,7 @@ pub(crate) fn validate(rig: &Rig) -> Report {
         return report;
     }
     chain(rig, &mut report);
+    states(rig, &mut report);
     dependencies(rig, &mut report);
     display(rig, &mut report);
     report
@@ -249,6 +250,70 @@ fn chain(rig: &Rig, report: &mut Report) {
                 "/dependencies/files",
                 format!("File {} is not in the manifest", file.path),
             );
+        }
+    }
+}
+
+/// Folders of the data directory a plugin state may point into: the
+/// plugins' own bundles and the models
+pub(crate) const STATE_FOLDERS: [&str; 2] = ["lv2/", "models/"];
+
+/// `preset.chain.states`: plugin states, Turtle text by block id. A state
+/// is handed to the plugin's code on import, so its size and the files it
+/// names are checked here.
+fn states(rig: &Rig, report: &mut Report) {
+    let Some(states) = rig.preset.pointer("/chain/states") else {
+        return;
+    };
+    let Some(states) = states.as_object() else {
+        report.push(
+            Level::Invalid,
+            Code::InvalidPreset,
+            "/preset/chain/states",
+            "Plugin states are not an object".into(),
+        );
+        return;
+    };
+    for (id, state) in states {
+        let at = format!("/preset/chain/states/{id}");
+        let Some(state) = state.as_str() else {
+            report.push(
+                Level::Invalid,
+                Code::InvalidPreset,
+                at,
+                format!("The state of block {id} is not text"),
+            );
+            continue;
+        };
+        if state.len() > limits::STATE {
+            report.push(
+                Level::Invalid,
+                Code::TooLong,
+                at,
+                format!("The state of block {id} is over {} bytes", limits::STATE),
+            );
+            continue;
+        }
+        match crate::state_files(state) {
+            Err(e) => report.push(
+                Level::Invalid,
+                Code::UnsafePath,
+                at,
+                format!("The state of block {id} {e}"),
+            ),
+            Ok(files) => {
+                if let Some(file) = files
+                    .iter()
+                    .find(|f| !STATE_FOLDERS.iter().any(|dir| f.starts_with(dir)))
+                {
+                    report.push(
+                        Level::Invalid,
+                        Code::UnsafePath,
+                        at,
+                        format!("The state of block {id} refers to {file:?}, outside the plugins and models folders"),
+                    );
+                }
+            }
         }
     }
 }

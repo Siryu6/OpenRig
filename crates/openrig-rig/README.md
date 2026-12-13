@@ -110,6 +110,7 @@ Fields the view reads (everything else is carried untouched):
 | `chain.stomp_modes` | Optional, same slots: `{"param": "<port symbol>", "momentary": true}`, both optional. `param` plays that switch of the plugin instead of its on/off; `momentary` is on while held. Absent when every switch turns its block on and off |
 | `chain.midi` | Learned MIDI CCs (OpenRig leaves them out of exports unless asked) |
 | `chain.pedals` | Optional, `{"<instance_id>": {"auto_engage": true, "unassigned": true}}`, both optional: blocks with a pedal (`openrig:pedalPosition`) that switch on and off with it, or whose pedal the user unassigned from the expression pedal. Absent: neither |
+| `chain.states` | Optional, `{"<instance_id>": "<Turtle text>"}`: the saved state of LV2 plugins that keep settings besides their controls (the LV2 state extension), as lilv writes it, up to 64 KiB each (`limits::STATE`). Files it names are `file:///openrig-data/<path>` URIs, `<path>` relative to the **data directory** (not the models directory) and under `lv2/` or `models/`. See [Plugin states](#plugin-states) |
 
 Parameter values are in `chain.params_by_symbol`
 (`{"<instance_id>": {"<port symbol>": value}}`) and `chain.params` (by
@@ -227,10 +228,10 @@ message }` (`at` is a JSON pointer into the rig). `Report::is_valid()` and
 |---|---|---|
 | `unsupported_format` | invalid | `format` not known |
 | `missing_name` | invalid | Empty name |
-| `too_long` | invalid | A text over its limit, an empty tag |
+| `too_long` | invalid | A text over its limit, an empty tag, a plugin state over 64 KiB |
 | `too_many` | invalid | Over 16 tags, 128 nodes (blocks + splits), splits nested over 8 deep, 512 dependencies, 128 `display` entries |
-| `invalid_preset` | invalid | `preset` not an object, or a node of an unknown kind |
-| `unsafe_path` | invalid | A path in the preset or the manifest fails `is_safe_relative_path` |
+| `invalid_preset` | invalid | `preset` not an object, a node of an unknown kind, `chain.states` not an object of strings |
+| `unsafe_path` | invalid | A path in the preset or the manifest fails `is_safe_relative_path`; a plugin state names a file it may not (see [Plugin states](#plugin-states)) |
 | `missing_dependency` | invalid | A plugin URI or file path of the preset has no manifest entry |
 | `duplicate_dependency` | invalid | Two entries for one URI or path |
 | `bad_source` | invalid | A source that does not fit (`tone3000` plugin, `store` / `builtin` file) or lacks its required fields |
@@ -257,6 +258,20 @@ TONE3000 ids and rewrites the preset.
 
 Nothing in a rig is ever executed.
 
+### Plugin states
+
+`chain.states` is the one part of a rig handed to plugin code: on import,
+the pedalboard gives each state to its plugin (`state:interface`
+`restore`). The crate checks what it can without a Turtle reader:
+`state_files` lists the `file:` URIs outside strings and comments and
+refuses the state (`unsafe_path`) when one is not under
+`file:///openrig-data/`, has an unsafe path once percent-decoded, points
+outside `lv2/` and `models/`, or when the text has a relative IRI, a
+backslash in an IRI or a literal typed as a path (`^^atom:Path`). Over
+`limits::STATE` it is `too_long`; not text, `invalid_preset`. A writer
+leaves out a state whose files the reader could not get again (OpenRig
+keeps only states whose `models/` files are in the manifest).
+
 ## Versioning
 
 - **Readers ignore unknown fields**, at every level, and read unknown
@@ -271,7 +286,8 @@ Nothing in a rig is ever executed.
   `format` with a clear message ("needs a newer OpenRig").
 - Writers always write the current `format`.
 - The crate version follows semver on its Rust API: a new `format` is a new
-  minor version that still reads the older formats.
+  minor version that still reads the older formats. New public API or new
+  checks also make a minor version (0.2.0: plugin states, `state_files`).
 
 ## Rust API
 

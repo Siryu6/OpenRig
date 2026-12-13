@@ -1378,3 +1378,59 @@ fn auto_engage_switches_the_block_with_its_pedal() {
     assert!(state.chain().pedals.is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn plugin_states_travel_with_presets() {
+    let (state, dir) = state();
+    let od = state.add_plugin(OD).unwrap();
+    let delay = state.add_plugin(DELAY).unwrap();
+    let turtle = "<urn:openrig:state> a <http://lv2plug.in/ns/ext/presets#Preset> .";
+    state
+        .edit(|c| {
+            c.states.insert(od, turtle.to_string());
+            // A block that is not in the chain keeps nothing
+            c.states.insert(od + 100, turtle.to_string());
+            Ok(())
+        })
+        .unwrap();
+    // The demo plugins keep no state: what the chain holds stays
+    assert_eq!(
+        state
+            .spec(&state.chain(), 0)
+            .states
+            .get(&od)
+            .map(String::as_str),
+        Some(turtle)
+    );
+
+    let id = state.save_preset("Stateful".into()).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(dir.join("presets").join(format!("{id}.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(json["chain"]["states"][od.to_string()], turtle);
+
+    clear_chain(&state);
+    state.load_preset(&id).unwrap();
+    let chain = state.chain();
+    assert_eq!(chain.states.get(&od).map(String::as_str), Some(turtle));
+    assert!(!chain.states.contains_key(&(od + 100)));
+    // A state alone does not make the preset modified
+    let mut other = chain.clone();
+    other.states.clear();
+    assert!(chain.same_preset(&other));
+    drop(chain);
+
+    // A removed block takes its state along
+    state.remove_node(od).unwrap();
+    assert!(state.chain().states.is_empty());
+    assert!(state.chain().find(delay).is_some());
+
+    // Presets without states (older ones) load, and save none
+    let saved = state.chain().to_preset_chain(&Lv2Host::demo());
+    let json = serde_json::to_value(&saved).unwrap();
+    assert!(json.get("states").is_none());
+    let back: PresetChain = serde_json::from_value(json).unwrap();
+    assert!(back.states.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

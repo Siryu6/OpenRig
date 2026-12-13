@@ -31,12 +31,14 @@
 mod deps;
 mod display;
 mod path;
+mod state;
 mod validate;
 mod view;
 
 pub use deps::{Dependencies, FileDependency, PluginDependency, Source, Tone3000Model};
 pub use display::{BlockColor, BlockDisplay, BlockKind, RackDisplay};
 pub use path::is_safe_relative_path;
+pub use state::{state_files, StateError, STATE_ROOT};
 pub use validate::{Code, Issue, Level, Report};
 pub use view::{Block, ChainView, FileRef, PlacedBlock, PluginBlock, SplitBlock, SplitKind};
 
@@ -78,6 +80,8 @@ pub mod limits {
     pub const DEPENDENCIES: usize = 512;
     /// Bytes of a file path
     pub const PATH: usize = 512;
+    /// Bytes of one plugin state (`preset.chain.states`)
+    pub const STATE: usize = 64 * 1024;
 }
 
 /// Why a rig could not be read

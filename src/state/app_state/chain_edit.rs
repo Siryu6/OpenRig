@@ -43,7 +43,8 @@ impl AppState {
     }
 
     pub fn remove_node(&self, instance_id: usize) -> Result<()> {
-        let before = self.effect_chain.locked().clone();
+        // With the states as they are: undoing puts the block back as it was
+        let before = self.chain_with_states();
         self.edit(|c| c.remove(instance_id))?;
         *self.removed.locked() = Some((before, self.changes.load(Ordering::Relaxed)));
         Ok(())
@@ -174,7 +175,7 @@ impl AppState {
         );
         let rebuild = chain.stereo_mode && was != now;
         if rebuild {
-            self.send_spec(&chain);
+            self.send_spec(&mut chain);
         } else {
             self.send_command(ChainCommand::SetSplitPan {
                 instance_id: split_id,

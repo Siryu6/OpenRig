@@ -13,6 +13,25 @@ What OpenRig does, in more technical detail than the
   transport (`time:Position`: a running bar and beat position at the tempo,
   in 4/4, at every block) and MIDI. Without any installed plugin, a demo
   catalogue (passthrough) keeps the UI usable for development.
+- **LV2 plugin state**: plugins that keep settings besides their controls
+  (the state extension: a loaded model or sample, a table, a mode with no
+  port) get them back. The state is saved through lilv off the audio thread
+  (on the UI thread, while the plugin keeps running, which the extension
+  allows), whenever the chain is about to be rebuilt, a preset is stored or
+  the session is written, and lands in the preset as `chain.states`
+  (Turtle text per block; older presets have none and still load). It is
+  restored on the builder thread right after instantiation, before the
+  saved parameters and files, so a file parameter of the preset wins; the
+  new chain then comes in with the usual crossfade. `state:mapPath`,
+  `makePath` and `freePath` are provided: a file inside the data directory
+  is written as `/openrig-data/<path>`, so a preset survives a data
+  directory moved or restored on another pedalboard; a file the plugin
+  makes while saving is copied to `<data>/lv2-state/files/<hash>/`
+  (by content, so saving again does not pile copies up); a file elsewhere
+  keeps its absolute path and only works on that machine. A state over
+  256 KiB is not kept (the log says so). States from a rig are handed to
+  the plugin's own code, so a rig keeps only the states it can check (see
+  [RIGS.md](RIGS.md), "Plugin states").
 - **Plugin store** (feature `store`): installs free LV2 plugins from a
   signed index (minisign, anti-rollback serial, expiry), with the archive
   checked by size and sha256 and unpacked safely into `<data>/lv2`; the

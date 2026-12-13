@@ -71,6 +71,10 @@ struct AudioLink {
     control: Option<ChainControl>,
     /// Generation of the last spec sent
     generation: u64,
+    /// First spec of the chain loaded last (a preset, the session): plugin
+    /// states are only taken from instances built for it or later, never
+    /// from those of the chain it replaced
+    states_from: u64,
 }
 
 /// Global application state, shared by the UI callbacks
@@ -306,8 +310,8 @@ impl AppState {
     pub fn set_audio_control(&self, control: ChainControl) {
         self.audio.locked().control = Some(control);
         self.send_spillover();
-        let chain = self.effect_chain.locked();
-        self.send_spec(&chain);
+        let mut chain = self.effect_chain.locked();
+        self.send_spec(&mut chain);
     }
 
     /// Tell the audio engine whether a preset change spills over
@@ -335,8 +339,11 @@ impl AppState {
     }
 
     /// Send the whole chain to be rebuilt. Called with the chain locked so
-    /// that specs and commands are sent in the order they were made.
-    fn send_spec(&self, chain: &EffectChainState) {
+    /// that specs and commands are sent in the order they were made. The
+    /// plugin states are taken from the running instances first: the new
+    /// ones start where those are.
+    fn send_spec(&self, chain: &mut EffectChainState) {
+        self.take_states(chain);
         let mut audio = self.audio.locked();
         audio.generation += 1;
         let spec = self.spec(chain, audio.generation);
@@ -371,7 +378,35 @@ impl AppState {
             stereo: chain.stereo_mode,
             bpm: chain.bpm,
             trails: chain.trails.clone(),
+            states: chain.states.clone(),
         }
+    }
+
+    /// Save the state of the running LV2 plugins that have one into
+    /// `chain` (the locked live chain), for the blocks still there with the
+    /// same plugin. Plugins may change what they keep at any time (a file
+    /// loaded, something learned), so this runs before a rebuild or a save.
+    fn take_states(&self, chain: &mut EffectChainState) {
+        let since = self.audio.locked().states_from;
+        for (id, saved) in self.lv2_host.save_states(since) {
+            let same =
+                matches!(chain.find(id), Some(ChainNode::Plugin { uri, .. }) if *uri == saved.uri);
+            if !same {
+                continue;
+            }
+            match saved.state {
+                Some(state) => chain.states.insert(id, state),
+                None => chain.states.remove(&id),
+            };
+        }
+    }
+
+    /// The live chain with the plugin states as they are now: what a
+    /// preset, a session or a rig saves
+    pub(super) fn chain_with_states(&self) -> EffectChainState {
+        let mut chain = self.effect_chain.locked();
+        self.take_states(&mut chain);
+        chain.clone()
     }
 
     /// Mono or stereo signal around each block of `chain`, as the audio
@@ -406,7 +441,7 @@ impl AppState {
     fn edit<T>(&self, f: impl FnOnce(&mut EffectChainState) -> Result<T>) -> Result<T> {
         let mut chain = self.effect_chain.locked();
         let result = f(&mut chain)?;
-        self.send_spec(&chain);
+        self.send_spec(&mut chain);
         self.mark_dirty();
         Ok(result)
     }

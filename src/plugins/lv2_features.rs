@@ -1,6 +1,7 @@
 //! Host-side LV2 features handed to plugins at instantiation:
 //! urid:map/unmap, options (block length, sample rate), buf-size and the
-//! worker (`work:schedule`, see `lv2_worker`).
+//! worker (`work:schedule`, see `lv2_worker`), and the paths of the state
+//! extension (see `lv2_state`).
 
 use crate::sync::MutexExt;
 use lv2_raw::core::LV2Feature;
@@ -83,6 +84,21 @@ unsafe extern "C" fn urid_map(_handle: *mut c_void, uri: *const c_char) -> u32 {
     map_cstr(unsafe { CStr::from_ptr(uri) })
 }
 
+/// `urid_map` with the signature lilv's bindings expect
+extern "C" fn urid_map_checked(handle: *mut c_void, uri: *const c_char) -> u32 {
+    // SAFETY: only ever called by lilv and plugins, with a NUL-terminated
+    // string or null
+    unsafe { urid_map(handle, uri) }
+}
+
+/// The URID map for lilv's bindings
+pub(super) fn lilv_urid_map() -> lv2_raw::LV2UridMap {
+    lv2_raw::LV2UridMap {
+        handle: std::ptr::null_mut(),
+        map: urid_map_checked,
+    }
+}
+
 extern "C" fn urid_unmap(_handle: *mut c_void, urid: u32) -> *const c_char {
     let table = table().locked();
     match urid.checked_sub(1).and_then(|i| table.uris.get(i as usize)) {
@@ -99,10 +115,20 @@ struct UridMap {
     map: unsafe extern "C" fn(*mut c_void, *const c_char) -> u32,
 }
 
+/// `LV2_URID_Unmap`
 #[repr(C)]
-struct UridUnmap {
+pub(super) struct UridUnmap {
     handle: *mut c_void,
     unmap: extern "C" fn(*mut c_void, u32) -> *const c_char,
+}
+
+impl UridUnmap {
+    pub(super) fn new() -> Self {
+        Self {
+            handle: std::ptr::null_mut(),
+            unmap: urid_unmap,
+        }
+    }
 }
 
 /// LV2_Options_Option
@@ -126,6 +152,7 @@ pub struct FeatureSet {
     _option_values: Box<[i32; 3]>,
     _sample_rate: Box<f32>,
     worker: lv2_worker::Feature,
+    _paths: super::lv2_state::PathFeatures,
     features: Vec<LV2Feature>,
 }
 
@@ -134,15 +161,14 @@ pub struct FeatureSet {
 unsafe impl Send for FeatureSet {}
 
 impl FeatureSet {
-    pub fn new(sample_rate: f32, max_block: usize) -> Self {
+    /// Features of an instance at `sample_rate`, run `max_block` frames at
+    /// most; the files of its state are kept in `data_dir`
+    pub fn new(sample_rate: f32, max_block: usize, data_dir: &std::path::Path) -> Self {
         let map = Box::new(UridMap {
             handle: std::ptr::null_mut(),
             map: urid_map,
         });
-        let unmap = Box::new(UridUnmap {
-            handle: std::ptr::null_mut(),
-            unmap: urid_unmap,
-        });
+        let unmap = Box::new(UridUnmap::new());
 
         let max_block = max_block.min(i32::MAX as usize) as i32;
         let option_values = Box::new([1i32, max_block, max_block]);
@@ -180,27 +206,25 @@ impl FeatureSet {
         ]);
 
         let worker = lv2_worker::Feature::new();
-        let data: [*mut c_void; 6] = [
-            &*map as *const UridMap as *mut c_void,
-            &*unmap as *const UridUnmap as *mut c_void,
-            options.as_ptr() as *mut c_void,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            worker.data(),
+        let paths = super::lv2_state::PathFeatures::new(data_dir);
+        let [map_path, make_path, free_path] = paths.data();
+        // The worker goes last: `save_features` leaves it out
+        let features = [
+            (URID_MAP, &*map as *const UridMap as *mut c_void),
+            (URID_UNMAP, &*unmap as *const UridUnmap as *mut c_void),
+            (OPTIONS, options.as_ptr() as *mut c_void),
+            (BOUNDED_BLOCK_LENGTH, std::ptr::null_mut()),
+            (IS_LIVE, std::ptr::null_mut()),
+            map_path,
+            make_path,
+            free_path,
+            (lv2_worker::SCHEDULE, worker.data()),
         ];
         // The URIs are constants without NUL: none is left out
-        let (uris, data): (Vec<CString>, Vec<*mut c_void>) = [
-            URID_MAP,
-            URID_UNMAP,
-            OPTIONS,
-            BOUNDED_BLOCK_LENGTH,
-            IS_LIVE,
-            lv2_worker::SCHEDULE,
-        ]
-        .into_iter()
-        .zip(data)
-        .filter_map(|(uri, data)| Some((CString::new(uri).ok()?, data)))
-        .unzip();
+        let (uris, data): (Vec<CString>, Vec<*mut c_void>) = features
+            .into_iter()
+            .filter_map(|(uri, data)| Some((CString::new(uri).ok()?, data)))
+            .unzip();
         let features = uris
             .iter()
             .zip(data)
@@ -218,12 +242,35 @@ impl FeatureSet {
             _option_values: option_values,
             _sample_rate: sample_rate,
             worker,
+            _paths: paths,
             features,
         }
     }
 
     pub fn features(&self) -> &[LV2Feature] {
         &self.features
+    }
+
+    /// Pointers to every feature, null-terminated, for a state restore
+    pub fn restore_features(&self) -> Vec<*const LV2Feature> {
+        self.features
+            .iter()
+            .map(|f| f as *const LV2Feature)
+            .chain(std::iter::once(std::ptr::null()))
+            .collect()
+    }
+
+    /// Pointers to the features for a state save (not null-terminated):
+    /// all but the worker, as saving runs at the same time as `run()` and
+    /// may not schedule work
+    pub fn save_features(&self) -> Vec<*const LV2Feature> {
+        let worker = CString::new(lv2_worker::SCHEDULE).ok();
+        self.features
+            .iter()
+            // SAFETY: the URIs are the CStrings owned by `_uris`
+            .filter(|f| worker.as_deref() != Some(unsafe { CStr::from_ptr(f.uri) }))
+            .map(|f| f as *const LV2Feature)
+            .collect()
     }
 
     /// The `work:schedule` feature, to start the worker of the instance
