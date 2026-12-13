@@ -278,6 +278,11 @@ restarts two services:
   button) does the same as Power off: the app reads the input devices that
   have a power key (its user is in `input`), no acpid is needed. On a Pi 5,
   its power button starts it again, and holding it still cuts the power.
+  Before starting the app, the launcher loads the ALSA sequencer (MIDI)
+  and opens `/dev/snd/seq` to the `audio` group itself
+  (`/usr/libexec/pedalboard/alsa-seq`, also run before rtpmidid): the
+  kernel creates it for root only and udev fixes that about a second later,
+  too late for an app opening it at once.
 
 NetworkManager (Wi-Fi, Ethernet), chrony (time) and dropbear (SSH) run as
 well, with what they need (udev, syslog, D-Bus); nothing else by default.

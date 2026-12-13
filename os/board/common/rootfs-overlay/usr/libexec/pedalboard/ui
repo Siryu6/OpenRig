@@ -27,8 +27,9 @@ while [ $n -lt 10 ] && pidof jackd >/dev/null &&
 	n=$((n + 1))
 done
 
-# ALSA sequencer, for MIDI: not loaded by anything else
-modprobe -q snd-seq
+# ALSA sequencer, for MIDI: loaded and opened to the audio group before
+# the app starts (udev does it only about a second later)
+/usr/libexec/pedalboard/alsa-seq
 
 # Power off / restart from the menu: the app writes the action there and
 # quits; it is carried out here, as root

@@ -1,0 +1,24 @@
+#!/bin/sh
+#
+# Loads the ALSA sequencer (MIDI) and opens it to the audio group, for the
+# ui and network-midi launchers (as root), before they start the app or
+# rtpmidid as the pedalboard user.
+#
+# The kernel creates /dev/snd/seq as root:root 0600; udev gives it to the
+# audio group about a second later. A program opening it in between gets
+# "permission denied" (issue #403), so the node is set here at once.
+
+modprobe -q snd-seq
+
+# The node appears shortly after the module loads: up to 5 s
+n=0
+while [ ! -c /dev/snd/seq ] && [ $n -lt 50 ]; do
+	sleep 0.1
+	n=$((n + 1))
+done
+if [ ! -c /dev/snd/seq ]; then
+	logger -t pedalboard "ALSA sequencer not found: MIDI may be unavailable"
+	exit 1
+fi
+# What udev sets too (its default rule for the sound subsystem)
+chown root:audio /dev/snd/seq && chmod 0660 /dev/snd/seq

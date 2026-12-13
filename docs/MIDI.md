@@ -251,7 +251,9 @@ times out (rtpmidid has no way to say goodbye to a removed session).
 MIDI uses midir (feature `midi`, default): ALSA sequencer on Linux
 (`libasound2-dev`), CoreMIDI on macOS, WinMM on Windows. Without the feature,
 or when the system has no MIDI, the Settings card says so and the rest works
-as usual.
+as usual. On Linux, while `/dev/snd/seq` is missing or not readable yet (a
+module still loading, udev not done at boot), the app tries again for 2 s
+before giving up.
 
 ## Not supported yet
 

@@ -34,6 +34,8 @@ pub enum MidiEvent {
     Clock(Option<f32>),
     /// Names of the devices listened to
     Devices(Vec<String>),
+    /// MIDI could not be initialized (no ALSA sequencer…): the thread ended
+    Unavailable(String),
 }
 
 /// Stops the MIDI thread when dropped
@@ -89,19 +91,30 @@ fn listened(gate: Option<&Gate>, id: &str, port_name: &str) -> bool {
 }
 
 /// Listen to every MIDI input (the network sessions `gate` admits);
-/// `send` and `forward` run on the MIDI threads
+/// `send` and `forward` run on the MIDI threads. When MIDI cannot be
+/// initialized, `send` gets [`MidiEvent::Unavailable`] once
 pub fn start(
     gate: Option<Arc<Gate>>,
     send: impl Fn(MidiEvent) + Clone + Send + 'static,
     forward: impl Fn(&[u8]) + Clone + Send + 'static,
 ) -> Result<MidiIo> {
-    // Fails early (no ALSA sequencer…) rather than in the thread
-    let scanner = MidiInput::new(CLIENT)?;
     let stop = Arc::new(AtomicBool::new(false));
     let running = stop.clone();
     std::thread::Builder::new()
         .name("midi".into())
         .spawn(move || {
+            // Opened here, not on the UI thread: at boot the sequencer may
+            // need a moment (see `open_retrying`)
+            let scanner = match open_retrying(&running, || MidiInput::new(CLIENT)) {
+                Ok(scanner) => scanner,
+                // Not when stopped while trying (the app quits)
+                Err(e) => {
+                    if !running.load(Ordering::Relaxed) {
+                        send(MidiEvent::Unavailable(format!("{e:#}")));
+                    }
+                    return;
+                }
+            };
             let mut connections: BTreeMap<String, (String, MidiInputConnection<Clock>)> =
                 BTreeMap::new();
             let mut shown: Option<Vec<String>> = None;
@@ -154,6 +167,68 @@ pub fn start(
     Ok(MidiIo { stop })
 }
 
+/// How long opening the sequencer is tried again, and how often
+const OPEN_WINDOW: Duration = Duration::from_secs(2);
+const OPEN_STEP: Duration = Duration::from_millis(100);
+
+/// Opens the MIDI client, trying again for a while when the sequencer is not
+/// ready yet. At boot the kernel creates `/dev/snd/seq` for root only and
+/// udev hands it to the audio group about a second later (issue #403); the
+/// module may also be loading. Any other failure gives up at once.
+fn open_retrying<T, E: std::fmt::Display>(
+    stop: &AtomicBool,
+    mut open: impl FnMut() -> std::result::Result<T, E>,
+) -> Result<T> {
+    let started = Instant::now();
+    retry(
+        &mut open,
+        || {
+            !stop.load(Ordering::Relaxed)
+                && started.elapsed() < OPEN_WINDOW
+                && sequencer_not_ready()
+        },
+        || std::thread::sleep(OPEN_STEP),
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Calls `open` until it succeeds or `again` says to stop, `wait`ing between
+fn retry<T, E>(
+    mut open: impl FnMut() -> std::result::Result<T, E>,
+    mut again: impl FnMut() -> bool,
+    mut wait: impl FnMut(),
+) -> std::result::Result<T, E> {
+    loop {
+        match open() {
+            Ok(value) => return Ok(value),
+            Err(e) if !again() => return Err(e),
+            Err(_) => wait(),
+        }
+    }
+}
+
+/// Whether the ALSA sequencer node is missing or not ours yet: worth trying
+/// again. midir's error does not say why it failed, so the node is opened
+/// here. Opening it fine means the cause just went away (udev was done).
+#[cfg(target_os = "linux")]
+fn sequencer_not_ready() -> bool {
+    use std::io::ErrorKind;
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/snd/seq")
+    {
+        Ok(_) => true,
+        Err(e) => matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::NotFound),
+    }
+}
+
+/// No device node to wait for (CoreMIDI, WinMM)
+#[cfg(not(target_os = "linux"))]
+fn sequencer_not_ready() -> bool {
+    false
+}
+
 fn connect(
     scanner: &MidiInput,
     id: &str,
@@ -201,6 +276,56 @@ fn connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_keeps_trying_while_asked() {
+        let mut calls = 0;
+        let mut waits = 0;
+        let opened = retry(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Err("permission denied")
+                } else {
+                    Ok(calls)
+                }
+            },
+            || true,
+            || waits += 1,
+        );
+        assert_eq!(opened, Ok(3));
+        assert_eq!(waits, 2);
+    }
+
+    #[test]
+    fn retry_gives_up_with_the_last_error() {
+        let mut calls = 0;
+        let mut checks = 0;
+        let opened: std::result::Result<(), _> = retry(
+            || {
+                calls += 1;
+                Err(calls)
+            },
+            || {
+                checks += 1;
+                checks < 4
+            },
+            || {},
+        );
+        assert_eq!(opened, Err(4));
+    }
+
+    #[test]
+    fn open_stops_at_once_when_asked() {
+        let stop = AtomicBool::new(true);
+        let mut calls = 0;
+        let opened: Result<()> = open_retrying(&stop, || {
+            calls += 1;
+            Err("no sequencer")
+        });
+        assert!(opened.is_err());
+        assert_eq!(calls, 1);
+    }
 
     #[test]
     fn device_names_drop_the_alsa_port() {
