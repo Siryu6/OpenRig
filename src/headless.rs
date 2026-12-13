@@ -129,10 +129,9 @@ impl Platform for HeadlessPlatform {
 struct Screen {
     window: Rc<MinimalSoftwareWindow>,
     pixels: Vec<Rgb8Pixel>,
-    /// The window as the pages asked for it
+    /// The window as the pages asked for it (its picture is
+    /// `window_size.physical()` pixels)
     window_size: WindowSize,
-    /// Its picture, in pixels
-    size: (u32, u32),
     /// Areas the renderer redrew, reused
     drawn: Vec<Rect>,
     sent: Sent<Rgb8Pixel>,
@@ -344,12 +343,10 @@ impl Encoder {
 
 impl Screen {
     fn new(window: Rc<MinimalSoftwareWindow>) -> Self {
-        let size = window.size();
         Self {
             window,
             pixels: Vec::new(),
             window_size: DEFAULT_SIZE,
-            size: (size.width, size.height),
             drawn: Vec::new(),
             sent: Sent::default(),
             pacer: Pacer::new(Instant::now()),
@@ -389,10 +386,10 @@ impl Screen {
             self.window.set_size(PhysicalSize::new(w, h));
             self.window.request_redraw();
             self.window_size = size;
-            self.size = (w, h);
         }
         INPUT.with(|i| i.set(false));
-        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let (w, h) = self.window_size.physical();
+        let (w, h) = (w as usize, h as usize);
         if self.pixels.len() != w * h {
             self.pixels.resize(w * h, Rgb8Pixel::default());
             self.window.request_redraw();
