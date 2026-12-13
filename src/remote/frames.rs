@@ -18,7 +18,8 @@ use slint::Rgb8Pixel;
 
 use super::protocol::{frame_header, FrameFormat, FRAME_HEADER};
 
-/// Rectangles up to this many pixels are sent as PNG
+/// Rectangles up to this many pixels of the UI (logical pixels: times the
+/// scale squared in the picture) are sent as PNG
 const PNG_MAX_PIXELS: usize = 128 * 128;
 const JPEG_QUALITY: u8 = 80;
 
@@ -38,11 +39,15 @@ impl Encoding {
         }
     }
 
-    fn format(self, pixels: usize) -> FrameFormat {
+    /// The format of an area of `pixels` in a picture drawn at `scale`:
+    /// the same as at scale 1 for the same part of the UI, so that a knob
+    /// or a label stays lossless on a high-density screen
+    fn format(self, pixels: usize, scale: f32) -> FrameFormat {
+        let logical = pixels as f32 / (scale * scale).max(1.0);
         match self {
             Encoding::Png => FrameFormat::Png,
             Encoding::Jpeg => FrameFormat::Jpeg,
-            Encoding::Auto if pixels <= PNG_MAX_PIXELS => FrameFormat::Png,
+            Encoding::Auto if logical <= PNG_MAX_PIXELS as f32 => FrameFormat::Png,
             Encoding::Auto => FrameFormat::Jpeg,
         }
     }
@@ -173,11 +178,28 @@ impl Areas {
     }
 }
 
+/// A window of the full editor: its size in the UI's own (logical) pixels
+/// and the scale it is drawn at (see protocol::Command::Resize)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowSize {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+}
+
+impl WindowSize {
+    /// The size of the picture, in pixels
+    pub fn physical(self) -> (u32, u32) {
+        let scaled = |v: u32| (v as f32 * self.scale).round() as u32;
+        (scaled(self.width), scaled(self.height))
+    }
+}
+
 /// What the pages asked of the next picture
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Requests {
-    /// Window size wanted by the last page that asked
-    pub size: Option<(u32, u32)>,
+    /// Window wanted by the last page that asked
+    pub size: Option<WindowSize>,
     /// The whole window: a page started showing the Editor, or missed
     /// frames
     pub keyframe: bool,
@@ -265,13 +287,14 @@ pub struct Frame {
 }
 
 /// The frames of a picture: `pixels` are those of `areas` (see
-/// Areas::pack) in a window of `window` (width, height). `rgb` is the
-/// caller's buffer, reused.
+/// Areas::pack) in a picture of `window` (width, height) drawn at
+/// `scale`. `rgb` is the caller's buffer, reused.
 pub fn encode_picture(
     pixels: &[Rgb8Pixel],
     areas: &Areas,
     window: (usize, usize),
     encoding: Encoding,
+    scale: f32,
     rgb: &mut Vec<u8>,
 ) -> Vec<Frame> {
     let mut picture = Vec::with_capacity(areas.rects().len());
@@ -283,19 +306,25 @@ pub fn encode_picture(
         offset += rect.area();
         rgb.clear();
         rgb.extend(area.iter().flat_map(|p| [p.r, p.g, p.b]));
-        picture.extend(encode(rgb, window, rect, encoding));
+        picture.extend(encode(rgb, window, rect, encoding, scale));
     }
     picture
 }
 
 /// The frame of rectangle `rect` (inside the window, see Rect::clip)
 /// whose pixels are `rgb`: its rows one after the other, 3 bytes a pixel
-pub fn encode(rgb: &[u8], window: (usize, usize), rect: Rect, encoding: Encoding) -> Option<Frame> {
+pub fn encode(
+    rgb: &[u8],
+    window: (usize, usize),
+    rect: Rect,
+    encoding: Encoding,
+    scale: f32,
+) -> Option<Frame> {
     let (w, h) = (rect.width, rect.height);
     if w == 0 || h == 0 || rgb.len() != w * h * 3 {
         return None;
     }
-    let format = encoding.format(w * h);
+    let format = encoding.format(w * h, scale);
     let mut out = Vec::with_capacity(FRAME_HEADER + w * h / 4);
     let fit = |v: usize| u16::try_from(v).unwrap_or(u16::MAX);
     out.extend_from_slice(&frame_header(
@@ -368,7 +397,7 @@ mod tests {
         areas.add(rect.clip(window)?);
         let mut packed = Vec::new();
         areas.pack(pixels, window.0, &mut packed);
-        encode_picture(&packed, &areas, window, encoding, &mut Vec::new())
+        encode_picture(&packed, &areas, window, encoding, 1.0, &mut Vec::new())
             .into_iter()
             .next()
     }
@@ -389,6 +418,18 @@ mod tests {
     }
 
     #[test]
+    fn the_format_follows_the_ui_area_not_the_scale() {
+        // A knob is PNG on a phone too, where it has 5 times the pixels
+        let knob = 120 * 120;
+        assert_eq!(Encoding::Auto.format(knob, 1.0), FrameFormat::Png);
+        let phone = (knob as f32 * 2.25 * 2.25) as usize;
+        assert_eq!(Encoding::Auto.format(phone, 1.0), FrameFormat::Jpeg);
+        assert_eq!(Encoding::Auto.format(phone, 2.25), FrameFormat::Png);
+        assert_eq!(Encoding::Auto.format(800 * 480 * 4, 2.0), FrameFormat::Jpeg);
+        assert_eq!(Encoding::Png.format(800 * 480, 2.0), FrameFormat::Png);
+    }
+
+    #[test]
     fn frames_show_their_rectangle() {
         let pixels = window(100, 50);
         let rect = r(10, 5, 20, 8);
@@ -400,7 +441,7 @@ mod tests {
         assert_eq!([field(2), field(4), field(6), field(8)], [10, 5, 20, 8]);
         assert_eq!([field(10), field(12)], [100, 50]);
         // Pixels that do not match the rectangle
-        assert!(encode(&[0; 3], (100, 50), rect, Encoding::Png).is_none());
+        assert!(encode(&[0; 3], (100, 50), rect, Encoding::Png, 1.0).is_none());
     }
 
     #[test]
@@ -421,7 +462,14 @@ mod tests {
         areas.pack(&pixels, 100, &mut packed);
         assert_eq!(packed.len(), 100 + 400);
         assert_eq!(packed[100], pixels[30 * 100 + 80]);
-        let picture = encode_picture(&packed, &areas, (100, 50), Encoding::Png, &mut Vec::new());
+        let picture = encode_picture(
+            &packed,
+            &areas,
+            (100, 50),
+            Encoding::Png,
+            1.0,
+            &mut Vec::new(),
+        );
         assert_eq!(picture.len(), 2);
         for (frame, &rect) in picture.iter().zip(areas.rects()) {
             let alone = frame_of(&pixels, (100, 50), rect, Encoding::Png);
@@ -434,6 +482,7 @@ mod tests {
                 &areas,
                 (100, 50),
                 Encoding::Png,
+                1.0,
                 &mut Vec::new()
             )
             .len(),

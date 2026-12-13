@@ -159,8 +159,8 @@ impl Remote {
     }
 
     /// A window of this size (a new size sends the whole window)
-    fn request_size(&self, width: u32, height: u32) {
-        self.requests.locked().size = Some((width, height));
+    fn request_size(&self, size: frames::WindowSize) {
+        self.requests.locked().size = Some(size);
     }
 
     /// The whole window in the next picture

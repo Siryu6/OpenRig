@@ -16,6 +16,15 @@ pub const MIN_WIDTH: u32 = 800;
 pub const MIN_HEIGHT: u32 = 480;
 pub const MAX_WIDTH: u32 = 1920;
 pub const MAX_HEIGHT: u32 = 1200;
+/// Most pixels the pedal draws for the full editor, whatever the window
+/// size and scale (the largest window at scale 1): a high-density screen
+/// gets a sharper picture only as long as it costs no more than that (the
+/// smallest window gets up to 2.44)
+pub const MAX_PIXELS: u32 = MAX_WIDTH * MAX_HEIGHT;
+
+fn one() -> f32 {
+    1.0
+}
 
 /// A message from a web client
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -30,6 +39,9 @@ pub enum ClientMessage {
         width: u32,
         #[serde(default)]
         height: u32,
+        /// Device pixels per window pixel on the page (see `Resize`)
+        #[serde(default = "one")]
+        scale: f32,
         /// The page acknowledges each frame once drawn (`Ack`): the pedal
         /// holds frames back while too many are on the way
         #[serde(default)]
@@ -76,12 +88,17 @@ pub enum Command {
     SetTempo {
         bpm: f32,
     },
-    /// Full editor: window size wanted by a client
+    /// Full editor: window size wanted by a client, in the UI's own
+    /// (logical) pixels, and how many device pixels of its screen show one
+    /// of them: the picture is drawn that much larger, so that it is sharp
+    /// on a high-density screen (a phone, a Retina display)
     Resize {
         width: u32,
         height: u32,
+        #[serde(default = "one")]
+        scale: f32,
     },
-    /// Full editor: pointer on the canvas, in window pixels
+    /// Full editor: pointer on the canvas, in picture pixels
     Pointer {
         kind: PointerKind,
         x: f32,
@@ -128,13 +145,32 @@ impl Command {
                 None
             }
             Command::Key { ref text, .. } if text.chars().count() != 1 => None,
-            Command::Resize { width, height } => Some(Command::Resize {
-                width: width.clamp(MIN_WIDTH, MAX_WIDTH),
-                height: height.clamp(MIN_HEIGHT, MAX_HEIGHT),
-            }),
+            Command::Resize {
+                width,
+                height,
+                scale,
+            } => {
+                let width = width.clamp(MIN_WIDTH, MAX_WIDTH);
+                let height = height.clamp(MIN_HEIGHT, MAX_HEIGHT);
+                Some(Command::Resize {
+                    width,
+                    height,
+                    scale: window_scale(width, height, scale),
+                })
+            }
             other => Some(other),
         }
     }
+}
+
+/// The scale a window of this size is drawn at: what the page asked (at
+/// least 1), lowered until the picture has at most `MAX_PIXELS`,
+/// in hundredths (the page asks again for small changes otherwise)
+pub fn window_scale(width: u32, height: u32, wanted: f32) -> f32 {
+    let wanted = if wanted.is_finite() { wanted } else { 1.0 };
+    let fits = (MAX_PIXELS as f32 / (width.max(1) as f32 * height.max(1) as f32)).sqrt();
+    let hundredths = (wanted * 100.0).round().min((fits * 100.0).floor());
+    (hundredths / 100.0).max(1.0)
 }
 
 /// Everything a web client shows, sent again whenever it changes
@@ -313,15 +349,17 @@ mod tests {
                 on: true,
                 width: 1024,
                 height: 600,
+                scale: 1.0,
                 acks: false
             })
         );
         assert_eq!(
-            parse(r#"{"type":"stream","on":true,"width":800,"height":480,"acks":true}"#),
+            parse(r#"{"type":"stream","on":true,"width":800,"height":480,"scale":3,"acks":true}"#),
             Some(ClientMessage::Stream {
                 on: true,
                 width: 800,
                 height: 480,
+                scale: 3.0,
                 acks: true
             })
         );
@@ -341,6 +379,25 @@ mod tests {
     }
 
     #[test]
+    fn high_density_screens_get_more_pixels_within_the_largest_window() {
+        // A small window: what the page asked
+        assert_eq!(window_scale(800, 480, 2.2), 2.2);
+        // A phone in landscape asking 2.4: just under, within the limit
+        assert_eq!(window_scale(932, 480, 2.4), 2.26);
+        // Never more than the largest window at scale 1
+        let scale = window_scale(1440, 800, 2.0);
+        assert!(scale > 1.3 && scale < 1.45, "{scale}");
+        let fits = |w: u32, h: u32, s: f32| (w as f32 * s) * (h as f32 * s) <= MAX_PIXELS as f32;
+        assert!(fits(1440, 800, scale));
+        assert_eq!(window_scale(MAX_WIDTH, MAX_HEIGHT, 3.0), 1.0);
+        // Never below 1, nonsense is 1
+        assert_eq!(window_scale(800, 480, 0.5), 1.0);
+        assert_eq!(window_scale(800, 480, 9.0), 2.44);
+        assert_eq!(window_scale(800, 480, f32::NAN), 1.0);
+        assert_eq!(window_scale(800, 480, f32::INFINITY), 1.0);
+    }
+
+    #[test]
     fn commands_are_sanitized() {
         let nan = Command::SetParameter {
             block: 1,
@@ -352,12 +409,14 @@ mod tests {
         assert_eq!(
             Command::Resize {
                 width: 10,
-                height: 99999
+                height: 99999,
+                scale: 1.0
             }
             .sanitized(),
             Some(Command::Resize {
                 width: MIN_WIDTH,
-                height: MAX_HEIGHT
+                height: MAX_HEIGHT,
+                scale: 1.0
             })
         );
         let two = Command::Key {

@@ -22,7 +22,7 @@ use slint::platform::{EventLoopProxy, Platform, PointerEventButton, WindowAdapte
 use slint::{LogicalPosition, PhysicalSize, PlatformError, Rgb8Pixel};
 use tracing::{debug, info, warn};
 
-use pedalboard::remote::frames::{self, Areas, Encoding, Rect, Sent};
+use pedalboard::remote::frames::{self, Areas, Encoding, Rect, Sent, WindowSize};
 use pedalboard::remote::protocol::{Command, PointerKind};
 use pedalboard::remote::Remote;
 
@@ -32,8 +32,12 @@ const FRAME: Duration = Duration::from_millis(33);
 /// After input, the next picture waits only this long since the last one
 /// (moves come at most once per browser frame, so about 60 per second)
 const INPUT_FRAME: Duration = Duration::from_millis(16);
-/// Window size until a client asks for one
-pub const DEFAULT_SIZE: (u32, u32) = (1024, 600);
+/// Window until a client asks for one
+pub const DEFAULT_SIZE: WindowSize = WindowSize {
+    width: 1024,
+    height: 600,
+    scale: 1.0,
+};
 
 enum Event {
     Invoke(Box<dyn FnOnce() + Send>),
@@ -125,6 +129,9 @@ impl Platform for HeadlessPlatform {
 struct Screen {
     window: Rc<MinimalSoftwareWindow>,
     pixels: Vec<Rgb8Pixel>,
+    /// The window as the pages asked for it
+    window_size: WindowSize,
+    /// Its picture, in pixels
     size: (u32, u32),
     /// Areas the renderer redrew, reused
     drawn: Vec<Rect>,
@@ -215,6 +222,8 @@ struct Job {
     pixels: Vec<Rgb8Pixel>,
     areas: Areas,
     window: (usize, usize),
+    /// The scale it was drawn at
+    scale: f32,
     encoding: Encoding,
     remote: Arc<Remote>,
 }
@@ -231,7 +240,14 @@ struct Done {
 /// reach the page together. `rgb` is the encoder's own buffer.
 fn encode(job: Job, rgb: &mut Vec<u8>) -> Done {
     let started = Instant::now();
-    let picture = frames::encode_picture(&job.pixels, &job.areas, job.window, job.encoding, rgb);
+    let picture = frames::encode_picture(
+        &job.pixels,
+        &job.areas,
+        job.window,
+        job.encoding,
+        job.scale,
+        rgb,
+    );
     let frames = picture.len();
     let bytes = picture.iter().map(|frame| frame.message.len()).sum();
     job.remote.publish_picture(picture);
@@ -332,6 +348,7 @@ impl Screen {
         Self {
             window,
             pixels: Vec::new(),
+            window_size: DEFAULT_SIZE,
             size: (size.width, size.height),
             drawn: Vec::new(),
             sent: Sent::default(),
@@ -357,10 +374,21 @@ impl Screen {
             return Some(FRAME);
         };
         let requests = remote.take_requests();
-        if let Some((w, h)) = requests.size.filter(|&size| size != self.size) {
-            info!(width = w, height = h, "Remote screen resized");
+        if let Some(size) = requests.size.filter(|&size| size != self.window_size) {
+            let (w, h) = size.physical();
+            info!(
+                width = size.width,
+                height = size.height,
+                scale = %format_args!("{:.2}", size.scale),
+                "Remote screen resized"
+            );
+            // The scale first: the size is turned into logical pixels with it
+            self.window.dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: size.scale,
+            });
             self.window.set_size(PhysicalSize::new(w, h));
             self.window.request_redraw();
+            self.window_size = size;
             self.size = (w, h);
         }
         INPUT.with(|i| i.set(false));
@@ -399,6 +427,7 @@ impl Screen {
             pixels: packed,
             areas,
             window: (w, h),
+            scale: self.window_size.scale,
             encoding: self.encoding,
             remote,
         };
@@ -412,7 +441,8 @@ impl Screen {
 /// Make the app headless: call before the UI is created
 pub fn install() -> Result<(), PlatformError> {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
-    window.set_size(PhysicalSize::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1));
+    let (width, height) = DEFAULT_SIZE.physical();
+    window.set_size(PhysicalSize::new(width, height));
     WINDOW.with(|w| *w.borrow_mut() = Some(window.clone()));
     let (sender, receiver) = mpsc::channel();
     slint::platform::set_platform(Box::new(HeadlessPlatform {
@@ -435,7 +465,9 @@ pub fn input(command: Command) {
     };
     let event = match command {
         Command::Pointer { kind, x, y, dx, dy } => {
-            let position = LogicalPosition::new(x, y);
+            // The page sends picture pixels
+            let scale = window.window().scale_factor();
+            let position = LogicalPosition::new(x / scale, y / scale);
             match kind {
                 PointerKind::Down => {
                     PRESSED.with(|p| p.set(true));
