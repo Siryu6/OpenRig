@@ -1,8 +1,9 @@
 import { Theme } from "../theme.slint";
 import { Button, Card, Icon } from "controls.slint";
 
-// Power off / restart, asked from the menu where the OS can do it. Once
-// chosen, the screen stays on a message until the board goes off.
+// Power off / restart, asked from the menu where the OS can do it (the
+// computer's power button opens it already switching off). Once chosen,
+// the screen stays on a message until the board goes off.
 export component PowerDialog inherits Rectangle {
     in-out property <bool> show: false;
     // "" while asking, then "poweroff" or "reboot"
