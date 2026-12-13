@@ -133,7 +133,7 @@ The first partition (FAT, readable from any computer) holds
 | `sample_rate` | `48000` | Hz |
 | `period`, `periods` | `128`, `2` | JACK buffer: 128 × 2 at 48 kHz adds about 5 ms each way |
 | `display_rotation` | `0` | 0, 90, 180 or 270 (clockwise; touch turns too) |
-| `display` | `auto` | Where the UI is: `auto` (any connected display, touch or not; the remote control when no display is connected and a password is set), `screen` or `remote` |
+| `display` | `auto` | Where the UI is: `auto` (any connected display, touch or not; headless when none is connected), `screen`, or `remote` (headless: the UI runs offscreen and is streamed to the Editor in the browser). A display that cannot be opened makes the app run headless, never stop |
 | `wifi_country` | empty | Two letters (`FR`, `US`…): the Wi-Fi channels allowed there |
 | `keyboard_layout` | `us` | Layout of a USB keyboard, xkb names: `us`, `fr`, `de`, `gb`, `ch`… |
 | `remote_password` | empty (off) | Remote control password, 8 to 63 characters, also the hotspot's key; `off` turns it off |
@@ -352,9 +352,11 @@ inittab (respawned) only while it is on:
 
 The UI may serve the remote control ([REMOTE.md](REMOTE.md)): its launcher
 gives it `CAP_NET_BIND_SERVICE` for port 80, and nothing else. Without a
-display (`display=auto`, a remote control password, and no display
-connected), or with `display=remote`, the UI is drawn in memory for the
-remote control; a display, if any, keeps the boot logo. `/usr/libexec/pedalboard/hotspot`, run by init
+display (`display=auto` and no display connected), with `display=remote`,
+or when the display cannot be opened, the UI runs headless: drawn in memory
+and streamed to the remote control's Editor; a display, if any, keeps the
+boot logo. Plugged in later, a display gets the UI after an in-place
+restart (see [REMOTE.md](REMOTE.md), "When the display cannot be used"). `/usr/libexec/pedalboard/hotspot`, run by init
 as root, starts the remote control's hotspot as `remote_hotspot` says and
 writes its state to `/run/pedalboard/remote/hotspot`. NetworkManager runs
 dnsmasq for the hotspot's addresses (no dnsmasq service of its own), with no

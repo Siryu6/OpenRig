@@ -241,8 +241,9 @@ pub fn setup(app: &App, state: &Arc<AppState>, headless: bool) {
         write_status_file("off");
         if headless {
             warn!(
-                "Remote control: no password set, and display=remote: only footswitches and \
-                 MIDI control the pedal. Set remote_password in pedalboard.txt."
+                "Remote control: no password set, and the UI runs headless: only footswitches \
+                 and MIDI control the pedal. Set remote_password in pedalboard.txt to see the \
+                 UI in a browser."
             );
         }
     }

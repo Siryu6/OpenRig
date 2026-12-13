@@ -254,6 +254,12 @@ What OpenRig does, in more technical detail than the
   phone's home screen from that name and then opens this pedal at home or
   on stage; opened by an IP it offers the name, and it hints at Add to Home
   Screen once. See [REMOTE.md](REMOTE.md#on-the-phones-home-screen).
+- **Headless pedal**: with no display (or `display=remote`), the UI runs
+  offscreen and is streamed to the web remote's Editor; footswitches, the
+  encoder and MIDI drive it as usual. A display that cannot be opened makes
+  the app run headless instead of stopping, and a display plugged in later
+  gets the UI after an in-place restart. See
+  [REMOTE.md](REMOTE.md#where-the-screen-is).
 - **Light theme**: Settings → Display switches the screen to light panels
   and dark text, for daylight; dark stays the default. The rack blocks,
   knobs, faders, footswitches and LEDs keep their dark hardware look. Kept
