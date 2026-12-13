@@ -38,6 +38,17 @@ PEDALBOARD_CARGO_ENV = \
 	PKG_CONFIG_ALLOW_CROSS=1 \
 	TARGET_CMAKE_TOOLCHAIN_FILE="$(HOST_DIR)/share/buildroot/toolchainfile.cmake"
 
+# Buildroot sets the release profile from the global options, over
+# Cargo.toml: opt-level 2 from BR2_OPTIMIZE_2, LTO off without
+# BR2_ENABLE_LTO. The app wants opt-level 3 (remote frames encode about 3x
+# faster); LTO stays off: neither thin nor fat made the DSP, the UI or
+# the frames measurably faster, and they make the binary larger or the
+# link twice as long (see docs/OS.md). Later on the command line than
+# Buildroot's, so these win.
+PEDALBOARD_CARGO_ENV += \
+	CARGO_PROFILE_RELEASE_OPT_LEVEL=3 \
+	CARGO_PROFILE_RELEASE_LTO=false
+
 # The cargo infrastructure vendors the crates when it downloads a source
 # archive; a local source is not downloaded, so vendor it before each
 # build (cargo is ready by then, unlike at the rsync step). Before the
