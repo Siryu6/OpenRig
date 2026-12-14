@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0](https://github.com/Siryu6/OpenRig/compare/v0.31.0...v0.32.0) - 2026-12-14
+
+### Added
+
+- undo a preset switch that dropped unsaved edits ([#426](https://github.com/Siryu6/OpenRig/pull/426))
+- *(ui)* save the preset from the rack and the block editor ([#425](https://github.com/Siryu6/OpenRig/pull/425))
+
 ## [0.31.0](https://github.com/Siryu6/OpenRig/compare/v0.30.0...v0.31.0) - 2026-12-13
 
 ### Added
