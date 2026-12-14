@@ -376,7 +376,8 @@ What OpenRig does, in more technical detail than the
   rebuilding the chain. Settings → Scenes chooses whether stomps and tweaks
   stay in a scene when leaving it (Keep) or every scene comes back as saved
   (Discard); saving stores the scene as heard, and unsaved edits show on the
-  Save button and as a dot by the scene name. Scenes are renamed, moved
+  Save buttons (Presets page, Live page, and the top bar of the Rack and the
+  block editor) and as a dot by the scene name. Scenes are renamed, moved
   (the ones in between shift), copied and cleared from the Live page
   (Edit in Scenes mode); switches and MIDI follow the slots. A setlist maps footswitch
   slots to presets, all preloaded in memory.
@@ -502,8 +503,9 @@ What OpenRig does, in more technical detail than the
   Play, Stop, Undo, Clear, Loop ×2, ½ Speed, Loops, the tempo, tap, the
   bar, the length, count-in, quantize, the click, the click level and the level. Tuner: mute and the reference
   pitch. Holding on a main page opens a page switcher (Rack, Presets,
-  Live, Tuner, Looper, Settings, and Click for the metronome panel: on /
-  off, tempo, tap, beats per bar, level). Settings → Hardware sets what is wired: from
+  Live, Tuner, Looper, Settings, Click for the metronome panel: on /
+  off, tempo, tap, beats per bar, level, and Save, which saves the edits
+  into the current preset as the Save buttons do). Settings → Hardware sets what is wired: from
   no footswitch to 8, the GPIO of each (with a LED that lights while it is
   pressed, to check the wiring), the encoder or none, its push button or
   none, its steps per detent. Kept in `hardware.json` in the data

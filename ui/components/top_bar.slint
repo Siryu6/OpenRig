@@ -70,6 +70,10 @@ export component TopBar inherits Rectangle {
     in property <bool> metronome-on: false;
     in property <int> metronome-beat: 0;        // beat of the bar, from 1
     in property <int> metronome-clicks: 0;      // changes on every click
+    // Save key by the preset (Rack and block editor); lit when there is
+    // something to save, as on the Presets page
+    in property <bool> show-save: false;
+    in property <bool> can-save: false;
 
     callback back-clicked();
     callback resources-clicked();
@@ -80,6 +84,7 @@ export component TopBar inherits Rectangle {
     callback live-clicked();
     callback looper-clicked();
     callback metronome-clicked();
+    callback save-clicked();
 
     height: Theme.top-bar-height;
     background: Theme.panel;
@@ -106,6 +111,8 @@ export component TopBar inherits Rectangle {
 
         // Left: back button (sub-views) or preset selector
         if root.show-back-button: Button {
+            // Never squeezed by a long title: the title elides instead
+            min-width: self.preferred-width;
             icon: "back";
             text: root.back-label;
             variant: "ghost";
@@ -211,6 +218,18 @@ export component TopBar inherits Rectangle {
                 clicked => {
                     root.presets-clicked();
                 }
+            }
+        }
+
+        // Saves the edits into the preset, as Save on the Presets page
+        if root.show-save: Button {
+            horizontal-stretch: 0;
+            icon: "save";
+            text: root.compact ? "" : "Save";
+            variant: "primary";
+            enabled: root.can-save;
+            clicked => {
+                root.save-clicked();
             }
         }
 

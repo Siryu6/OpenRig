@@ -85,6 +85,9 @@ export component App inherits Window {
     private property <float> adjust-from: 0;
     // Page switcher, opened by a long press on a main page
     private property <bool> pages-open: false;
+    // The Presets page opens with its dialog to save a new preset (Save
+    // with no current preset)
+    private property <bool> presets-save-dialog: false;
     private property <int> pages-index: 0;
     private property <[View]> page-views: [View.rack, View.presets, View.live, View.tuner, View.looper, View.settings];
     // The encoder's focus is only highlighted while the encoder is in use
@@ -1308,10 +1311,24 @@ export component App inherits Window {
     function open-page(index: int) {
         root.pages-open = false;
         // After the pages: the metronome panel, over the page
-        if (index >= root.page-views.length) {
+        if (index == root.page-views.length + 1) {
+            root.save-current();
+        } else if (index == root.page-views.length) {
             root.open-metronome();
         } else {
             root.current-view = root.page-views[index];
+        }
+    }
+
+    // Save from the Rack, the block editor or the page switcher: the edits
+    // into the current preset, as Save on the Presets page; with no preset
+    // yet, the Presets page's dialog to name a new one
+    function save-current() {
+        if (root.current-preset-id == "") {
+            root.current-view = View.presets;
+            root.presets-save-dialog = true;
+        } else if (root.preset-modified) {
+            root.update-preset();
         }
     }
 
@@ -1413,7 +1430,12 @@ export component App inherits Window {
             metronome-on: root.metronome-on;
             metronome-beat: root.metronome-beat;
             metronome-clicks: root.metronome-clicks;
+            show-save: root.current-view == View.rack || root.current-view == View.editor;
+            can-save: root.current-preset-id == "" || root.preset-modified;
 
+            save-clicked => {
+                root.save-current();
+            }
             resources-clicked => {
                 root.show-resources = true;
             }
@@ -1788,6 +1810,7 @@ export component App inherits Window {
                 current-preset-name: root.current-preset-name;
                 current-preset-id: root.current-preset-id;
                 modified: root.preset-modified;
+                show-save-dialog <=> root.presets-save-dialog;
 
                 show-setlists(mode) => {
                     root.setlist-view-mode = mode;
@@ -2379,7 +2402,7 @@ export component App inherits Window {
             }
         }
         Rectangle {
-            width: min(parent.width - 2 * Theme.space-lg, 7 * 112px + 8 * Theme.space-sm);
+            width: min(parent.width - 2 * Theme.space-lg, 8 * 112px + 9 * Theme.space-sm);
             height: 136px;
             border-radius: Theme.radius-lg;
             background: Theme.surface-raised;
@@ -2397,8 +2420,11 @@ export component App inherits Window {
                     { icon: "looper", label: "Looper" },
                     { icon: "settings", label: "Settings" },
                     { icon: "metronome", label: "Click" },
+                    { icon: "save", label: "Save" },
                 ]: Rectangle {
                     border-radius: Theme.radius-md;
+                    // Save: greyed when there is nothing to save
+                    opacity: i == root.page-views.length + 1 && root.current-preset-id != "" && !root.preset-modified ? 0.4 : 1.0;
                     background: i == root.pages-index ? Theme.accent.with-alpha(0.18) : transparent;
                     border-width: i == root.pages-index ? 2px : 0px;
                     border-color: Theme.accent;
@@ -2528,7 +2554,7 @@ export component App inherits Window {
                 let d = event.text == Key.LeftArrow || event.text == Key.UpArrow ? -1 : 1;
                 if (root.pages-open) {
                     // The pages, then the metronome
-                    root.pages-index = max(0, min(root.page-views.length, root.pages-index + d));
+                    root.pages-index = max(0, min(root.page-views.length + 1, root.pages-index + d));
                 } else if (root.show-metronome) {
                     if (!Encoder.active) {
                         // Shows where the focus is

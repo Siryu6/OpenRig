@@ -31,7 +31,10 @@ moving a block is done on the preset and applies to every scene.
   nothing changed and amber when something did, and a small amber dot sits
   next to the scene name on the Live page (and a • on the web remote) while
   the scene played differs from the saved one. In Scenes mode the Live page
-  has its own **Save** button, which updates the current preset. Playing
+  has its own **Save** button, which updates the current preset, and the
+  top bar has one too on the Rack and in the block editor (next to the
+  preset, lit the same way), so a tweak is saved where it is made. With no
+  preset yet, that key opens the Presets page to name a new one. Playing
   another scene is not a change; a tempo or a new block is.
 - The session keeps the scenes as they are kept, not as saved: after a
   restart, edits are still edits, and Discard still drops them.
