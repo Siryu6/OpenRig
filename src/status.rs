@@ -57,17 +57,44 @@ fn with_chain_errors(message: &str, errors: &[String]) -> String {
     }
 }
 
+/// What the action button of a toast does
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatusAction {
+    /// Put back the block just removed
+    UndoRemove,
+    /// Back to the preset a switch left with unsaved edits
+    UndoSwitch,
+}
+
+impl StatusAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::UndoRemove | Self::UndoSwitch => "Undo",
+        }
+    }
+}
+
 /// Show a toast for `STATUS_SECONDS`
 pub(crate) fn show_status(app: &App, message: SharedString) {
-    show_status_action(app, message, "");
+    show(app, message, None);
 }
 
 /// Show a toast with an action button (`STATUS_ACTION_SECONDS`, to leave
 /// time to reach it)
-pub(crate) fn show_status_action(app: &App, message: SharedString, action: &str) {
+pub(crate) fn show_status_action(app: &App, message: SharedString, action: StatusAction) {
+    show(app, message, Some(action));
+}
+
+fn show(app: &App, message: SharedString, action: Option<StatusAction>) {
     STATUS_SHOWN.with(|n| n.set(n.get().wrapping_add(1)));
-    app.set_status_action(action.into());
+    STATUS_ACTION.with(|a| a.set(action));
+    app.set_status_action(action.map_or("", StatusAction::label).into());
     app.set_status_message(message);
+}
+
+/// The action of the toast shown, taken: its button was pressed
+pub(super) fn take_status_action() -> Option<StatusAction> {
+    STATUS_ACTION.with(|a| a.take())
 }
 
 #[cfg(test)]

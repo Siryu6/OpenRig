@@ -108,6 +108,9 @@ pub struct AppState {
     saved: Mutex<EffectChainState>,
     /// Unsaved edits, and the change count they were worked out at
     edits: Mutex<Option<(u64, EditStatus)>>,
+    /// The preset a switch to another one left with unsaved edits, to undo
+    /// the switch
+    left: Mutex<Option<LeftEdits>>,
     session_file: crate::presets::BackgroundWriter,
     /// Tones already read, by block and directory, with the time their
     /// folder last changed (the rack shows them at every refresh)
@@ -230,6 +233,21 @@ pub struct EditStatus {
     pub scene_edited: bool,
 }
 
+/// A preset left with unsaved edits by a switch to another one (or a chain
+/// never saved): what undoing the switch brings back
+pub(super) struct LeftEdits {
+    /// None (and no name) for a chain never saved
+    preset_id: Option<String>,
+    name: String,
+    /// The chain as played, plugin states included
+    chain: EffectChainState,
+    /// The setlist open then, and the slot it was playing
+    setlist: Option<(String, Option<usize>)>,
+    /// Chains loaded once the switch was done: one more and the switch is
+    /// no longer the last one
+    loads: u64,
+}
+
 fn yes() -> bool {
     true
 }
@@ -266,6 +284,7 @@ impl AppState {
             loads: AtomicU64::new(0),
             saved: Mutex::default(),
             edits: Mutex::default(),
+            left: Mutex::default(),
             packs: Default::default(),
             live: Mutex::default(),
             midi: Mutex::default(),
