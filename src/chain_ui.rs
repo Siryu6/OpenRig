@@ -131,16 +131,29 @@ fn blocks(app: &App, state: &Arc<AppState>) {
             if let Some(instance_id) = id(instance_id) {
                 if report(&app, state.remove_node(instance_id)).is_some() {
                     refresh_chain(&app, state);
-                    show_status_action(&app, "Block removed".into(), "Undo");
+                    show_status_action(&app, "Block removed".into(), StatusAction::UndoRemove);
                 }
             }
         }
     );
 
-    // The toast's action: undo the last removal
+    // The toast's action: undo the last removal, or the last preset switch
     on!(app, state, on_status_action_clicked, |app, state| {
         app.set_status_message(SharedString::new());
-        match report(&app, state.undo_remove()) {
+        let undone = match crate::status::take_status_action() {
+            Some(StatusAction::UndoRemove) => report(&app, state.undo_remove()),
+            Some(StatusAction::UndoSwitch) => {
+                let undone = report(&app, state.undo_switch());
+                if undone == Some(true) {
+                    app.set_selected_instance_id(-1);
+                    refresh_presets(&app, state);
+                    refresh_setlists(&app, state);
+                }
+                undone
+            }
+            None => Some(false),
+        };
+        match undone {
             Some(true) => refresh_chain(&app, state),
             Some(false) => show_status(&app, "Nothing to undo".into()),
             None => {}

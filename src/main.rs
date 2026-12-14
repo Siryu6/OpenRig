@@ -103,7 +103,7 @@ pub(crate) use rack_ui::{
     store_picture,
 };
 use status::Pinned;
-pub(crate) use status::{show_status, show_status_action, show_status_pinned};
+pub(crate) use status::{show_status, show_status_action, show_status_pinned, StatusAction};
 use timers::{
     start_alive_timer, start_audio_watch, start_monitor_timer, start_poll_timer, warn_if_loaded,
 };
@@ -290,6 +290,8 @@ thread_local! {
     static STATUS_SHOWN: Cell<u32> = const { Cell::new(0) };
     /// A toast announcing a new chain, kept while that chain is built
     static PINNED: std::cell::RefCell<Option<Pinned>> = const { std::cell::RefCell::new(None) };
+    /// What the action button of the toast shown does
+    static STATUS_ACTION: Cell<Option<StatusAction>> = const { Cell::new(None) };
 }
 
 fn refresh_all(app: &App, state: &AppState) {

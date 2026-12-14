@@ -377,7 +377,9 @@ What OpenRig does, in more technical detail than the
   stay in a scene when leaving it (Keep) or every scene comes back as saved
   (Discard); saving stores the scene as heard, and unsaved edits show on the
   Save buttons (Presets page, Live page, and the top bar of the Rack and the
-  block editor) and as a dot by the scene name. Scenes are renamed, moved
+  block editor) and as a dot by the scene name. Loading another preset never
+  asks: unsaved edits are dropped with a toast whose Undo brings them back.
+  Scenes are renamed, moved
   (the ones in between shift), copied and cleared from the Live page
   (Edit in Scenes mode); switches and MIDI follow the slots. A setlist maps footswitch
   slots to presets, all preloaded in memory.

@@ -148,7 +148,23 @@ pub(crate) fn load_preset(app: &App, state: &AppState, preset_id: &str) {
         app.set_selected_instance_id(-1);
         refresh_chain(app, state);
         refresh_presets(app, state);
+        tell_dropped_edits(app, state);
     }
+}
+
+/// After a preset switch: the edits it dropped, if any, with a way back.
+/// Never a question: a switch from a footswitch, MIDI or the setlist
+/// happens at once, as on a floor unit.
+fn tell_dropped_edits(app: &App, state: &AppState) {
+    let Some(name) = state.dropped_edits() else {
+        return;
+    };
+    let message = if name.is_empty() {
+        "Unsaved chain discarded".to_string()
+    } else {
+        format!("Edits to \"{name}\" discarded")
+    };
+    show_status_action(app, message.into(), StatusAction::UndoSwitch);
 }
 
 /// Load the preset of slot `slot` of the current setlist
@@ -163,6 +179,7 @@ pub(crate) fn setlist_slot(app: &App, state: &AppState, slot: usize) {
             refresh_chain(app, state);
             refresh_presets(app, state);
             refresh_setlists(app, state);
+            tell_dropped_edits(app, state);
         }
         Some(false) => show_status(app, format!("Slot {} is empty", slot + 1).into()),
         None => {}

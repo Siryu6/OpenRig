@@ -1545,3 +1545,110 @@ fn rearranged_scenes_are_a_change_to_save() {
     assert_eq!(chain.scene, 1);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_preset_switch_that_drops_edits_can_be_undone() {
+    let (state, dir) = state();
+    let od = state.add_plugin(OD).unwrap();
+    let clean = state.save_preset("Clean".into()).unwrap();
+    clear_chain(&state);
+    state.add_plugin(DELAY).unwrap();
+    let lead = state.save_preset("Lead".into()).unwrap();
+
+    // Nothing edited: nothing dropped
+    state.load_preset(&clean).unwrap();
+    assert_eq!(state.dropped_edits(), None);
+    assert!(!state.undo_switch().unwrap());
+
+    // A tweak, then another preset: the tweak is gone, and comes back
+    state.set_parameter(od, 0, 0.9).unwrap();
+    state.load_preset(&lead).unwrap();
+    assert_eq!(state.dropped_edits().as_deref(), Some("Clean"));
+    assert_eq!(state.current_preset_name(), "Lead");
+    assert!(state.undo_switch().unwrap());
+    assert_eq!(state.current_preset_id(), Some(clean.clone()));
+    assert_eq!(state.chain().parameters(od).first(), Some(&0.9));
+    // Still an edit, as before the switch, and undone only once
+    assert!(state.edit_status().preset_modified);
+    assert_eq!(state.dropped_edits(), None);
+    assert!(!state.undo_switch().unwrap());
+
+    // Loading the same preset again asks for it as saved
+    state.load_preset(&clean).unwrap();
+    assert_eq!(state.dropped_edits(), None);
+    assert_ne!(state.chain().parameters(od).first(), Some(&0.9));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_switch_is_no_longer_undone_once_the_new_preset_changes() {
+    let (state, dir) = state();
+    let od = state.add_plugin(OD).unwrap();
+    let clean = state.save_preset("Clean".into()).unwrap();
+    let lead = state.save_preset("Lead".into()).unwrap();
+    let crunch = state.save_preset("Crunch".into()).unwrap();
+
+    // The preset loaded is edited: undoing would drop those edits
+    state.load_preset(&clean).unwrap();
+    state.set_parameter(od, 0, 0.9).unwrap();
+    state.load_preset(&lead).unwrap();
+    state.set_parameter(od, 0, 0.1).unwrap();
+    assert_eq!(state.dropped_edits(), None);
+    assert!(!state.undo_switch().unwrap());
+    assert_eq!(state.chain().parameters(od).first(), Some(&0.1));
+
+    // Another switch: only the last one can be undone
+    state.load_preset(&crunch).unwrap();
+    assert_eq!(state.dropped_edits().as_deref(), Some("Lead"));
+    state.load_preset(&clean).unwrap();
+    assert_eq!(state.dropped_edits(), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_chain_never_saved_comes_back_unsaved() {
+    let (state, dir) = state();
+    let clean = state.save_preset("Clean".into()).unwrap();
+    // A new chain, never saved: not the preset's
+    state.preset_manager.locked().clear_current();
+    state.add_plugin(OD).unwrap();
+    state.add_plugin(DELAY).unwrap();
+
+    state.load_preset(&clean).unwrap();
+    assert_eq!(state.dropped_edits().as_deref(), Some(""));
+    assert!(state.undo_switch().unwrap());
+    assert_eq!(state.current_preset_id(), None);
+    assert_eq!(state.chain().plugins().len(), 2);
+
+    // An empty chain is nothing to lose
+    clear_chain(&state);
+    state.load_preset(&clean).unwrap();
+    assert_eq!(state.dropped_edits(), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_setlist_switch_undone_plays_the_slot_left() {
+    let (state, dir) = state();
+    let od = state.add_plugin(OD).unwrap();
+    let clean = state.save_preset("Clean".into()).unwrap();
+    let lead = state.save_preset("Lead".into()).unwrap();
+    let setlist = state.create_setlist("Gig".into()).unwrap();
+    state.load_setlist(&setlist).unwrap();
+    state
+        .set_current_setlist_slot(0, Some(clean.clone()))
+        .unwrap();
+    state.set_current_setlist_slot(1, Some(lead)).unwrap();
+
+    assert!(state.switch_to_setlist_slot(0).unwrap());
+    state.set_parameter(od, 0, 0.9).unwrap();
+    assert!(state.switch_to_setlist_slot(1).unwrap());
+    assert_eq!(state.active_setlist_slot(), Some(1));
+    assert_eq!(state.dropped_edits().as_deref(), Some("Clean"));
+
+    assert!(state.undo_switch().unwrap());
+    assert_eq!(state.active_setlist_slot(), Some(0));
+    assert_eq!(state.current_preset_id(), Some(clean));
+    assert_eq!(state.chain().parameters(od).first(), Some(&0.9));
+    let _ = std::fs::remove_dir_all(dir);
+}

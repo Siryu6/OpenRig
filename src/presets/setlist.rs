@@ -205,6 +205,19 @@ impl SetlistManager {
         self.active_slot
     }
 
+    /// Mark `slot` as the one played again, if setlist `id` is still the
+    /// open one (a preset switch undone)
+    pub fn restore_active_slot(&mut self, id: &str, slot: Option<usize>) {
+        if self.current_setlist_id.as_deref() == Some(id) {
+            self.active_slot = slot;
+        }
+    }
+
+    /// Preset on `slot` of the open setlist, if any
+    pub fn slot_preset_id(&self, slot: usize) -> Option<String> {
+        self.current_setlist()?.get_preset_slot(slot).cloned()
+    }
+
     /// Switch to a preset slot in the current setlist (instant, no disk I/O)
     pub fn switch_to_slot(&mut self, slot: usize) -> Result<Option<Preset>> {
         let setlist = self

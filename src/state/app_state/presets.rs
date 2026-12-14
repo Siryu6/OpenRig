@@ -249,9 +249,107 @@ impl AppState {
     }
 
     pub fn load_preset(&self, id: &str) -> Result<()> {
+        let left = self.leaving_for(id);
         let preset = self.preset_manager.locked().load_preset(id)?;
         self.apply_preset(&preset);
+        self.left_behind(left);
         Ok(())
+    }
+
+    /// What a switch to preset `to` leaves behind: the unsaved edits of
+    /// the current preset, or a chain never saved. Nothing when `to` is the
+    /// current preset: loading it again asks for it as saved.
+    fn leaving_for(&self, to: &str) -> Option<LeftEdits> {
+        let current = self
+            .preset_manager
+            .locked()
+            .current_preset()
+            .map(|p| (p.id.clone(), p.name.clone()));
+        let (preset_id, name) = match current {
+            Some((id, _)) if id == to => return None,
+            Some((id, name)) => {
+                if !self.edit_status().preset_modified {
+                    return None;
+                }
+                (Some(id), name)
+            }
+            None => {
+                if self.effect_chain.locked().nodes.is_empty() {
+                    return None;
+                }
+                (None, String::new())
+            }
+        };
+        let setlist = {
+            let setlists = self.setlist_manager.locked();
+            setlists
+                .current_setlist()
+                .map(|s| (s.id.clone(), setlists.active_slot()))
+        };
+        Some(LeftEdits {
+            preset_id,
+            name,
+            chain: self.chain_with_states(),
+            setlist,
+            loads: 0,
+        })
+    }
+
+    /// A preset switch is done: what it left behind can be brought back
+    /// until the next one
+    fn left_behind(&self, left: Option<LeftEdits>) {
+        let loads = self.loads.load(Ordering::Relaxed);
+        *self.left.locked() = left.map(|left| LeftEdits { loads, ..left });
+    }
+
+    /// The switch that left `left` behind can still be undone: no preset
+    /// loaded since, and the one loaded not edited (its edits would go)
+    fn can_undo_switch(&self, left: &LeftEdits) -> bool {
+        left.loads == self.loads.load(Ordering::Relaxed) && !self.edit_status().preset_modified
+    }
+
+    /// Name of the preset whose unsaved edits the last preset switch
+    /// dropped ("" for a chain never saved), while `undo_switch` can still
+    /// bring them back
+    pub fn dropped_edits(&self) -> Option<String> {
+        let left = self.left.locked();
+        let left = left.as_ref()?;
+        self.can_undo_switch(left).then(|| left.name.clone())
+    }
+
+    /// Undo the last preset switch: back to the preset left, with the
+    /// edits it had not saved (and to its setlist slot). False when there
+    /// is nothing to undo: no edits were dropped, or another preset was
+    /// loaded or the one loaded was edited since.
+    pub fn undo_switch(&self) -> Result<bool> {
+        let Some(left) = self.left.locked().take() else {
+            return Ok(false);
+        };
+        if !self.can_undo_switch(&left) {
+            return Ok(false);
+        }
+        let saved = match &left.preset_id {
+            Some(id) => {
+                let preset = self.preset_manager.locked().load_preset(id)?;
+                Some(self.chain_of(&preset))
+            }
+            None => {
+                self.preset_manager.locked().clear_current();
+                None
+            }
+        };
+        if let Some((setlist, slot)) = &left.setlist {
+            self.setlist_manager
+                .locked()
+                .restore_active_slot(setlist, *slot);
+        }
+        self.load_chain(left.chain)?;
+        // Still edits: told from the preset as saved, as after a restart
+        if let Some(saved) = saved {
+            self.set_saved(saved);
+        }
+        info!(name = %left.name, "Preset switch undone");
+        Ok(true)
     }
 
     pub fn delete_preset(&self, id: &str) -> Result<()> {
@@ -326,6 +424,9 @@ impl AppState {
     /// Switch to a slot of the open setlist (presets are preloaded).
     /// Returns false when the slot is empty.
     pub fn switch_to_setlist_slot(&self, slot: usize) -> Result<bool> {
+        // Before the slot changes: the slot played is part of what is left
+        let to = self.setlist_manager.locked().slot_preset_id(slot);
+        let left = to.and_then(|to| self.leaving_for(&to));
         let preset = self.setlist_manager.locked().switch_to_slot(slot)?;
         match preset {
             Some(preset) => {
@@ -338,6 +439,7 @@ impl AppState {
                     );
                 }
                 self.apply_preset(&preset);
+                self.left_behind(left);
                 Ok(true)
             }
             None => Ok(false),

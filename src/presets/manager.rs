@@ -67,6 +67,11 @@ impl PresetManager {
         Ok(preset)
     }
 
+    /// No current preset: the chain played was never saved
+    pub fn clear_current(&mut self) {
+        self.current_preset_id = None;
+    }
+
     pub fn delete_preset(&mut self, id: &str) -> Result<()> {
         let Some(name) = self.presets.get(id).map(|p| p.name.clone()) else {
             return Err(anyhow!("Preset not found: {}", id));
