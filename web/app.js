@@ -617,7 +617,7 @@ function onTelemetry(t) {
 // ------------------------------------------------------------ backup
 
 $("backup-full").addEventListener("change", (e) => {
-  $("backup-download").href = e.target.checked ? "/api/backup?full=1" : "/api/backup";
+  $("backup-download").href = e.target.checked ? "/api/backup?full=true" : "/api/backup";
 });
 
 $("backup-restore").addEventListener("click", async () => {
