@@ -46,8 +46,8 @@ if [ -e "$boot" ] && dir=$(mktemp -d); then
 fi
 
 section "Display"
-grep '^display_rotation=' /run/pedalboard/config 2>/dev/null ||
-	grep '^display_rotation=' /etc/pedalboard/defaults
+grep -E '^display_(rotation|zoom)=' /run/pedalboard/config 2>/dev/null ||
+	grep -E '^display_(rotation|zoom)=' /etc/pedalboard/defaults
 for c in /sys/class/drm/card*-*; do
 	[ -r "$c/status" ] || continue
 	printf '%s: %s, %s, modes: %s\n' "${c##*/}" "$(cat "$c/status")" \

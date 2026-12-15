@@ -57,6 +57,12 @@ export component App inherits Window {
     preferred-height: 480px;
     min-width: 800px;
     min-height: 480px;
+    changed width => {
+        root.window-resized();
+    }
+    changed height => {
+        root.window-resized();
+    }
 
     // ---------------------------------------------------------------- state
     // The page shown (View in types.slint, shared with Rust)
@@ -631,6 +637,7 @@ export component App inherits Window {
     callback system-pick(string, int);              // key, index in its choices
     callback system-apply();
     callback system-revert();
+    callback window-resized();                  // or zoomed
     callback midi-learn-toggled(bool);
     callback midi-learn-touch(int);             // target touched while learning
     callback midi-learn-clear(int);             // forget the controller of a target

@@ -14,6 +14,12 @@ periods=2
 # Screen rotation in degrees: 0, 90, 180 or 270
 display_rotation=0
 
+# Size of everything on the screen, in percent: 100 to 300, e.g. 130 for
+# text and buttons 30 % larger. The UI needs 800x480 once zoomed: a zoom
+# the screen has no room for is brought down to what fits (125 at most on
+# 1024x600, 150 on 1280x720, none on 800x480).
+display_zoom=100
+
 # Where the pedal's UI is:
 #   auto    the display plugged in, touchscreen or plain monitor; with no
 #           display connected, headless (as remote)

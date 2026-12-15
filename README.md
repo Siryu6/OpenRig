@@ -79,7 +79,8 @@ and the [FAQ](https://docs.openrig.eu/help/faq/).
 
 To try the app on a Linux desktop without the image, the release also holds
 `openrig-<version>-linux-x86_64.tar.gz` (and `aarch64`): it needs JACK and
-lilv (`apt install jackd2 liblilv-0-0`); start JACK, then `./pedalboard`.
+lilv (`apt install jackd2 liblilv-0-0`); start JACK, then `./pedalboard`
+(`SLINT_SCALE_FACTOR=1.3 ./pedalboard` draws everything 30 % larger).
 
 ## User guide
 

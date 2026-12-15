@@ -59,6 +59,7 @@ mod tone3000_ui;
 #[cfg(feature = "update")]
 mod update_ui;
 mod wifi_ui;
+mod zoom;
 
 use anyhow::Result;
 use pedalboard::sync::MutexExt;
@@ -613,6 +614,10 @@ fn main() -> Result<()> {
         headless::install().map_err(|e| anyhow::anyhow!("Headless UI: {e}"))?;
     }
     let app = App::new().map_err(|e| display_failed(&display, e))?;
+    if display.kms || display.headless {
+        let config = pedalboard::system_config::SystemConfig::load();
+        zoom::set(&app, config.display_zoom.unwrap_or(100));
+    }
 
     // A restore staged before the last quit is swapped in before anything
     // reads the data directory
@@ -720,7 +725,7 @@ fn main() -> Result<()> {
 
     // Footswitches and encoder, on the GPIO with the gpio feature
     hardware_ui::setup(&app, &state);
-    system_ui::setup(&app);
+    system_ui::setup(&app, &state);
     strip_ui::setup(&app);
     backup_ui::setup(&app, &state);
     drives_ui::setup(&app);

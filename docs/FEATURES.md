@@ -260,6 +260,14 @@ What OpenRig does, in more technical detail than the
   the app run headless instead of stopping, and a display plugged in later
   gets the UI after an in-place restart. See
   [REMOTE.md](REMOTE.md#where-the-screen-is).
+- **Screen zoom** (OpenRig OS): Settings → Audio & system → Screen zoom draws
+  everything larger, 100 to 200 % (`display_zoom` in pedalboard.txt, up to
+  300), at once and without touching the audio. The pages need 800 x 480 of
+  their own pixels, so the zoom stops at what the display has room for: 150 %
+  on 1280 x 720, none on 800 x 480. Settings shows the zoom in use next to
+  a larger one set in pedalboard.txt. Without a screen it applies to the web
+  remote's Editor, within the room of each browser window. On a desktop, the
+  window follows the desktop's scale; `SLINT_SCALE_FACTOR=1.3` sets another.
 - **Light theme**: Settings → Display switches the screen to light panels
   and dark text, for daylight; dark stays the default. The rack blocks,
   knobs, faders, footswitches and LEDs keep their dark hardware look. Kept

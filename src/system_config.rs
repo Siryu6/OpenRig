@@ -18,6 +18,10 @@ pub const SAMPLE_RATES: [u32; 4] = [44100, 48000, 88200, 96000];
 pub const PERIODS: [u32; 7] = [16, 32, 64, 128, 256, 512, 1024];
 pub const PERIOD_COUNTS: [u32; 3] = [2, 3, 4];
 pub const ROTATIONS: [u32; 4] = [0, 90, 180, 270];
+/// Screen zooms offered, in percent; pedalboard.txt takes any in
+/// `ZOOM_RANGE`
+pub const ZOOMS: [u32; 5] = [100, 115, 130, 150, 200];
+pub const ZOOM_RANGE: std::ops::RangeInclusive<u32> = 100..=300;
 /// Wi-Fi countries offered ("" first: the driver's default, the most
 /// restrictive channels)
 pub const COUNTRIES: [&str; 33] = [
@@ -36,6 +40,9 @@ pub struct SystemConfig {
     pub period: u32,
     pub periods: u32,
     pub display_rotation: u32,
+    /// Percent; `None` on a system from before this setting (the app is
+    /// updated without it), whose helper would refuse a change
+    pub display_zoom: Option<u32>,
     /// Two letters, or empty
     pub wifi_country: String,
 }
@@ -48,6 +55,7 @@ impl Default for SystemConfig {
             period: 128,
             periods: 2,
             display_rotation: 0,
+            display_zoom: None,
             wifi_country: String::new(),
         }
     }
@@ -78,6 +86,11 @@ impl SystemConfig {
                 "display_rotation" => {
                     config.display_rotation = number.unwrap_or(config.display_rotation)
                 }
+                "display_zoom" => {
+                    config.display_zoom = number
+                        .map(|zoom| zoom.clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end()))
+                        .or(config.display_zoom)
+                }
                 "wifi_country" if valid_country(value) => config.wifi_country = value.into(),
                 _ => {}
             }
@@ -88,6 +101,16 @@ impl SystemConfig {
     /// Latency of the buffer one way, in ms
     pub fn latency_ms(&self) -> f32 {
         self.period as f32 * self.periods as f32 * 1000.0 / self.sample_rate.max(1) as f32
+    }
+
+    /// Whether going from `old` to this restarts the audio
+    pub fn restarts_audio(&self, old: &SystemConfig) -> bool {
+        (
+            &self.audio_device,
+            self.sample_rate,
+            self.period,
+            self.periods,
+        ) != (&old.audio_device, old.sample_rate, old.period, old.periods)
     }
 
     /// `key=value` pairs that differ from `old`, for the root helper
@@ -115,6 +138,9 @@ impl SystemConfig {
             self.display_rotation.to_string(),
             old.display_rotation.to_string(),
         );
+        if let (Some(new), Some(old)) = (self.display_zoom, old.display_zoom) {
+            add("display_zoom", new.to_string(), old.to_string());
+        }
         add(
             "wifi_country",
             self.wifi_country.clone(),
@@ -293,6 +319,40 @@ mod tests {
         // Not two capitals: the default stays
         assert_eq!(config.wifi_country, "");
         assert!((config.latency_ms() - 512.0 / 48.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn reads_the_zoom() {
+        let zoom = |value: &str| {
+            let text = format!("display_zoom='100'\ndisplay_zoom='{value}'\n");
+            SystemConfig::parse(&text).display_zoom
+        };
+        assert_eq!(zoom("130"), Some(130));
+        assert_eq!(zoom("125"), Some(125));
+        // Out of range: the nearest one allowed
+        assert_eq!(zoom("50"), Some(100));
+        assert_eq!(zoom("400"), Some(300));
+        // Not a whole number: the default stays
+        for wrong in ["1.3", "big", ""] {
+            assert_eq!(zoom(wrong), Some(100));
+        }
+        // A system that does not know the setting is not asked to write it
+        let old = SystemConfig::parse("display_rotation='0'\n");
+        assert_eq!(old.display_zoom, None);
+        let mut new = old.clone();
+        new.display_zoom = Some(130);
+        assert!(new.changes(&old).is_empty());
+    }
+
+    #[test]
+    fn only_audio_settings_restart_the_audio() {
+        let old = SystemConfig::default();
+        let mut new = old.clone();
+        new.display_zoom = Some(130);
+        new.display_rotation = 90;
+        assert!(!new.restarts_audio(&old));
+        new.period = 256;
+        assert!(new.restarts_audio(&old));
     }
 
     #[test]

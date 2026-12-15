@@ -36,6 +36,12 @@ monitor plugged in, the log said "Error reading DRM resource handles:
 Permission denied" instead of "No connected display connector found".
 Still present in 1.18.1.
 
+Change, in `calloop_backend/input.rs` and `fullscreenwindowadapter.rs`
+(`MousePosition`): the mouse position is kept in pixels of the screen, not
+in logical ones. The app changes the scale factor while it runs (the screen
+zoom): the pointer jumped, or left the screen, until the next move. Still
+present in 1.18.1.
+
 Also, so the app's builds have no warning: in `drmoutput.rs`,
 `get_supported_formats` allows dead code when the software display is not
 built (femtovg alone, as here); in `display/gbmdisplay.rs`, the catch-all
