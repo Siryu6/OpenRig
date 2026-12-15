@@ -171,6 +171,7 @@ The first partition (FAT, readable from any computer) holds
 | `sample_rate` | `48000` | Hz |
 | `period`, `periods` | `128`, `2` | JACK buffer: 128 × 2 at 48 kHz adds about 5 ms each way |
 | `display_rotation` | `0` | 0, 90, 180 or 270 (clockwise; touch turns too) |
+| `display_zoom` | `100` | Size of the whole UI in percent, 100 to 300. Brought down to what leaves the UI 800 x 480 of its own pixels: 125 on 1024 x 600, 150 on 1280 x 720, no zoom on 800 x 480. Also in Settings → Audio & system → Screen zoom, applied at once |
 | `display` | `auto` | Where the UI is: `auto` (any connected display, touch or not; headless when none is connected), `screen`, or `remote` (headless: the UI runs offscreen and is streamed to the Editor in the browser). A display that cannot be opened makes the app run headless, never stop |
 | `wifi_country` | empty | Two letters (`FR`, `US`…): the Wi-Fi channels allowed there |
 | `keyboard_layout` | `us` | Layout of a USB keyboard, xkb names: `us`, `fr`, `de`, `gb`, `ch`… |

@@ -8,18 +8,22 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use i_slint_core::Property;
-use i_slint_core::api::{LogicalPosition, PhysicalSize as PhysicalWindowSize};
+use i_slint_core::api::PhysicalSize as PhysicalWindowSize;
 use i_slint_core::cursor::MouseCursorInner;
 use i_slint_core::graphics::{Image, euclid};
 use i_slint_core::item_rendering::ItemRenderer;
 use i_slint_core::items::BuiltInMouseCursor;
-use i_slint_core::lengths::{LogicalRect, LogicalVector};
+use i_slint_core::lengths::{LogicalRect, LogicalVector, PhysicalPx, ScaleFactor};
 use i_slint_core::platform::WindowEvent;
 use i_slint_core::renderer::DrawOutcome;
 use i_slint_core::slice::Slice;
 use i_slint_core::{platform::PlatformError, window::WindowAdapter, window::WindowAdapterInternal};
 
 use crate::display::RenderingRotation;
+
+/// Where the mouse is, in pixels of the screen: the scale factor can change
+/// between two moves
+pub type MousePosition = euclid::Point2D<f32, PhysicalPx>;
 
 pub trait FullscreenRenderer {
     fn as_core_renderer(&self) -> &dyn i_slint_core::renderer::Renderer;
@@ -124,7 +128,7 @@ impl FullscreenWindowAdapter {
 
     pub fn render_if_needed(
         self: Rc<Self>,
-        mouse_position: Pin<&Property<Option<LogicalPosition>>>,
+        mouse_position: Pin<&Property<Option<MousePosition>>>,
     ) -> Result<(), PlatformError> {
         if self.redraw_requested.replace(false) {
             let outcome = self.renderer.render_and_present(self.rotation, &|item_renderer| {
@@ -148,9 +152,8 @@ impl FullscreenWindowAdapter {
                         _ => Some((mouse_cursor_image(), LogicalVector::default())),
                     };
                     if let Some((cursor_image, hotspot)) = image_and_hotspot {
-                        let origin = i_slint_core::lengths::logical_point_from_api(mouse_position)
-                            .to_vector()
-                            - hotspot;
+                        let scale = ScaleFactor::new(self.window.scale_factor());
+                        let origin = (mouse_position / scale).to_vector() - hotspot;
                         item_renderer.save_state();
                         item_renderer.translate(origin);
                         item_renderer.draw_image_direct(cursor_image.clone());

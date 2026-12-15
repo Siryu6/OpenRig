@@ -38,6 +38,7 @@ valid() {
 	period=16 | period=32 | period=64 | period=128 | period=256 | period=512 | period=1024) ;;
 	periods=2 | periods=3 | periods=4) ;;
 	display_rotation=0 | display_rotation=90 | display_rotation=180 | display_rotation=270) ;;
+	display_zoom=[12][0-9][0-9] | display_zoom=300) ;;
 	wifi_country=) ;;
 	wifi_country=[A-Z][A-Z]) ;;
 	remote_hotspot=auto | remote_hotspot=on | remote_hotspot=off) ;;

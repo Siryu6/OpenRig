@@ -28,7 +28,7 @@ use input::event::keyboard::{KeyState, KeyboardEventTrait};
 use input::event::touch::{TouchEventPosition, TouchEventSlot};
 use xkbcommon::*;
 
-use crate::fullscreenwindowadapter::FullscreenWindowAdapter;
+use crate::fullscreenwindowadapter::{FullscreenWindowAdapter, MousePosition};
 
 #[cfg(feature = "libseat")]
 struct SeatWrap {
@@ -118,7 +118,7 @@ impl LibinputInterface for DirectDeviceAccess {
 pub struct LibInputHandler<'a> {
     libinput: input::Libinput,
     token: Option<calloop::Token>,
-    mouse_pos: Pin<Rc<Property<Option<LogicalPosition>>>>,
+    mouse_pos: Pin<Rc<Property<Option<MousePosition>>>>,
     /// Last known position per touch slot. We must track positions because
     /// touch-up events from libinput do not include coordinates — only the slot
     /// identifier is available, so we replay the last known position.
@@ -137,7 +137,7 @@ impl<'a> LibInputHandler<'a> {
         event_loop_handle: &calloop::LoopHandle<'a, T>,
         #[cfg(feature = "libseat")] seat: &'a Rc<RefCell<libseat::Seat>>,
         libinput_event_hook: &'a Option<Box<dyn Fn(&::input::Event) -> bool>>,
-    ) -> Result<Pin<Rc<Property<Option<LogicalPosition>>>>, PlatformError> {
+    ) -> Result<Pin<Rc<Property<Option<MousePosition>>>>, PlatformError> {
         #[cfg(feature = "libseat")]
         let libinput = SeatWrap::new(seat);
         #[cfg(not(feature = "libseat"))]
@@ -211,7 +211,11 @@ impl<'a> calloop::EventSource for LibInputHandler<'a> {
             return Ok(calloop::PostAction::Continue);
         };
         let window = adapter.window();
-        let screen_size = window.size().to_logical(window.scale_factor());
+        let scale_factor = window.scale_factor();
+        let physical_size = window.size();
+        let screen_size = physical_size.to_logical(scale_factor);
+        let to_logical =
+            |pos: MousePosition| LogicalPosition::new(pos.x / scale_factor, pos.y / scale_factor);
         // Touchscreens and tablets report positions on the panel, which does
         // not turn with SLINT_KMS_ROTATION
         let rotation = adapter.rotation();
@@ -234,17 +238,20 @@ impl<'a> calloop::EventSource for LibInputHandler<'a> {
                 input::Event::Pointer(pointer_event) => {
                     match pointer_event {
                         input::event::PointerEvent::Motion(motion_event) => {
-                            let mut mouse_pos =
-                                self.mouse_pos.as_ref().get().unwrap_or(LogicalPosition {
-                                    x: screen_size.width / 2.,
-                                    y: screen_size.height / 2.,
-                                });
-                            mouse_pos.x = (mouse_pos.x + motion_event.dx() as f32)
-                                .clamp(0., screen_size.width);
-                            mouse_pos.y = (mouse_pos.y + motion_event.dy() as f32)
-                                .clamp(0., screen_size.height);
+                            let (width, height) =
+                                (physical_size.width as f32, physical_size.height as f32);
+                            let mut mouse_pos = self
+                                .mouse_pos
+                                .as_ref()
+                                .get()
+                                .unwrap_or(MousePosition::new(width / 2., height / 2.));
+                            mouse_pos.x =
+                                (mouse_pos.x + motion_event.dx() as f32).clamp(0., width);
+                            mouse_pos.y =
+                                (mouse_pos.y + motion_event.dy() as f32).clamp(0., height);
                             self.mouse_pos.set(Some(mouse_pos));
-                            let event = WindowEvent::PointerMoved { position: mouse_pos };
+                            let event =
+                                WindowEvent::PointerMoved { position: to_logical(mouse_pos) };
                             window.dispatch_event_with_result(event).map_err(Self::Error::other)?;
                         }
                         input::event::PointerEvent::MotionAbsolute(abs_motion_event) => {
@@ -254,7 +261,10 @@ impl<'a> calloop::EventSource for LibInputHandler<'a> {
                                     abs_motion_event.absolute_y_transformed(height),
                                 )
                             });
-                            self.mouse_pos.set(Some(mouse_pos));
+                            self.mouse_pos.set(Some(MousePosition::new(
+                                mouse_pos.x * scale_factor,
+                                mouse_pos.y * scale_factor,
+                            )));
                             let event = WindowEvent::PointerMoved { position: mouse_pos };
                             window.dispatch_event_with_result(event).map_err(Self::Error::other)?;
                         }
@@ -268,7 +278,8 @@ impl<'a> calloop::EventSource for LibInputHandler<'a> {
                                 0x115 => PointerEventButton::Forward,
                                 _ => PointerEventButton::Other,
                             };
-                            let mouse_pos = self.mouse_pos.as_ref().get().unwrap_or_default();
+                            let mouse_pos =
+                                to_logical(self.mouse_pos.as_ref().get().unwrap_or_default());
                             let event = match button_event.button_state() {
                                 input::event::tablet_pad::ButtonState::Pressed => {
                                     WindowEvent::PointerPressed { position: mouse_pos, button }

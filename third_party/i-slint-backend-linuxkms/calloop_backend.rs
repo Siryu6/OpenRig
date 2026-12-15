@@ -248,7 +248,7 @@ impl i_slint_core::platform::Platform for Backend {
         // stays empty for the lifetime of the loop.
         #[cfg(not(feature = "libinput"))]
         let mouse_position_property = Rc::pin(i_slint_core::Property::<
-            Option<i_slint_core::api::LogicalPosition>,
+            Option<crate::fullscreenwindowadapter::MousePosition>,
         >::new(None));
 
         let Some(user_event_receiver) = self.user_event_receiver.borrow_mut().take() else {

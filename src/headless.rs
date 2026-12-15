@@ -26,6 +26,8 @@ use pedalboard::remote::frames::{self, Areas, Encoding, Rect, Sent, WindowSize};
 use pedalboard::remote::protocol::{Command, PointerKind};
 use pedalboard::remote::Remote;
 
+use crate::zoom;
+
 /// Pictures at most this often (about 30 per second): animations and
 /// changes nobody asked for
 const FRAME: Duration = Duration::from_millis(33);
@@ -72,6 +74,9 @@ thread_local! {
     static PRESSED: Cell<bool> = const { Cell::new(false) };
     /// Input arrived since the last frame: draw its effect without waiting
     static INPUT: Cell<bool> = const { Cell::new(false) };
+    /// The window as the pages asked for it, before the screen zoom (its
+    /// picture is `physical()` pixels)
+    static WINDOW_SIZE: Cell<WindowSize> = const { Cell::new(DEFAULT_SIZE) };
 }
 
 struct HeadlessPlatform {
@@ -129,9 +134,8 @@ impl Platform for HeadlessPlatform {
 struct Screen {
     window: Rc<MinimalSoftwareWindow>,
     pixels: Vec<Rgb8Pixel>,
-    /// The window as the pages asked for it (its picture is
-    /// `window_size.physical()` pixels)
-    window_size: WindowSize,
+    /// The screen zoom it is drawn with
+    zoom: f32,
     /// Areas the renderer redrew, reused
     drawn: Vec<Rect>,
     sent: Sent<Rgb8Pixel>,
@@ -346,7 +350,7 @@ impl Screen {
         Self {
             window,
             pixels: Vec::new(),
-            window_size: DEFAULT_SIZE,
+            zoom: 1.0,
             drawn: Vec::new(),
             sent: Sent::default(),
             pacer: Pacer::new(Instant::now()),
@@ -371,24 +375,29 @@ impl Screen {
             return Some(FRAME);
         };
         let requests = remote.take_requests();
-        if let Some(size) = requests.size.filter(|&size| size != self.window_size) {
+        let last_size = window_size();
+        let size = requests.size.unwrap_or(last_size);
+        let zoom = zoom::factor(size.width as f32, size.height as f32);
+        if size != last_size || zoom != self.zoom {
             let (w, h) = size.physical();
             info!(
                 width = size.width,
                 height = size.height,
                 scale = %format_args!("{:.2}", size.scale),
+                zoom = %format_args!("{zoom:.2}"),
                 "Remote screen resized"
             );
+            WINDOW_SIZE.with(|s| s.set(size));
+            self.zoom = zoom;
             // The scale first: the size is turned into logical pixels with it
             self.window.dispatch_event(WindowEvent::ScaleFactorChanged {
-                scale_factor: size.scale,
+                scale_factor: size.scale * zoom,
             });
             self.window.set_size(PhysicalSize::new(w, h));
             self.window.request_redraw();
-            self.window_size = size;
         }
         INPUT.with(|i| i.set(false));
-        let (w, h) = self.window_size.physical();
+        let (w, h) = size.physical();
         let (w, h) = (w as usize, h as usize);
         if self.pixels.len() != w * h {
             self.pixels.resize(w * h, Rgb8Pixel::default());
@@ -424,7 +433,7 @@ impl Screen {
             pixels: packed,
             areas,
             window: (w, h),
-            scale: self.window_size.scale,
+            scale: size.scale * zoom,
             encoding: self.encoding,
             remote,
         };
@@ -448,6 +457,21 @@ pub fn install() -> Result<(), PlatformError> {
         receiver: RefCell::new(Some(receiver)),
     }))
     .map_err(|e| PlatformError::Other(format!("{e}")))
+}
+
+/// Whether the UI is drawn in memory
+pub fn running() -> bool {
+    WINDOW.with(|w| w.borrow().is_some())
+}
+
+/// The window as the pages asked for it, before the screen zoom (UI thread)
+pub fn window_size() -> WindowSize {
+    WINDOW_SIZE.with(Cell::get)
+}
+
+/// Redraw with the screen zoom just set (UI thread)
+pub fn apply_zoom() {
+    INPUT.with(|i| i.set(true));
 }
 
 /// Stream the window to the clients of `remote` that want it
@@ -481,11 +505,17 @@ pub fn input(command: Command) {
                     }
                 }
                 PointerKind::Move => WindowEvent::PointerMoved { position },
-                PointerKind::Scroll => WindowEvent::PointerScrolled {
-                    position,
-                    delta_x: dx,
-                    delta_y: dy,
-                },
+                PointerKind::Scroll => {
+                    // Wheel steps come in the page's pixels: the same
+                    // distance on the page at any zoom
+                    let size = window_size();
+                    let zoom = zoom::factor(size.width as f32, size.height as f32);
+                    WindowEvent::PointerScrolled {
+                        position,
+                        delta_x: dx / zoom,
+                        delta_y: dy / zoom,
+                    }
+                }
                 PointerKind::Leave => {
                     // A press the page lost (finger off the canvas) ends here
                     if PRESSED.with(|p| p.replace(false)) {

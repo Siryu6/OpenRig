@@ -1,21 +1,23 @@
 //! Settings → Audio & system: the settings of pedalboard.txt (audio
-//! interface, sample rate, buffer, screen rotation, Wi-Fi country), changed
-//! from the screen on the pedalboard OS. The root helper writes the file;
+//! interface, sample rate, buffer, screen rotation and zoom, Wi-Fi country),
+//! changed from the screen on the pedalboard OS. The root helper writes the file;
 //! audio changes restart JACK, and the app with it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tracing::{error, info};
 
+use pedalboard::state::AppState;
 use pedalboard::system_config::{
     self, Helper, SoundCard, Status, SystemConfig, COUNTRIES, PERIODS, PERIOD_COUNTS, ROTATIONS,
-    SAMPLE_RATES,
+    SAMPLE_RATES, ZOOMS,
 };
 
-use crate::{App, SystemSetting};
+use crate::{zoom, App, SystemSetting};
 
 /// Longest wait for the helper (it writes a few hundred bytes)
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -32,7 +34,7 @@ struct Settings {
     timer: slint::Timer,
 }
 
-pub fn setup(app: &App) {
+pub fn setup(app: &App, state: &Arc<AppState>) {
     let Some(helper) = Helper::from_env() else {
         return;
     };
@@ -53,7 +55,8 @@ pub fn setup(app: &App) {
         let Some(app) = weak.upgrade() else { return };
         let mut settings = s.borrow_mut();
         let cards = settings.cards.clone();
-        step(&mut settings.pending, &cards, &key, delta.signum());
+        let largest = zoom::largest_here(&app);
+        step(&mut settings.pending, &cards, largest, &key, delta.signum());
         app.set_system_message(SharedString::new());
         show(&app, &settings);
     });
@@ -74,7 +77,15 @@ pub fn setup(app: &App) {
         app.set_system_message(SharedString::new());
         show(&app, &settings);
     });
-    let (weak, s) = (app.as_weak(), settings);
+    let (weak, s) = (app.as_weak(), settings.clone());
+    app.on_window_resized(move || {
+        let Some(app) = weak.upgrade() else { return };
+        // Held while a zoom is applied, which shows the settings itself
+        if let Ok(settings) = s.try_borrow() {
+            show(&app, &settings);
+        }
+    });
+    let (weak, s, st) = (app.as_weak(), settings, state.clone());
     app.on_system_apply(move || {
         let Some(app) = weak.upgrade() else { return };
         let mut settings = s.borrow_mut();
@@ -88,13 +99,13 @@ pub fn setup(app: &App) {
                 settings.request = Some((id, Instant::now()));
                 app.set_system_busy(true);
                 app.set_system_message("Saving…".into());
-                let (weak, s) = (app.as_weak(), s.clone());
+                let (weak, s, st) = (app.as_weak(), s.clone(), st.clone());
                 settings.timer.start(
                     slint::TimerMode::Repeated,
                     Duration::from_millis(200),
                     move || {
                         if let Some(app) = weak.upgrade() {
-                            poll(&app, &s);
+                            poll(&app, &st, &s);
                         }
                     },
                 );
@@ -108,7 +119,7 @@ pub fn setup(app: &App) {
 }
 
 /// Follow the request until the helper is done with it
-fn poll(app: &App, settings: &Rc<RefCell<Settings>>) {
+fn poll(app: &App, state: &AppState, settings: &Rc<RefCell<Settings>>) {
     let mut s = settings.borrow_mut();
     let Some((id, since)) = s.request.clone() else {
         s.timer.stop();
@@ -149,7 +160,14 @@ fn poll(app: &App, settings: &Rc<RefCell<Settings>>) {
             "Saved".to_string()
         }
     };
+    let zoom = s.running.display_zoom;
     s.running = SystemConfig::load();
+    if s.running.display_zoom != zoom {
+        zoom::set(app, s.running.display_zoom.unwrap_or(100));
+        // The pictures made for the scale before
+        crate::browser_ui::set_plugins(app, state);
+        crate::refresh_chain(app, state);
+    }
     s.pending = s.running.clone();
     app.set_system_message(message.into());
     show(app, &s);
@@ -166,8 +184,28 @@ fn devices(config: &SystemConfig, cards: &[SoundCard]) -> Vec<String> {
     devices
 }
 
+/// Zooms offered: those the display has room for (`largest`, when there is
+/// a limit), and the one set
+fn zooms(current: u32, largest: Option<u32>) -> Vec<u32> {
+    let mut zooms: Vec<u32> = ZOOMS
+        .into_iter()
+        .filter(|zoom| largest.is_none_or(|largest| *zoom <= largest))
+        .collect();
+    if !zooms.contains(&current) {
+        zooms.push(current);
+        zooms.sort_unstable();
+    }
+    zooms
+}
+
 /// Move `key` of `config` by one choice
-fn step(config: &mut SystemConfig, cards: &[SoundCard], key: &str, delta: i32) {
+fn step(
+    config: &mut SystemConfig,
+    cards: &[SoundCard],
+    largest_zoom: Option<u32>,
+    key: &str,
+    delta: i32,
+) {
     fn next<T: PartialEq + Clone>(choices: &[T], current: &T, delta: i32) -> T {
         let at = choices.iter().position(|c| c == current).unwrap_or(0);
         let at = at.saturating_add_signed(delta as isize);
@@ -186,6 +224,11 @@ fn step(config: &mut SystemConfig, cards: &[SoundCard], key: &str, delta: i32) {
         "periods" => config.periods = next(&PERIOD_COUNTS, &config.periods, delta),
         "display_rotation" => {
             config.display_rotation = next(&ROTATIONS, &config.display_rotation, delta)
+        }
+        "display_zoom" => {
+            if let Some(zoom) = &mut config.display_zoom {
+                *zoom = next(&zooms(*zoom, largest_zoom), zoom, delta);
+            }
         }
         "wifi_country" => {
             let countries: Vec<String> = COUNTRIES.iter().map(|c| c.to_string()).collect();
@@ -298,7 +341,7 @@ fn show(app: &App, s: &Settings) {
     };
     let devices = devices(config, &s.cards);
     let rate = config.sample_rate as f32 / 1000.0;
-    let rows = vec![
+    let mut rows = vec![
         choose(
             "list",
             row(
@@ -354,14 +397,31 @@ fn show(app: &App, s: &Settings) {
             COUNTRIES.iter().map(|c| country_label(c)).collect(),
         ),
     ];
+    if let Some(zoom) = config.display_zoom {
+        let zooms = zooms(zoom, zoom::largest_here(app));
+        let here = zoom::fitting_here(app, zoom);
+        // Under the rotation
+        rows.insert(
+            5,
+            row(
+                "display_zoom",
+                "SCREEN ZOOM",
+                if here == zoom {
+                    format!("{zoom} %")
+                } else {
+                    format!("{zoom} % → {here} %")
+                },
+                zooms.iter().position(|z| *z == zoom),
+                zooms.len(),
+            ),
+        );
+    }
     app.set_system_settings(ModelRc::new(VecModel::from(rows)));
-    app.set_system_summary(
-        format!(
-            "Buffer latency {:.1} ms each way; applying restarts the audio for a moment",
-            config.latency_ms()
-        )
-        .into(),
-    );
+    let mut summary = format!("Buffer latency {:.1} ms each way", config.latency_ms());
+    if config.restarts_audio(&s.running) {
+        summary.push_str("; applying restarts the audio for a moment");
+    }
+    app.set_system_summary(summary.into());
     app.set_system_changed(s.pending != s.running);
 }
 
@@ -376,21 +436,44 @@ mod tests {
             name: "AudioBox USB 96".into(),
         }];
         let mut config = SystemConfig::default();
-        step(&mut config, &cards, "audio_device", 1);
+        step(&mut config, &cards, None, "audio_device", 1);
         assert_eq!(config.audio_device, "AudioBox");
-        step(&mut config, &cards, "audio_device", 1);
+        step(&mut config, &cards, None, "audio_device", 1);
         assert_eq!(config.audio_device, "AudioBox");
-        step(&mut config, &cards, "period", -1);
+        step(&mut config, &cards, None, "period", -1);
         assert_eq!(config.period, 64);
         for _ in 0..10 {
-            step(&mut config, &cards, "period", -1);
+            step(&mut config, &cards, None, "period", -1);
         }
         assert_eq!(config.period, PERIODS[0]);
-        step(&mut config, &cards, "wifi_country", 1);
+        step(&mut config, &cards, None, "wifi_country", 1);
         assert_eq!(config.wifi_country, "AT");
         // A card set but unplugged stays offered
         config.audio_device = "pisound".into();
         assert_eq!(devices(&config, &cards), ["auto", "AudioBox", "pisound"]);
+    }
+
+    #[test]
+    fn zooms_stop_at_what_the_display_holds() {
+        assert_eq!(zooms(100, None), ZOOMS);
+        assert_eq!(zooms(100, Some(150)), [100, 115, 130, 150]);
+        // A zoom of one's own, set in pedalboard.txt, keeps its place
+        assert_eq!(zooms(120, Some(150)), [100, 115, 120, 130, 150]);
+        let mut config = SystemConfig {
+            display_zoom: Some(100),
+            ..SystemConfig::default()
+        };
+        // More steps than the display holds: stays
+        for _ in 0..3 {
+            step(&mut config, &[], Some(125), "display_zoom", 1);
+        }
+        assert_eq!(config.display_zoom, Some(115));
+        // Larger than the display holds: only down
+        config.display_zoom = Some(200);
+        step(&mut config, &[], Some(125), "display_zoom", 1);
+        assert_eq!(config.display_zoom, Some(200));
+        step(&mut config, &[], Some(125), "display_zoom", -1);
+        assert_eq!(config.display_zoom, Some(115));
     }
 
     #[test]
