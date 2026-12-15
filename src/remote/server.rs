@@ -1028,18 +1028,27 @@ mod tests {
         assert!(get("/api/backup", &host, "").starts_with("HTTP/1.1 401"));
         let _ = std::fs::create_dir_all(dir.join("presets"));
         let _ = std::fs::write(dir.join("presets").join("Lead.json"), "{}");
-        let download = {
+        // The body is gzip: read as bytes
+        let download = |path: &str| {
             use std::io::{Read, Write};
             let mut out = Vec::new();
             if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) {
                 let _ = stream.write_all(
-                    format!("GET /api/backup HTTP/1.1\r\nHost: {host}\r\n{with_cookie}Connection: close\r\n\r\n")
+                    format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{with_cookie}Connection: close\r\n\r\n")
                         .as_bytes(),
                 );
                 let _ = stream.read_to_end(&mut out);
             }
             out
         };
+        // The link of the page's "Include models and plugins" box
+        let full = download("/api/backup?full=true");
+        assert!(
+            full.starts_with(b"HTTP/1.1 200"),
+            "{}",
+            String::from_utf8_lossy(&full[..full.len().min(400)])
+        );
+        let download = download("/api/backup");
         let head = String::from_utf8_lossy(&download[..download.len().min(400)]).to_string();
         assert!(head.starts_with("HTTP/1.1 200"), "{head}");
         assert!(
