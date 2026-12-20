@@ -192,8 +192,38 @@ pub struct Snapshot {
     pub scene_edited: bool,
     pub bpm: f32,
     pub blocks: Vec<Block>,
+    /// The footswitches as the Live page shows them, for controllers that
+    /// light LEDs or label switches like the screen
+    pub live: Live,
     /// Toast shown on the pedal
     pub status: String,
+}
+
+/// The Live page: its mode and one tile per footswitch slot
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Live {
+    /// "scenes", "stomp" or "setlist"
+    pub mode: String,
+    /// In slot order (slot 0 first), whatever row the screen puts first
+    pub tiles: Vec<LiveTile>,
+}
+
+/// One footswitch slot of the Live page
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct LiveTile {
+    pub slot: usize,
+    pub title: String,
+    pub subtitle: String,
+    /// LED lit: the current scene or setlist slot, a stomp block on
+    pub active: bool,
+    /// Nothing on it: a never-used scene, a stomp without block, a free slot
+    pub empty: bool,
+    /// LED colour, "#rrggbb" (the block's colour in stomp mode)
+    pub color: String,
+    /// Physical footswitch number (1-based), none if no switch plays it
+    pub switch: Option<usize>,
+    /// Stomp: on while held, off on release
+    pub momentary: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -460,6 +490,40 @@ mod tests {
             serde_json::Value::Null
         );
         assert_eq!(json["preset"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn live_tiles_serialize_for_controllers() {
+        let snapshot = Snapshot {
+            live: Live {
+                mode: "stomp".into(),
+                tiles: vec![
+                    LiveTile {
+                        slot: 0,
+                        title: "Drive".into(),
+                        active: true,
+                        color: "#ff8800".into(),
+                        switch: Some(1),
+                        ..Default::default()
+                    },
+                    LiveTile {
+                        slot: 1,
+                        title: "No block".into(),
+                        empty: true,
+                        ..Default::default()
+                    },
+                ],
+            },
+            ..Default::default()
+        };
+        let json: serde_json::Value =
+            serde_json::from_str(&tagged("state", &snapshot)).unwrap_or_default();
+        assert_eq!(json["live"]["mode"], "stomp");
+        assert_eq!(json["live"]["tiles"][0]["color"], "#ff8800");
+        assert_eq!(json["live"]["tiles"][0]["switch"], 1);
+        assert_eq!(json["live"]["tiles"][0]["active"], true);
+        assert_eq!(json["live"]["tiles"][1]["empty"], true);
+        assert_eq!(json["live"]["tiles"][1]["switch"], serde_json::Value::Null);
     }
 
     #[test]

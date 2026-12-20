@@ -18,8 +18,8 @@ use tracing::{error, info, warn};
 use pedalboard::audio::ChainNode;
 use pedalboard::midi::Step;
 use pedalboard::remote::protocol::{
-    self, Block, Command, Param, ParamOption, PresetRef, SceneTile, Setlist, SetlistSlot, Snapshot,
-    Telemetry, TunerReading,
+    self, Block, Command, Live, LiveTile, Param, ParamOption, PresetRef, SceneTile, Setlist,
+    SetlistSlot, Snapshot, Telemetry, TunerReading,
 };
 use pedalboard::remote::{Remote, Server, Status};
 use pedalboard::state::{AppState, PresetStep, SCENE_COUNT};
@@ -674,6 +674,31 @@ fn build_snapshot(app: &App, state: &AppState, editor: bool) -> Snapshot {
         scene_edited: state.edit_status().scene_edited,
         bpm: chain.bpm,
         blocks,
+        live: live_tiles(app),
         status: app.get_status_message().to_string(),
+    }
+}
+
+/// The Live page's tiles as the screen shows them (see live_ui::refresh)
+fn live_tiles(app: &App) -> Live {
+    use slint::Model;
+    let color = |c: slint::Color| format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue());
+    Live {
+        mode: app.get_live_mode().to_string(),
+        tiles: app
+            .get_live_tiles()
+            .iter()
+            .enumerate()
+            .map(|(slot, tile)| LiveTile {
+                slot,
+                title: tile.title.to_string(),
+                subtitle: tile.subtitle.to_string(),
+                active: tile.active,
+                empty: tile.empty,
+                color: color(tile.color),
+                switch: usize::try_from(tile.switch).ok().filter(|&n| n > 0),
+                momentary: tile.momentary,
+            })
+            .collect(),
     }
 }
