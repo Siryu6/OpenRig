@@ -144,6 +144,7 @@ export component Tone3000View inherits Rectangle {
         }
 
         Segmented {
+            height: Theme.touch-target;
             options: root.tab-names;
             current-index: root.tab;
             activated(i) => {
