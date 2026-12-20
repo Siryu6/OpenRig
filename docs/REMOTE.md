@@ -256,6 +256,16 @@ Limits:
   MIDI: loading a preset, a scene, a setlist slot, bypass, a control, tap
   tempo. Two writers to the same control: the last one wins, except that a
   control held on the touchscreen ignores the remote for 300 ms.
+- Hardware controllers: the state's `live` field holds the Live page as the
+  screen shows it, so a bridge can light footswitch LEDs or fill scribble
+  strips without its own copy of the assignment rules. `mode` is `scenes`,
+  `stomp` or `setlist`; `tiles` has one entry per slot (slot 0 first) with
+  `title`, `subtitle`, `active` (LED lit), `empty` (nothing on it), `color`
+  (`#rrggbb`, the block's colour in stomp mode), `switch` (the physical
+  footswitch number, `null` for none or the tap switch) and `momentary`.
+  An LED can then be off when `empty`, dim in `color` when not `active`,
+  bright when `active`. It changes whenever the screen does, from any
+  source (screen, MIDI, footswitches, the web page).
 - Editor: without a display, the app uses a Slint platform of its own: a
   window drawn in memory by the software renderer, at the size the browser
   asks for (800 × 480 to 1920 × 1200 CSS pixels; one window for all clients,
