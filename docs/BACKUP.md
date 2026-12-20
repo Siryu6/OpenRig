@@ -23,7 +23,7 @@ for the code:
 - **Restore and restart** stages the archive; the app swaps the data at its
   next start, before it loads anything. **Undo restore** is one step:
   undoing again brings the restore back.
-- The remote control serves `GET /api/backup` (`?full=1` for models and
+- The remote control serves `GET /api/backup` (`?full=true` for models and
   plugins) and takes `POST /api/restore` with the file as the body, for
   signed-in users only. The file is built in memory: 512 MiB at most each
   way.
