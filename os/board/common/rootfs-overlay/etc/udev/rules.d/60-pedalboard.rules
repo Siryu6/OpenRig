@@ -1,3 +1,5 @@
 # Footswitches and encoder: GPIO access for the pedalboard user
 SUBSYSTEM=="gpio", KERNEL=="gpiochip*", GROUP="gpio", MODE="0660"
 KERNEL=="gpiomem*", GROUP="gpio", MODE="0660"
+# External encoder boards: I2C buses (/dev/i2c-*), root only by default
+SUBSYSTEM=="i2c-dev", GROUP="gpio", MODE="0660"

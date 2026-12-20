@@ -184,7 +184,7 @@ with audio disabled.
 Switches and encoder are wired between the GPIO and ground (internal
 pull-ups); the GPIOs are set in Settings → Hardware. External encoder
 boards go on the I2C bus (SDA GPIO 2, SCL GPIO 3, 3.3 V), enabled in the
-OS image.
+OS image, where the `gpio` group can open `/dev/i2c-*`.
 
 Do not wire switches to the GPIOs an audio HAT uses. 2-channel I2S HATs
 take GPIO 18–21. 8-channel HATs (HiFiBerry DAC8x, RaspiAudio 8x8) take
