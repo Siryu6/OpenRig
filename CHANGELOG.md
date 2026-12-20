@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0](https://github.com/Siryu6/OpenRig/compare/v0.33.0...v0.34.0) - 2026-12-20
+
+### Added
+
+- *(remote)* send the Live page's footswitch tiles in the WebSocket state ([#440](https://github.com/Siryu6/OpenRig/pull/440))
+
+### Fixed
+
+- *(midi)* add Switches send a release for press-and-release controllers ([#438](https://github.com/Siryu6/OpenRig/pull/438))
+- *(ui)* tone3000_view/rigs_online button rows take the height of a button ([#429](https://github.com/Siryu6/OpenRig/pull/429))
+- *(remote)* full backup download answers 400 ([#428](https://github.com/Siryu6/OpenRig/pull/428))
+- *(os)* let the app open the I2C bus for external encoders ([#437](https://github.com/Siryu6/OpenRig/pull/437))
+
 ## [0.33.0](https://github.com/Siryu6/OpenRig/compare/v0.32.0...v0.33.0) - 2026-12-15
 
 ### Added
