@@ -18,6 +18,12 @@ impl AppState {
         self.mark_dirty();
     }
 
+    /// Whether the MIDI controller sends a release (CC49–56 at 0–63)
+    pub fn set_midi_switch_release(&self, on: bool) {
+        self.midi.locked().switch_release = on;
+        self.mark_dirty();
+    }
+
     /// The CC of the expression pedal (None: no pedal). Moves the pedal
     /// controls of the chain that followed the previous one, and assigns
     /// it to the ones following nothing.

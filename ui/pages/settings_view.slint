@@ -71,9 +71,11 @@ export component SettingsView inherits Rectangle {
     in property <string> midi-devices: "";           // devices listened to, or why not
     in property <int> midi-channel: 0;               // 0 = omni
     in property <bool> midi-clock: true;
+    in property <bool> midi-switch-release: false;  // CC49–56 at 0 when a switch comes up
     in property <bool> midi-activity: false;
     callback midi-channel-changed(int);
     callback midi-clock-changed(bool);
+    callback midi-switch-release-changed(bool);
     in property <int> midi-expression: -1;           // CC of the expression pedal, -1 = none
     in property <bool> midi-expression-learning: false; // waiting for the pedal to move
     callback midi-expression-step(int);              // through None and the CCs that can be learned
@@ -886,8 +888,36 @@ export component SettingsView inherits Rectangle {
                         }
                     }
 
+                    if root.midi-available: HorizontalLayout {
+                        property <bool> focused: root.encoder-what == "midi-switch-release";
+                        changed focused => {
+                            if (self.focused) {
+                                root.reveal-at(self.absolute-position.y, self.height);
+                            }
+                        }
+                        spacing: Theme.space-md;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: "SWITCHES SEND A RELEASE";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-caption;
+                                font-weight: Theme.weight-bold;
+                                letter-spacing: 0.8px;
+                            }
+                        }
+                        Toggle {
+                            checked: root.midi-switch-release;
+                            focused: root.encoder-what == "midi-switch-release";
+                            toggled(on) => {
+                                root.midi-switch-release-changed(on);
+                            }
+                        }
+                    }
+
                     if root.midi-available: Text {
-                        text: "Helix-style map: PC selects presets (CC0 bank of 128), CC69 scenes, CC64 tap, CC68 tuner, CC49–56 footswitches. Other CCs are learned in the block editor. The expression pedal drives the pedal of the blocks that have one (a wah) as soon as they are added.";
+                        text: "Helix-style map: PC selects presets (CC0 bank of 128), CC69 scenes, CC64 tap, CC68 tuner, CC49–56 footswitches (each message is a press; turn on Switches send a release if yours sends 127 down and 0 up). Other CCs are learned in the block editor. The expression pedal drives the pedal of the blocks that have one (a wah) as soon as they are added.";
                         color: Theme.text-muted;
                         font-size: Theme.font-small;
                         wrap: word-wrap;

@@ -54,6 +54,11 @@ pub struct MidiSettings {
     /// that have one (see `state::expression`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expression: Option<u8>,
+    /// The controller sends CC49–56 at 0–63 when a switch comes up: a
+    /// latching switch then acts on the press only. Off (Helix-style),
+    /// every message of a latching switch is a press
+    #[serde(default)]
+    pub switch_release: bool,
 }
 
 impl Default for MidiSettings {
@@ -62,6 +67,7 @@ impl Default for MidiSettings {
             channel: OMNI,
             clock: true,
             expression: None,
+            switch_release: false,
         }
     }
 }
@@ -94,6 +100,30 @@ pub enum MidiMessage {
     Start,
     Continue,
     Stop,
+}
+
+/// What a footswitch CC (49–56) does to its switch
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchMove {
+    Press,
+    Release,
+    Nothing,
+}
+
+/// A footswitch CC at a `high` (64–127) or low value. A momentary switch
+/// (or one `held` down) is down while the value is high and up when it
+/// goes low. For the other switches, every message is a press (Helix-style
+/// controllers send one message per press, alternating values), unless the
+/// controller sends a release (`release_sent`): the low value is then the
+/// switch coming up, and is ignored.
+pub fn switch_move(high: bool, held: bool, release_sent: bool) -> SwitchMove {
+    if !high && held {
+        SwitchMove::Release
+    } else if high || !release_sent {
+        SwitchMove::Press
+    } else {
+        SwitchMove::Nothing
+    }
 }
 
 /// Decode one complete message (status byte first); None for the others
@@ -567,6 +597,21 @@ mod tests {
                 value: 90
             })
         );
+    }
+
+    #[test]
+    fn footswitch_release_is_ignored_when_the_controller_sends_one() {
+        use SwitchMove::*;
+        // Helix-style: each message presses a latching switch
+        assert_eq!(switch_move(true, false, false), Press);
+        assert_eq!(switch_move(false, false, false), Press);
+        // Press and release: the release is ignored
+        assert_eq!(switch_move(true, false, true), Press);
+        assert_eq!(switch_move(false, false, true), Nothing);
+        // A momentary switch held down comes up on the low value either way
+        assert_eq!(switch_move(false, true, false), Release);
+        assert_eq!(switch_move(false, true, true), Release);
+        assert_eq!(switch_move(true, true, true), Press);
     }
 
     #[test]
