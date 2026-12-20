@@ -77,6 +77,7 @@ pub fn setup(
     let settings = state.midi_settings();
     app.set_midi_channel(i32::from(settings.channel));
     app.set_midi_clock(settings.clock);
+    app.set_midi_switch_release(settings.switch_release);
     app.set_midi_expression(settings.expression.map_or(-1, i32::from));
 
     let (weak, st) = (app.as_weak(), state.clone());
@@ -93,6 +94,12 @@ pub fn setup(
         if !on {
             app.set_tempo_clock(false);
         }
+    });
+    let (weak, st) = (app.as_weak(), state.clone());
+    app.on_midi_switch_release_changed(move |on| {
+        let Some(app) = weak.upgrade() else { return };
+        st.set_midi_switch_release(on);
+        app.set_midi_switch_release(on);
     });
     let (weak, st) = (app.as_weak(), state.clone());
     app.on_midi_expression_step(move |steps| {

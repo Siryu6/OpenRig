@@ -4,8 +4,8 @@ The pedalboard listens to every MIDI input it finds: USB controllers, the
 DIN input of an audio interface (e.g. PreSonus AudioBox), a DAW. Devices
 can be plugged in or out while it runs; there is nothing to select
 ("Midi Through" and the pedalboard's own ports are ignored).
-Settings → MIDI shows the devices, an activity LED, the channel and the
-clock option.
+Settings → MIDI shows the devices, an activity LED, the channel, the
+clock option and **Switches send a release** (see CC49–56 below).
 
 Nothing has to be configured on the pedalboard side: it follows the map
 most floor units share, so a MIDI controller set up for a Helix (or a
@@ -34,7 +34,7 @@ HeadRush, a Quad Cortex, a Boss…) works as is.
 | CC0 n | Preset group: PC n then loads preset n × 128 + PC |
 | CC32 0 | Leave the setlist (PC selects presets again) |
 | CC32 n | Load setlist n, counting from 1 (setlists sorted by name) |
-| CC49–56 | Footswitch 1–8, as pressed in the current Live mode, whichever row the Live page shows them on (Settings → Hardware). A momentary stomp switch is down at 64–127 and up at 0–63 |
+| CC49–56 | Footswitch 1–8, as pressed in the current Live mode, whichever row the Live page shows them on (Settings → Hardware). A momentary stomp switch is down at 64–127 and up at 0–63. The other switches take each message as a press, as a Helix does, for controllers that send one message per press. With **Switches send a release** on (Settings → MIDI), for a controller that sends 64–127 when a switch goes down and 0–63 when it comes up, the release is ignored, so a latching switch toggles once per press |
 | CC57 | Navigation, as the encoder turning: relative, 65–127 = 1–63 steps right, 0–63 = 64–1 steps left, 64 = no move (at most 8 steps per message) |
 | CC58 | Navigation, as the encoder's button: down at 64–127, up at 0–63. Released before 600 ms = select (Return), held = back (Escape) |
 | CC60 | Looper: 0–63 overdub, 64–127 record |

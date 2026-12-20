@@ -254,16 +254,17 @@ pub(crate) fn action(app: &App, state: &AppState, slot: usize) {
     }
 }
 
-/// CC 49–56: a momentary stomp switch is down while the value is high, up
-/// when it goes low; any value presses the other switches
+/// CC 49–56, see `pedalboard::midi::switch_move`
 #[cfg(feature = "midi")]
 pub(crate) fn midi_switch(app: &App, state: &AppState, slot: usize, high: bool) {
+    use pedalboard::midi::{switch_move, SwitchMove};
     let momentary = state.live_settings().mode == FootswitchMode::Stomp
         && state.stomp(slot).is_some_and(|(_, mode)| mode.momentary);
-    if !high && (momentary || is_held(slot)) {
-        release(app, state, slot);
-    } else if high || !momentary {
-        action(app, state, slot);
+    let release_sent = state.midi_settings().switch_release;
+    match switch_move(high, momentary || is_held(slot), release_sent) {
+        SwitchMove::Press => action(app, state, slot),
+        SwitchMove::Release => release(app, state, slot),
+        SwitchMove::Nothing => {}
     }
 }
 
