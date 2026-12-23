@@ -42,6 +42,9 @@ struct Session {
     /// Author of exported rigs
     #[serde(default, skip_serializing_if = "String::is_empty")]
     rig_author: String,
+    /// The tuner's Mute switch and reference pitch
+    #[serde(default)]
+    tuner: crate::audio::TunerSettings,
 }
 
 impl AppState {
@@ -79,6 +82,7 @@ impl AppState {
             looper: self.looper_settings(),
             metronome: self.metronome_settings(),
             rig_author: self.rig_author(),
+            tuner: self.tuner_settings(),
         };
         std::fs::create_dir_all(&self.data_dir)?;
         Ok(serde_json::to_vec_pretty(&session)?)
@@ -156,6 +160,7 @@ impl AppState {
         self.looper.locked().set_settings(session.looper);
         self.metronome.set_settings(session.metronome);
         *self.rig_author.locked() = session.rig_author;
+        self.tuner.locked().set_settings(session.tuner);
         let mut midi = session.midi;
         if midi.channel > 16 {
             midi.channel = crate::midi::OMNI;

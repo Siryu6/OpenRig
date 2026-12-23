@@ -38,7 +38,7 @@ In the JACK callback, for each period:
    **limiter**, after the level and before the meters. A stereo pair shares
    one limiter, so the image does not move.
 
-While the tuner mutes, the returns and the inputs passed straight through
+While the tuner mutes (open, with its Mute switch on), the returns and the inputs passed straight through
 are silent too. During a preset crossfade, the old chain's sends fade out
 with its sound and the new chain's sends fade in. A send in the unselected
 branch of an A/B split is silent, as that branch is not processed. Level,

@@ -64,6 +64,26 @@ const LOWPASS_HZ: f32 = 1500.0;
 /// Lowest correlation read as a pitch
 const MIN_CORRELATION: f32 = 0.5;
 
+/// What the tuner keeps from one session to the next
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct TunerSettings {
+    /// Silence the outputs while the tuner is open
+    pub mute: bool,
+    /// Frequency of A4, 430–450 Hz
+    pub reference_pitch: f32,
+}
+
+impl Default for TunerSettings {
+    /// Muted, like most stage tuners
+    fn default() -> Self {
+        Self {
+            mute: true,
+            reference_pitch: 440.0,
+        }
+    }
+}
+
 pub struct Tuner {
     sample_rate: f32,
     /// Last samples at full rate, low-passed (ring buffer), long enough for
@@ -79,9 +99,10 @@ pub struct Tuner {
     correlation: Vec<f32>,
     // Tuning reference (A4 frequency)
     reference_pitch: f32,
-    // Mute output while tuning
+    /// The Mute switch: silence the outputs while the tuner is open
     mute_enabled: bool,
-    // Pitch detection only runs while the tuner is shown (it is costly)
+    /// The tuner is open: pitch detection runs (it is costly), and the
+    /// outputs are silent if the Mute switch is on
     active: bool,
     samples_since_detect: usize,
     /// Level of the input between notes (mean power), followed down at once
@@ -108,8 +129,8 @@ impl Tuner {
             buffer_index: 0,
             window: vec![0.0; length / DECIMATION],
             correlation: vec![0.0; max_period / DECIMATION + 2],
-            reference_pitch: 440.0,
-            mute_enabled: false,
+            reference_pitch: TunerSettings::default().reference_pitch,
+            mute_enabled: TunerSettings::default().mute,
             active: false,
             samples_since_detect: 0,
             noise_floor: None,
@@ -118,7 +139,29 @@ impl Tuner {
         }
     }
 
-    /// Enable/disable pitch detection (enable only while the tuner is visible)
+    /// The same tuner at another sample rate: its settings, and whether it
+    /// is open, carry over
+    pub fn with_sample_rate(&self, sample_rate: f32) -> Self {
+        let mut tuner = Self::new(sample_rate);
+        tuner.set_settings(self.settings());
+        tuner.active = self.active;
+        tuner
+    }
+
+    pub fn settings(&self) -> TunerSettings {
+        TunerSettings {
+            mute: self.mute_enabled,
+            reference_pitch: self.reference_pitch,
+        }
+    }
+
+    pub fn set_settings(&mut self, settings: TunerSettings) {
+        self.set_mute(settings.mute);
+        self.set_reference_pitch(settings.reference_pitch);
+    }
+
+    /// Open or close the tuner: pitch detection, and the mute, only run
+    /// while it is shown
     pub fn set_active(&mut self, active: bool) {
         if active != self.active {
             self.samples_since_detect = 0;
@@ -133,12 +176,12 @@ impl Tuner {
         self.active
     }
 
-    /// Process audio with optional mute
+    /// Process audio: the input passes to `output`, or silence while the
+    /// tuner mutes
     pub fn process_with_mute(&mut self, input: &[f32], output: &mut [f32]) -> Option<TunerDisplay> {
         let result = self.process(input);
 
-        if self.mute_enabled {
-            // Mute output while tuning
+        if self.mutes() {
             output.fill(0.0);
         } else {
             // Pass through
@@ -150,14 +193,14 @@ impl Tuner {
         result
     }
 
-    /// Set mute on/off
+    /// The Mute switch: silence the outputs while the tuner is open
     pub fn set_mute(&mut self, enabled: bool) {
         self.mute_enabled = enabled;
     }
 
-    /// Get mute status
-    pub fn is_muted(&self) -> bool {
-        self.mute_enabled
+    /// The outputs are silent now: the tuner is open with Mute on
+    pub fn mutes(&self) -> bool {
+        self.mute_enabled && self.active
     }
 
     /// Set reference pitch (default 440 Hz for A4)
@@ -366,6 +409,50 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mute_only_while_the_tuner_is_open() {
+        let mut tuner = Tuner::new(48000.0);
+        tuner.set_mute(true);
+        let input = [0.5f32; 64];
+        let mut output = [0.0f32; 64];
+        // Closed: the sound goes through even with Mute on
+        tuner.process_with_mute(&input, &mut output);
+        assert!(!tuner.mutes());
+        assert_eq!(output, input);
+        // Open: silent
+        tuner.set_active(true);
+        tuner.process_with_mute(&input, &mut output);
+        assert!(tuner.mutes());
+        assert!(output.iter().all(|&s| s == 0.0));
+        // Closed again: the sound comes back
+        tuner.set_active(false);
+        tuner.process_with_mute(&input, &mut output);
+        assert_eq!(output, input);
+        // Open with Mute off: it goes through
+        tuner.set_mute(false);
+        tuner.set_active(true);
+        tuner.process_with_mute(&input, &mut output);
+        assert_eq!(output, input);
+    }
+
+    #[test]
+    fn settings_carry_over_a_new_sample_rate() {
+        let mut tuner = Tuner::new(48000.0);
+        let settings = TunerSettings {
+            mute: false,
+            reference_pitch: 442.0,
+        };
+        tuner.set_settings(settings);
+        tuner.set_active(true);
+        let tuner = tuner.with_sample_rate(44100.0);
+        assert_eq!(tuner.settings(), settings);
+        assert!(tuner.is_active());
+        // A session from before the setting: muted at 440 Hz
+        let old: TunerSettings = serde_json::from_str("{}").unwrap_or(settings);
+        assert_eq!(old, TunerSettings::default());
+        assert!(old.mute);
+    }
 
     #[test]
     fn test_frequency_to_note() {

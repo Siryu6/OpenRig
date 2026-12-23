@@ -315,15 +315,13 @@ fn setup_callbacks(app: &App, state: &Arc<AppState>) {
 
 /// The tuner's mute and reference pitch
 fn setup_tuner(app: &App, state: &Arc<AppState>) {
-    {
-        let tuner = state.tuner.locked();
-        app.set_tuner_mute_enabled(tuner.is_muted());
-        app.set_tuner_reference_pitch(tuner.reference_pitch());
-    }
-    let tuner = state.tuner.clone();
-    app.on_tuner_mute_toggled(move |enabled| tuner.locked().set_mute(enabled));
-    let tuner = state.tuner.clone();
-    app.on_tuner_reference_pitch_changed(move |hz| tuner.locked().set_reference_pitch(hz));
+    let settings = state.tuner_settings();
+    app.set_tuner_mute_enabled(settings.mute);
+    app.set_tuner_reference_pitch(settings.reference_pitch);
+    let st = state.clone();
+    app.on_tuner_mute_toggled(move |enabled| st.set_tuner_mute(enabled));
+    let st = state.clone();
+    app.on_tuner_reference_pitch_changed(move |hz| st.set_tuner_reference_pitch(hz));
 }
 
 /// Settings: theme, audio interface input level and DSP cores

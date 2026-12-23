@@ -81,7 +81,10 @@ impl JackClientBuilder {
         // Tuner, looper, metronome and the ranges of some plugin controls depend on
         // the server's sample rate
         host.set_sample_rate(sample_rate);
-        *tuner.locked() = Tuner::new(sample_rate);
+        {
+            let mut tuner = tuner.locked();
+            *tuner = tuner.with_sample_rate(sample_rate);
+        }
         {
             let mut looper = looper.locked();
             *looper = looper.with_sample_rate(sample_rate);
@@ -470,13 +473,13 @@ impl ProcessHandler for PedalboardProcessor {
             bus[..n].fill(0.0);
         }
 
-        // Tuner (may mute the signal while tuning)
+        // Tuner (mutes the signal while open, if its Mute switch is on)
         let mut muted = false;
         if let Ok(mut tuner) = self.tuner.try_lock() {
             if let Some(display) = tuner.process_with_mute(input, left) {
                 let _ = self.tuner_tx.try_send(display);
             }
-            muted = tuner.is_muted();
+            muted = tuner.mutes();
         } else {
             left.copy_from_slice(input);
         }
