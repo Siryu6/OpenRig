@@ -21,7 +21,7 @@ pub use engine::AudioEngine;
 pub use looper::{Looper, LooperMonitor, LooperSettings};
 pub use metronome::{Metronome, MetronomeControl, MetronomeSettings};
 pub use split_chain::{ChainNode, SplitType};
-pub use tuner::{Tuner, TunerDisplay, TunerResult};
+pub use tuner::{Tuner, TunerDisplay, TunerResult, TunerSettings};
 
 /// Treat denormal floats as zero on this thread (audio, convolution worker):
 /// decaying tails (gate, filters, reverbs, IRs) otherwise fall into very slow

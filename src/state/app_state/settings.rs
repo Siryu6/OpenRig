@@ -76,6 +76,23 @@ impl AppState {
         self.mark_dirty();
     }
 
+    // === Tuner ===
+
+    pub fn tuner_settings(&self) -> crate::audio::TunerSettings {
+        self.tuner.locked().settings()
+    }
+
+    /// The Mute switch: silence the outputs while the tuner is open
+    pub fn set_tuner_mute(&self, on: bool) {
+        self.tuner.locked().set_mute(on);
+        self.mark_dirty();
+    }
+
+    pub fn set_tuner_reference_pitch(&self, hz: f32) {
+        self.tuner.locked().set_reference_pitch(hz);
+        self.mark_dirty();
+    }
+
     // === Footswitches ===
 
     pub fn live_settings(&self) -> LiveSettings {
