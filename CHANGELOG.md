@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0](https://github.com/Siryu6/OpenRig/compare/v0.34.1...v0.35.0) - 2026-12-29
+
+### Added
+
+- *(looper)* four tracks in time with the first loop ([#449](https://github.com/Siryu6/OpenRig/pull/449))
+- *(routing)* pick the input of each split branch ([#448](https://github.com/Siryu6/OpenRig/pull/448))
+- *(looper)* record loops of up to 3 minutes ([#447](https://github.com/Siryu6/OpenRig/pull/447))
+- *(looper)* add redo and record on the first note ([#444](https://github.com/Siryu6/OpenRig/pull/444))
+
+### Fixed
+
+- *(looper)* draw the track waveforms, and tidy the four-track code ([#450](https://github.com/Siryu6/OpenRig/pull/450))
+
+### Other
+
+- satisfy clippy 1.101 lints ([#445](https://github.com/Siryu6/OpenRig/pull/445))
+
 ## [0.34.1](https://github.com/Siryu6/OpenRig/compare/v0.34.0...v0.34.1) - 2026-12-23
 
 ### Fixed
