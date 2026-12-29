@@ -14,15 +14,7 @@ impl Looper {
     /// elsewhere is ended first, an overdub elsewhere plays on.
     pub fn record(&mut self) {
         let i = self.selected;
-        match self.tracks[i].state {
-            LooperState::CountIn => return self.cancel_count_in(i),
-            LooperState::Armed => return self.cancel_armed(i),
-            LooperState::Cued if self.tracks[i].cue == LooperState::Recording => {
-                return self.clear_track(i)
-            }
-            _ => {}
-        }
-        if !self.release_writer(i) {
+        if self.cancel_pending(i) || !self.release_writer(i) {
             return;
         }
         self.clear_track(i);
@@ -72,17 +64,31 @@ impl Looper {
         let Some(w) = self.writer().filter(|&w| w != i) else {
             return true;
         };
-        let track = &mut self.tracks[w];
-        match track.state {
-            LooperState::Recording => self.end_recording(w, LooperState::Playing),
-            LooperState::Overdubbing => track.state = LooperState::Playing,
-            LooperState::CountIn => self.cancel_count_in(w),
-            LooperState::Armed => self.cancel_armed(w),
-            LooperState::Cued if track.cue == LooperState::Recording => self.clear_track(w),
-            LooperState::Cued => track.cue = LooperState::Playing,
-            _ => {}
+        if !self.cancel_pending(w) {
+            let track = &mut self.tracks[w];
+            match track.state {
+                LooperState::Recording => self.end_recording(w, LooperState::Playing),
+                LooperState::Overdubbing => track.state = LooperState::Playing,
+                LooperState::Cued => track.cue = LooperState::Playing,
+                _ => {}
+            }
         }
         self.writer().is_none_or(|w| w == i)
+    }
+
+    /// Cancel what track `i` waits for before recording or overdubbing: a
+    /// count-in, the first note, a cue to record. Nothing was recorded yet:
+    /// a recording to be leaves the track empty, an overdub to be leaves
+    /// the loop stopped. True when there was one.
+    pub(super) fn cancel_pending(&mut self, i: usize) -> bool {
+        let track = &self.tracks[i];
+        match track.state {
+            LooperState::CountIn => self.cancel_count_in(i),
+            LooperState::Armed => self.clear_track(i),
+            LooperState::Cued if track.cue == LooperState::Recording => self.clear_track(i),
+            _ => return false,
+        }
+        true
     }
 
     /// End the recording of track `i`, then go to `next` (playing, stopped
@@ -180,14 +186,7 @@ impl Looper {
         self.fraction = 0.0;
         self.click_beat = usize::MAX;
         let track = &mut self.tracks[i];
-        // Started again while fading out: in again from silence
-        track.gain = if track.stopping {
-            0.0
-        } else {
-            track.target_gain()
-        };
-        track.stopping = false;
-        track.playhead = 0;
+        track.rewind();
         track.state = then;
         if then == LooperState::Overdubbing {
             self.push_overdub_layer(i);
@@ -202,17 +201,17 @@ impl Looper {
     /// plays, every other loop starts too.
     pub fn play(&mut self) {
         let i = self.selected;
+        if self.cancel_pending(i) {
+            return;
+        }
         let track = &mut self.tracks[i];
         match track.state {
-            LooperState::CountIn => self.cancel_count_in(i),
-            LooperState::Armed => self.cancel_armed(i),
-            LooperState::Cued if track.cue == LooperState::Recording => self.clear_track(i),
             LooperState::Cued => track.cue = LooperState::Playing,
             LooperState::Recording => self.end_recording(i, LooperState::Playing),
             LooperState::Overdubbing => track.state = LooperState::Playing,
             LooperState::Playing => self.play_all(),
             LooperState::Stopped if track.length > 0 => self.start(i, LooperState::Playing),
-            LooperState::Stopped => {}
+            LooperState::Stopped | LooperState::CountIn | LooperState::Armed => {}
         }
     }
 
@@ -241,11 +240,11 @@ impl Looper {
     }
 
     fn stop_track(&mut self, i: usize) {
+        if self.cancel_pending(i) {
+            return;
+        }
         let track = &mut self.tracks[i];
         match track.state {
-            LooperState::CountIn => self.cancel_count_in(i),
-            LooperState::Armed => self.cancel_armed(i),
-            LooperState::Cued if track.cue == LooperState::Recording => self.clear_track(i),
             LooperState::Recording => self.end_recording(i, LooperState::Stopped),
             LooperState::Stopped => {}
             _ => {
@@ -264,11 +263,6 @@ impl Looper {
         }
     }
 
-    /// Any transport key while armed cancels: nothing was recorded
-    pub(super) fn cancel_armed(&mut self, i: usize) {
-        self.clear_track(i);
-    }
-
     /// Record a new layer on top of the selected loop, without moving the
     /// playhead (from a stop, after a bar of clicks with the count-in, or
     /// on the start of the next base when other loops play). Overdubs are
@@ -277,13 +271,14 @@ impl Looper {
         let i = self.selected;
         let track = &self.tracks[i];
         match track.state {
-            LooperState::CountIn => return self.cancel_count_in(i),
-            LooperState::Armed => return self.cancel_armed(i),
+            // Overdubbing waits for the loop it is cued to record
+            LooperState::Cued if track.cue == LooperState::Recording => return,
             LooperState::Recording => return self.end_recording(i, LooperState::Overdubbing),
             LooperState::Overdubbing => return,
-            LooperState::Cued if track.cue == LooperState::Recording => return,
-            _ if track.length == 0 => return,
             _ => {}
+        }
+        if self.cancel_pending(i) || self.tracks[i].length == 0 {
+            return;
         }
         if !self.release_writer(i) {
             return;
@@ -309,8 +304,7 @@ impl Looper {
             }
             LooperState::Cued => track.cue = LooperState::Overdubbing,
             _ if count_in => {
-                track.stopping = false;
-                track.playhead = 0;
+                track.rewind();
                 self.start_count_in(i, LooperState::Overdubbing);
             }
             _ => self.start(i, LooperState::Overdubbing),
@@ -350,11 +344,13 @@ impl Looper {
     /// stopped → (count-in →) record → play → overdub → play → ...
     /// During a count-in, cancels it.
     pub fn cycle(&mut self) {
+        if self.cancel_pending(self.selected) {
+            return;
+        }
         let track = self.track();
         match track.state {
             LooperState::Stopped if track.length == 0 => self.record(),
-            LooperState::CountIn => self.cancel_count_in(self.selected),
-            LooperState::Armed => self.cancel_armed(self.selected),
+            LooperState::CountIn | LooperState::Armed => {}
             LooperState::Stopped
             | LooperState::Recording
             | LooperState::Overdubbing
@@ -366,7 +362,7 @@ impl Looper {
     /// Take the last overdub of the selected loop off; Redo can put it
     /// back. Nothing during a count-in: nothing has been played yet, and the
     /// layers there were made before it (Stop cancels a count-in, as on a
-    /// Boss RC)
+    /// Boss RC). On an overdub cued and not started yet, cancels only it.
     pub fn undo(&mut self) {
         let track = &mut self.tracks[self.selected];
         if track.recording() || track.state == LooperState::CountIn {
@@ -374,7 +370,10 @@ impl Looper {
         }
         match track.state {
             LooperState::Overdubbing => track.state = LooperState::Playing,
-            LooperState::Cued => track.cue = LooperState::Playing,
+            LooperState::Cued if track.cue == LooperState::Overdubbing => {
+                track.cue = LooperState::Playing;
+                return;
+            }
             _ => {}
         }
         if track.layers.len() > 1 {
@@ -387,29 +386,21 @@ impl Looper {
     /// [`Looper::redo`])
     pub fn can_redo(&self) -> bool {
         let track = self.track();
-        !track.undone.is_empty()
-            && track.length > 0
-            && !track.recording()
-            && track.state != LooperState::CountIn
+        // Not under an overdub (one drops what was undone anyway)
+        !track.undone.is_empty() && track.length > 0 && !track.writing()
     }
 
-    /// Put the last undone overdub back, as it was. Overdubbing goes on
-    /// playing (as Undo does).
+    /// Put the last undone overdub back, as it was (never while
+    /// overdubbing: a new overdub drops what was undone)
     pub fn redo(&mut self) {
         if !self.can_redo() || self.track().layers.len() >= self.max_layers {
             return;
         }
         let track = &mut self.tracks[self.selected];
-        match track.state {
-            LooperState::Overdubbing => track.state = LooperState::Playing,
-            LooperState::Cued => track.cue = LooperState::Playing,
-            _ => {}
-        }
         track.layers.extend(track.undone.pop());
         self.loop_id += 1;
     }
 
-    /// Erase the selected loop
     /// Erase the selected track; on an empty one, every track
     pub fn clear(&mut self) {
         let track = &self.tracks[self.selected];
@@ -430,15 +421,7 @@ impl Looper {
             self.count = 0;
             self.end_at = None;
         }
-        self.garbage.append(&mut track.layers);
-        self.garbage.append(&mut track.undone);
-        track.length = 0;
-        track.playhead = 0;
-        track.stopping = false;
-        track.gain = track.target_gain();
-        track.state = LooperState::Stopped;
-        track.wave = [0.0; WAVE_POINTS];
-        track.wave_point = usize::MAX;
+        track.reset(&mut self.garbage);
         self.wave_version += 1;
         self.loop_id += 1;
         // Every track empty, none about to be recorded over the length set
@@ -447,12 +430,17 @@ impl Looper {
             .iter()
             .all(|t| t.length == 0 && t.state == LooperState::Stopped)
         {
-            self.base = 0;
-            self.grid = 0;
-            self.fraction = 0.0;
-            self.half_speed = false;
-            self.click_beat = usize::MAX;
+            self.reset_grid();
         }
+    }
+
+    /// No base any more: the next loop recorded sets it
+    pub(super) fn reset_grid(&mut self) {
+        self.base = 0;
+        self.grid = 0;
+        self.fraction = 0.0;
+        self.half_speed = false;
+        self.click_beat = usize::MAX;
     }
 
     /// Repeat the selected loop `times` times: overdubs then span the
@@ -510,10 +498,6 @@ impl Looper {
         }
     }
 
-    pub fn half_speed(&self) -> bool {
-        self.half_speed
-    }
-
     /// Level of the selected track
     pub fn set_level(&mut self, level: f32) {
         if level.is_finite() {
@@ -538,10 +522,6 @@ impl Looper {
         if let Some(track) = self.tracks.get_mut(track) {
             track.muted = muted;
         }
-    }
-
-    pub fn muted(&self, track: usize) -> bool {
-        self.tracks.get(track).is_some_and(|t| t.muted)
     }
 
     /// Tempo of the next first recording (the loops keep their own)

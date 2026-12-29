@@ -56,6 +56,10 @@ pub const MAX_LOOP_SECONDS: f32 = 180.0;
 /// Above this sample rate the buffer keeps its size (69 MB of stereo
 /// frames), so loops get shorter: 90 s at 96 kHz
 const MAX_LOOP_RATE: f32 = 48000.0;
+/// Frames of the loop buffer at `sample_rate` (see [`MAX_LOOP_SECONDS`])
+fn max_samples(sample_rate: f32) -> usize {
+    (sample_rate.min(MAX_LOOP_RATE) * MAX_LOOP_SECONDS) as usize
+}
 /// Overdubbed layers are recorded slightly lower to leave headroom
 const OVERDUB_GAIN: f32 = 0.8;
 /// A stop this close after a bar line ends the loop on that bar line instead
@@ -160,15 +164,10 @@ impl LooperSettings {
     }
 }
 
-/// What the UI shows, read in one go: the selected track and the
-/// transport, then every track
+/// What the UI shows, read in one go: the transport and the selected
+/// track, then every track
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LooperStatus {
-    pub state: LooperState,
-    /// Seconds (while recording: so far)
-    pub length: f32,
-    pub position: f32,
-    pub layers: usize,
     /// Bar (from 1; 0 during the count-in) and beat (from 1), when on the
     /// bar grid
     pub beat: Option<(usize, usize)>,
@@ -190,7 +189,8 @@ pub struct LooperStatus {
     pub max_samples: usize,
     /// Beats per bar of the next recording (of the settings)
     pub next_beats_per_bar: u8,
-    /// Track the keys act on, from 0; the fields above are of it
+    /// Track the keys act on, from 0; the bar and beat, bars, ending,
+    /// redo and double above are of it
     pub selected: usize,
     pub tracks: [TrackStatus; TRACKS],
 }
@@ -361,6 +361,33 @@ impl Track {
         }
     }
 
+    /// Back to the start of the loop, to start again: in from silence when
+    /// it was still fading out
+    fn rewind(&mut self) {
+        self.gain = if self.stopping {
+            0.0
+        } else {
+            self.target_gain()
+        };
+        self.stopping = false;
+        self.playhead = 0;
+    }
+
+    /// Empty and stopped; the layers go to `garbage`, moved out without
+    /// giving up the room for every layer (the audio thread pushes overdub
+    /// layers and must not reallocate)
+    fn reset(&mut self, garbage: &mut Vec<Layer>) {
+        garbage.append(&mut self.layers);
+        garbage.append(&mut self.undone);
+        self.length = 0;
+        self.playhead = 0;
+        self.stopping = false;
+        self.gain = self.target_gain();
+        self.state = LooperState::Stopped;
+        self.wave = [0.0; WAVE_POINTS];
+        self.wave_point = usize::MAX;
+    }
+
     /// Point of the overview at `position` of the loop
     fn wave_point_at(&self, position: usize) -> usize {
         (position * WAVE_POINTS / self.length.max(1)).min(WAVE_POINTS - 1)
@@ -417,6 +444,8 @@ pub struct TrackStatus {
     pub length: f32,
     pub position: f32,
     pub layers: usize,
+    /// Bars in the loop, 0 when not whole bars
+    pub bars: usize,
 }
 
 impl Default for TrackStatus {
@@ -428,6 +457,7 @@ impl Default for TrackStatus {
             length: 0.0,
             position: 0.0,
             layers: 0,
+            bars: 0,
         }
     }
 }
@@ -467,9 +497,8 @@ pub struct Looper {
     pre_roll_frames: [f32; 2 * PRE_ROLL_MAX],
     pre_roll: usize,
     armed_frames: usize,
-    /// Samples into the count-in, and the state that follows it
+    /// Samples into the count-in (what follows it is the track's `cue`)
     count: usize,
-    after_count: LooperState,
     /// Beat of the grid the last click was for (`usize::MAX`: none yet), so
     /// the metronome clicks once at the start of each beat
     click_beat: usize,
@@ -495,7 +524,7 @@ pub struct Looper {
 
 impl Looper {
     pub fn new(sample_rate: f32) -> Self {
-        let max_samples = (sample_rate.min(MAX_LOOP_RATE) * MAX_LOOP_SECONDS) as usize;
+        let max_samples = max_samples(sample_rate);
         let max_layers = 8;
         let settings = LooperSettings::default();
         let bpm = crate::presets::DEFAULT_BPM;
@@ -521,7 +550,6 @@ impl Looper {
             pre_roll: ((sample_rate * PRE_ROLL_SECONDS) as usize).clamp(1, PRE_ROLL_MAX),
             armed_frames: 0,
             count: 0,
-            after_count: LooperState::Recording,
             click_beat: usize::MAX,
             end_at: None,
             after_end: LooperState::Playing,
@@ -561,16 +589,17 @@ impl Looper {
     }
 
     /// Publish the status for the UI, with the overviews when they changed.
-    /// The overview of a recording changes at almost every block: it is
-    /// published about 25 times a second at most. No allocation.
+    /// The overview of a recording or an overdub changes at almost every
+    /// block: it is published about 25 times a second at most. No
+    /// allocation.
     pub fn publish(&mut self) {
         let status = self.status();
         let changed = self.monitor.wave_version() != status.wave_version;
-        let recording = self
+        let writing = self
             .tracks
             .iter()
-            .any(|t| t.state == LooperState::Recording);
-        let due = !recording || self.wave_age as f32 >= self.sample_rate / 25.0;
+            .any(|t| matches!(t.state, LooperState::Recording | LooperState::Overdubbing));
+        let due = !writing || self.wave_age as f32 >= self.sample_rate / 25.0;
         if changed && due {
             let mut waves = [[0.0; WAVE_POINTS]; TRACKS];
             let mut lens = [0; TRACKS];
@@ -728,17 +757,16 @@ impl Looper {
                 self.click(self.count == 0);
             }
         }
-        let running = self.running();
         if self.tracks.iter().any(|t| t.state == LooperState::Cued) {
+            let running = self.running();
+            // Nothing running: at once, unless a count-in sets the start
+            let counting = self.track_in(LooperState::CountIn).is_some();
             let unit = self.cue_unit();
             for i in 0..TRACKS {
                 let track = &self.tracks[i];
                 if track.state != LooperState::Cued {
                     continue;
                 }
-                // Nothing running: at once, unless a count-in sets the
-                // start
-                let counting = self.track_in(LooperState::CountIn).is_some();
                 let due = if running {
                     match track.cue {
                         LooperState::Recording => self.grid.is_multiple_of(unit),
@@ -788,24 +816,14 @@ impl Looper {
     /// the grid's position. On the audio thread: no allocation.
     fn start_cued(&mut self, i: usize) {
         let track = &mut self.tracks[i];
-        // Still fading out: in again from silence
-        track.gain = if track.stopping {
-            0.0
-        } else {
-            track.target_gain()
-        };
-        track.stopping = false;
+        track.rewind();
         match track.cue {
             LooperState::Recording => self.begin_recording(i, self.grid, self.grid),
             LooperState::Overdubbing => {
-                track.playhead = 0;
                 track.state = LooperState::Overdubbing;
                 self.push_overdub_layer(i);
             }
-            _ => {
-                track.playhead = 0;
-                track.state = LooperState::Playing;
-            }
+            _ => track.state = LooperState::Playing,
         }
     }
 
@@ -839,7 +857,6 @@ impl Looper {
     /// Start a bar of clicks on track `i`, then go to `then`
     fn start_count_in(&mut self, i: usize, then: LooperState) {
         self.count = 0;
-        self.after_count = then;
         let track = &mut self.tracks[i];
         track.cue = then;
         track.state = LooperState::CountIn;
@@ -851,7 +868,7 @@ impl Looper {
         self.grid = 0;
         self.click_beat = usize::MAX;
         self.tracks[i].playhead = 0;
-        match self.after_count {
+        match self.tracks[i].cue {
             LooperState::Overdubbing => {
                 self.tracks[i].state = LooperState::Overdubbing;
                 self.push_overdub_layer(i);
@@ -863,7 +880,7 @@ impl Looper {
     /// Any transport key during the count-in cancels it: a recording to be
     /// leaves nothing, a loop to be overdubbed stays stopped
     fn cancel_count_in(&mut self, i: usize) {
-        if self.after_count == LooperState::Recording {
+        if self.tracks[i].cue == LooperState::Recording {
             self.clear_track(i);
         } else {
             self.count = 0;
@@ -1086,40 +1103,13 @@ impl Looper {
         }
     }
 
-    /// Longest of [`LENGTH_BARS`] a recording at `bpm` in the bars of the
-    /// settings can last (0: not even one bar fits the buffer)
-    pub fn longest_length(&self, bpm: f32) -> u8 {
-        longest_length(
-            self.sample_rate,
-            self.max_samples,
-            bpm,
-            self.settings.beats_per_bar,
-        )
-    }
-
     fn track(&self) -> &Track {
         &self.tracks[self.selected]
-    }
-
-    /// State of the selected track
-    pub fn state(&self) -> LooperState {
-        self.track().state
     }
 
     /// The track the keys act on, from 0
     pub fn selected(&self) -> usize {
         self.selected
-    }
-
-    /// Loop length of the selected track in seconds (while recording: the
-    /// length so far)
-    pub fn loop_length_seconds(&self) -> f32 {
-        self.track().shown_length() as f32 / self.sample_rate
-    }
-
-    /// Where the selected track plays, 0 when stopped
-    pub fn position_seconds(&self) -> f32 {
-        self.track().position() as f32 / self.sample_rate
     }
 
     /// Bar (from 1; 0 during the count-in) and beat (from 1) at the playhead
@@ -1151,9 +1141,13 @@ impl Looper {
 
     /// Bars in the selected loop when it is made of whole bars, else 0
     pub fn loop_bars(&self) -> usize {
-        let length = self.track().length;
-        if length > 0 && length.is_multiple_of(self.bar_length) {
-            length / self.bar_length
+        self.bars_in(self.track())
+    }
+
+    /// Bars in the loop of `track` when it is made of whole bars, else 0
+    fn bars_in(&self, track: &Track) -> usize {
+        if track.length > 0 && track.length.is_multiple_of(self.bar_length) {
+            track.length / self.bar_length
         } else {
             0
         }
@@ -1175,21 +1169,6 @@ impl Looper {
         }
     }
 
-    /// Number of overdubs on top of the selected track's recording
-    #[cfg(test)]
-    pub fn overdub_count(&self) -> usize {
-        self.track().layers.len().saturating_sub(1)
-    }
-
-    pub fn layer_count(&self) -> usize {
-        self.track().layers.len()
-    }
-
-    /// Level of the selected track
-    pub fn level(&self) -> f32 {
-        self.track().level
-    }
-
     fn track_status(&self, track: &Track) -> TrackStatus {
         TrackStatus {
             state: track.state,
@@ -1198,6 +1177,7 @@ impl Looper {
             length: track.shown_length() as f32 / self.sample_rate,
             position: track.position() as f32 / self.sample_rate,
             layers: track.layers.len(),
+            bars: self.bars_in(track),
         }
     }
 
@@ -1205,10 +1185,6 @@ impl Looper {
     pub fn status(&self) -> LooperStatus {
         let track = self.track();
         LooperStatus {
-            state: track.state,
-            length: self.loop_length_seconds(),
-            position: self.position_seconds(),
-            layers: self.layer_count(),
             beat: self.beat(),
             beats_per_bar: self.beats_per_bar(),
             bars: self.loop_bars(),
@@ -1226,15 +1202,6 @@ impl Looper {
             selected: self.selected,
             tracks: std::array::from_fn(|i| self.track_status(&self.tracks[i])),
         }
-    }
-
-    /// Overview of the selected loop: [`WAVE_POINTS`] peaks from its start
-    /// to its end (while recording: of the recording so far). Empty without
-    /// a loop.
-    pub fn waveform(&self) -> Vec<f32> {
-        let mut wave = [0.0; WAVE_POINTS];
-        let len = self.fill_waveform(self.selected, &mut wave);
-        wave[..len].to_vec()
     }
 
     /// Write the overview of track `i` into `wave`; returns its length (0

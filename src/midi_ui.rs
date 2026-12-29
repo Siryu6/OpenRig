@@ -328,6 +328,7 @@ fn on_message(app: &App, state: &AppState, message: MidiMessage) {
                     looper.select_next(step == pedalboard::midi::Step::Next)
                 }
                 LooperAction::Mute(on) => looper.set_muted(looper.selected(), on),
+                // A setting, not a key: matched above
                 LooperAction::FirstNote(_) => {}
             })
         }

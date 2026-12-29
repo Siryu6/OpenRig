@@ -14,7 +14,6 @@ use slint::{ComponentHandle, Model, VecModel};
 use pedalboard::audio::loop_files::{self, SavedLoop};
 use pedalboard::audio::looper::{Looper, LooperState as Engine, SnapshotError, TRACKS};
 use pedalboard::state::AppState;
-use pedalboard::sync::MutexExt;
 
 use crate::{model, show_status, App, LooperLane, LooperState, SavedLoopInfo};
 
@@ -23,11 +22,8 @@ const MIN_WAVE_SCALE: f32 = 0.02;
 
 thread_local! {
     /// Version of the waveforms shown, the tracks' rows and their points
-    /// (updated in place, so only what changed is drawn again)
     static WAVE_SHOWN: Cell<u64> = const { Cell::new(u64::MAX) };
     static LANES: RefCell<Option<Lanes>> = const { RefCell::new(None) };
-    /// Track selected and its level when the level was last shown
-    static LEVEL_OF: Cell<(usize, f32)> = const { Cell::new((usize::MAX, 0.0)) };
 }
 
 struct Lanes {
@@ -37,18 +33,7 @@ struct Lanes {
 
 pub fn setup(app: &App, state: &Arc<AppState>) {
     transport(app, state);
-    macro_rules! on {
-        ($setter:ident, |$app:ident, $state:ident $(, $arg:ident)*| $body:expr) => {{
-            let (weak, st) = (app.as_weak(), state.clone());
-            app.$setter(move |$($arg),*| {
-                if let Some($app) = weak.upgrade() {
-                    let $state: &Arc<AppState> = &st;
-                    $body;
-                }
-            });
-        }};
-    }
-    on!(on_looper_multiply, |app, state| {
+    on!(app, state, on_looper_multiply, |app, state| {
         if !state.looper_control(|l| l.multiply(2)) {
             let most = state
                 .looper_monitor
@@ -60,24 +45,25 @@ pub fn setup(app: &App, state: &Arc<AppState>) {
             );
         }
     });
-    on!(on_looper_half_speed_changed, |_app, state, on| {
-        state.looper_control(|l| l.set_half_speed(on))
-    });
-    on!(on_looper_loops_opened, |app, state| {
+    on!(
+        app,
+        state,
+        on_looper_half_speed_changed,
+        |_app, state, on| {
+            state.looper_control(|l| l.set_half_speed(on));
+        }
+    );
+    on!(app, state, on_looper_loops_opened, |app, state| {
         app.set_looper_default_name(loop_files::default_name(chrono::Local::now()).into());
         refresh_loops(&app, state, |_| None);
     });
-    on!(on_looper_save, |app, state, name| save(
-        &app,
-        state,
-        name.to_string()
-    ));
-    on!(on_looper_load, |app, state, id| load(
-        &app,
-        state,
-        id.to_string()
-    ));
-    on!(on_looper_delete, |app, state, id| {
+    on!(app, state, on_looper_save, |app, state, name| {
+        save(&app, state, name.to_string());
+    });
+    on!(app, state, on_looper_load, |app, state, id| {
+        load(&app, state, id.to_string());
+    });
+    on!(app, state, on_looper_delete, |app, state, id| {
         let id = id.to_string();
         refresh_loops(&app, state, move |dir| {
             loop_files::delete(dir, &id).err().map(|e| format!("{e:#}"))
@@ -222,10 +208,17 @@ pub fn poll(app: &App, state: &AppState) {
         return;
     };
     let longest = status.longest_length(state.tempo());
-    app.set_looper_state(ui_state(status.state));
-    app.set_looper_length(status.length);
-    app.set_looper_position(status.position);
-    app.set_looper_layers(status.layers as i32);
+    let selected = status
+        .tracks
+        .get(status.selected)
+        .copied()
+        .unwrap_or_default();
+    app.set_looper_state(ui_state(selected.state));
+    app.set_looper_length(selected.length);
+    app.set_looper_position(selected.position);
+    app.set_looper_layers(selected.layers as i32);
+    // The level slider: of the selected track (the slider sets it there)
+    app.set_looper_level(selected.level);
     let (bar, beat) = status.beat.unwrap_or((0, 0));
     app.set_looper_bar(bar as i32);
     app.set_looper_beat(beat as i32);
@@ -238,15 +231,6 @@ pub fn poll(app: &App, state: &AppState) {
     app.set_looper_can_double(status.can_double);
     app.set_looper_can_redo(status.can_redo);
     app.set_looper_selected(status.selected as i32);
-    // The level slider: of the selected track, read when another is
-    // selected or its level changes (a load, the slider itself)
-    if let Some(track) = status.tracks.get(status.selected) {
-        let shown = (status.selected, track.level);
-        if LEVEL_OF.get() != shown {
-            LEVEL_OF.set(shown);
-            app.set_looper_level(track.level);
-        }
-    }
     LANES.with(|lanes| {
         let mut lanes = lanes.borrow_mut();
         let lanes = lanes.get_or_insert_with(|| {
@@ -273,6 +257,7 @@ pub fn poll(app: &App, state: &AppState) {
             row.level = track.level;
             row.length = track.length;
             row.position = track.position;
+            row.bars = track.bars as i32;
             if row != shown {
                 lanes.rows.set_row_data(i, row);
             }
@@ -315,14 +300,11 @@ fn scaled(mut waves: [Vec<f32>; TRACKS]) -> [Vec<f32>; TRACKS] {
     waves
 }
 
+/// Replaced whole when it changed: Slint does not draw again a point
+/// changed in place (`set_row_data`) in a model held by a row of another
+/// model
 fn show_wave(points: &VecModel<f32>, wave: &[f32]) {
-    if points.row_count() == wave.len() {
-        for (i, &value) in wave.iter().enumerate() {
-            if points.row_data(i) != Some(value) {
-                points.set_row_data(i, value);
-            }
-        }
-    } else {
+    if points.iter().ne(wave.iter().copied()) {
         points.set_vec(wave.to_vec());
     }
 }
@@ -330,7 +312,6 @@ fn show_wave(points: &VecModel<f32>, wave: &[f32]) {
 /// The transport keys, the level and the count-in, quantization, click
 /// and length settings
 fn transport(app: &App, state: &Arc<AppState>) {
-    app.set_looper_level(state.looper.locked().level());
     show_looper_settings(app, state);
     // (controls run at the current tempo: a recording takes it for its bars)
     let with_looper = |f: fn(&mut pedalboard::audio::Looper)| {
@@ -344,21 +325,19 @@ fn transport(app: &App, state: &Arc<AppState>) {
     app.on_looper_undo(with_looper(|l| l.undo()));
     app.on_looper_redo(with_looper(|l| l.redo()));
     app.on_looper_clear(with_looper(|l| l.clear()));
-    let looper = state.looper.clone();
-    app.on_looper_select_next(move |forward| Looper::control(&looper, |l| l.select_next(forward)));
-    let looper = state.looper.clone();
-    app.on_looper_select(move |track| {
-        Looper::control(&looper, |l| l.select(usize::try_from(track).unwrap_or(0)))
+    on!(app, state, on_looper_select_next, |_app, state, forward| {
+        state.looper_control(|l| l.select_next(forward));
     });
-    let looper = state.looper.clone();
-    app.on_looper_mute(move |track, muted| {
+    on!(app, state, on_looper_select, |_app, state, track| {
+        state.looper_control(|l| l.select(usize::try_from(track).unwrap_or(0)));
+    });
+    on!(app, state, on_looper_mute, |_app, state, track, muted| {
         if let Ok(track) = usize::try_from(track) {
-            Looper::control(&looper, |l| l.set_muted(track, muted));
+            state.looper_control(|l| l.set_muted(track, muted));
         }
     });
-    let looper = state.looper.clone();
-    app.on_looper_level_changed(move |level| {
-        pedalboard::audio::Looper::control(&looper, |l| l.set_level(level))
+    on!(app, state, on_looper_level_changed, |_app, state, level| {
+        state.looper_control(|l| l.set_level(level));
     });
     on!(
         app,

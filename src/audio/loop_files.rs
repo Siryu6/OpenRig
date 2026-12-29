@@ -49,7 +49,8 @@ struct Meta {
     base: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
     base_bars: usize,
-    /// The tracks: with two or more, each in its own file
+    /// The tracks (none in older saves: one on track 1 at full level);
+    /// with two or more, each in its own file
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tracks: Vec<TrackMeta>,
 }
@@ -205,25 +206,15 @@ pub fn save(
         bars,
         base: audio.base,
         base_bars: if audio.base > 0 { audio.bars } else { 0 },
-        // Unless one loop on track 1 at full level, unmuted (as older saves)
-        tracks: if several
-            || audio
-                .tracks
-                .first()
-                .is_some_and(|t| t.track > 0 || t.level != 1.0 || t.muted)
-        {
-            audio
-                .tracks
-                .iter()
-                .map(|t| TrackMeta {
-                    track: t.track + 1,
-                    level: t.level,
-                    muted: t.muted,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        },
+        tracks: audio
+            .tracks
+            .iter()
+            .map(|t| TrackMeta {
+                track: t.track + 1,
+                level: t.level,
+                muted: t.muted,
+            })
+            .collect(),
     };
     if several {
         let tracks = tracks_dir(dir, &id);

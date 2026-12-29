@@ -6,7 +6,7 @@ macro_rules! on {
         let state = $state.clone();
         $app.$setter(move |$($arg),*| {
             let Some($a) = weak.upgrade() else { return };
-            let $s: &AppState = &state;
+            let $s: &Arc<AppState> = &state;
             $body
         });
     }};
