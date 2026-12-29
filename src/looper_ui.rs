@@ -257,6 +257,7 @@ pub fn poll(app: &App, state: &AppState) {
             row.level = track.level;
             row.length = track.length;
             row.position = track.position;
+            row.bars = track.bars as i32;
             if row != shown {
                 lanes.rows.set_row_data(i, row);
             }

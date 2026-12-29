@@ -178,7 +178,10 @@ fn encode(s: &LooperStatus) -> [u64; WORDS] {
         .zip(words[HEAD_WORDS..].as_chunks_mut::<TRACK_WORDS>().0)
     {
         *slot = [
-            state_code(t.state) | u64::from(t.muted) << 8 | (t.layers as u64) << 16,
+            state_code(t.state)
+                | u64::from(t.muted) << 8
+                | (t.layers as u64 & 0xffff) << 16
+                | (t.bars as u64) << 32,
             u64::from(t.level.to_bits()),
             u64::from(t.length.to_bits()),
             u64::from(t.position.to_bits()),
@@ -195,7 +198,8 @@ fn decode(w: &[u64; WORDS]) -> LooperStatus {
         TrackStatus {
             state: state_of(w[at] & 0xff),
             muted: w[at] >> 8 & 1 == 1,
-            layers: (w[at] >> 16) as usize,
+            layers: (w[at] >> 16 & 0xffff) as usize,
+            bars: (w[at] >> 32) as usize,
             level: f32_at(at + 1),
             length: f32_at(at + 2),
             position: f32_at(at + 3),
@@ -245,6 +249,7 @@ mod tests {
                 length: 4.0,
                 position: 0.25,
                 layers: i + 1,
+                bars: 2 * i,
             }),
         }
     }

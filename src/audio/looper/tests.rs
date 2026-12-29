@@ -458,6 +458,8 @@ fn a_fixed_length_too_long_for_the_buffer_is_shortened() {
     assert_eq!(looper.state(), LooperState::Playing);
     assert_eq!(looper.loop_length_seconds(), 16.0);
     assert_eq!(looper.loop_bars(), 4);
+    // The lane draws them too
+    assert_eq!(looper.status().tracks[0].bars, 4);
 
     // Not even one bar fits: a free recording, up to the full buffer
     let mut looper = Looper::new(1000.0);

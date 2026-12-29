@@ -444,6 +444,8 @@ pub struct TrackStatus {
     pub length: f32,
     pub position: f32,
     pub layers: usize,
+    /// Bars in the loop, 0 when not whole bars
+    pub bars: usize,
 }
 
 impl Default for TrackStatus {
@@ -455,6 +457,7 @@ impl Default for TrackStatus {
             length: 0.0,
             position: 0.0,
             layers: 0,
+            bars: 0,
         }
     }
 }
@@ -1138,9 +1141,13 @@ impl Looper {
 
     /// Bars in the selected loop when it is made of whole bars, else 0
     pub fn loop_bars(&self) -> usize {
-        let length = self.track().length;
-        if length > 0 && length.is_multiple_of(self.bar_length) {
-            length / self.bar_length
+        self.bars_in(self.track())
+    }
+
+    /// Bars in the loop of `track` when it is made of whole bars, else 0
+    fn bars_in(&self, track: &Track) -> usize {
+        if track.length > 0 && track.length.is_multiple_of(self.bar_length) {
+            track.length / self.bar_length
         } else {
             0
         }
@@ -1170,6 +1177,7 @@ impl Looper {
             length: track.shown_length() as f32 / self.sample_rate,
             position: track.position() as f32 / self.sample_rate,
             layers: track.layers.len(),
+            bars: self.bars_in(track),
         }
     }
 

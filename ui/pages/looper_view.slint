@@ -110,11 +110,12 @@ export global LoopLength {
 }
 
 // Waveform of the loop (peaks 0..1 from its start to its end, mirrored
-// around the middle) in a plot frame, and the playhead. The
+// around the middle) in a plot frame, its bar lines and the playhead. The
 // peaks only change when the loop does: as it plays, only the playhead
 // line moves.
 component LoopWave inherits Plot {
     in property <[float]> wave;
+    in property <int> bars: 0;          // bar lines (0: not whole bars)
     in property <float> progress: 0;    // playhead, 0..1
     in property <bool> playhead: false;
     in property <color> tone;
@@ -128,6 +129,11 @@ component LoopWave inherits Plot {
         height: max(1px, peak * (root.height - 4px));
         y: (root.height - self.height) / 2;
         background: root.tone.with-alpha(0.55);
+    }
+    for b in max(0, root.bars - 1): Rectangle {
+        x: root.width * (b + 1) / root.bars;
+        width: 1px;
+        background: Theme.text-secondary.with-alpha(0.7);
     }
     if root.playhead: Rectangle {
         x: max(0, min(root.width - 2px, root.width * root.progress - 1px));
@@ -206,6 +212,7 @@ component Lane inherits Rectangle {
         LoopWave {
             horizontal-stretch: 1;
             wave: root.lane.wave;
+            bars: root.lane.bars;
             progress: root.lane.length > 0 ? max(0, min(1, root.lane.position / root.lane.length)) : 0;
             playhead: root.lane.state == LooperState.Playing || root.lane.state == LooperState.Overdubbing;
             tone: root.lane.muted || root.lane.state == LooperState.Stopped ? Theme.text-muted : root.tone;
@@ -394,9 +401,10 @@ export component LooperView inherits Rectangle {
                     }
                 }
 
+                // As tall as the display has room for, in reason
                 for lane[i] in root.lanes: Lane {
-                    vertical-stretch: 1;
                     min-height: 26px;
+                    preferred-height: 52px;
                     max-height: 64px;
                     number: i + 1;
                     lane: lane;
