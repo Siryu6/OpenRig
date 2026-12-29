@@ -27,6 +27,8 @@ thread_local! {
     static ASPECT: Cell<f32> = const { Cell::new(3.0) };
     /// Its width and height, logical pixels
     static SIZE: Cell<(f32, f32)> = const { Cell::new((0.0, 0.0)) };
+    /// A handle is setting its controls (see `turn`): no redraw for each
+    static TURNING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Width over height of the wide plot
@@ -51,6 +53,8 @@ pub(crate) struct Controls {
     /// like the plugin's control inputs
     rows: HashMap<String, usize>,
     values: HashMap<usize, f32>,
+    /// `set` puts controls back to their default, whatever the value asked
+    to_default: bool,
 }
 
 impl Controls {
@@ -76,6 +80,7 @@ impl Controls {
             view,
             rows,
             values,
+            to_default: false,
         })
     }
 
@@ -118,19 +123,24 @@ impl Controls {
             .map_or((0.0, 0.0), |(_, p)| (p.min, p.max))
     }
 
-    /// Turn a control to `value`, within its range, as its knob would
+    /// Turn a control to `value` (or back to its default, see
+    /// `to_default`), within its range, as its knob would
     pub fn set(&self, app: &App, symbol: Option<&str>, value: f32) {
         let Some((row, port)) = symbol.and_then(|s| self.port(s)) else {
             return;
         };
-        let (low, high) = (port.min.min(port.max), port.max.max(port.min));
-        // A range from the plugin's metadata: clamp panics on NaN bounds
-        if low.is_nan() || high.is_nan() {
-            return;
+        let value = if self.to_default { port.default } else { value };
+        if let Some(value) = within(port, value) {
+            app.invoke_set_parameter(app.get_selected_instance_id(), row as i32, value);
         }
-        let value = value.clamp(low, high);
-        app.invoke_set_parameter(app.get_selected_instance_id(), row as i32, value);
     }
+}
+
+/// `value` within the range of a control (None: the range cannot be read)
+fn within(port: &PortInfo, value: f32) -> Option<f32> {
+    let (low, high) = (port.min.min(port.max), port.max.max(port.min));
+    // A range from the plugin's metadata: clamp panics on NaN bounds
+    (!low.is_nan() && !high.is_nan()).then(|| value.clamp(low, high))
 }
 
 /// Answer the views' plots and handles
@@ -154,12 +164,15 @@ pub(crate) fn setup(app: &App, state: &Arc<AppState>) {
     answer!(on_double_tapped, |app, state, handle| double_tapped(
         &app, state, &handle
     ));
-    events.on_released(released);
+    answer!(on_released, |app, state| released(&app, state));
 }
 
 /// Show the view of the selected block, and hide the others: a plugin has
 /// one view at most (see `view_infer::infer`)
 pub(crate) fn refresh(app: &App, state: &AppState) {
+    if TURNING.get() {
+        return;
+    }
     let controls = Controls::of_selection(app, state);
     let view = controls
         .as_ref()
@@ -190,36 +203,52 @@ pub(crate) fn resized(app: &App, state: &AppState, width: f32, height: f32) {
 
 /// A handle was dragged to (`x`, `y`): passed to the view shown
 pub(crate) fn drag(app: &App, state: &AppState, handle: &str, x: f32, y: f32) {
-    let Some(controls) = Controls::of_selection(app, state) else {
-        return;
-    };
+    if let Some(controls) = Controls::of_selection(app, state) {
+        turn(app, state, &controls, handle, x, y);
+        refresh(app, state);
+    }
+}
+
+/// Set the controls `handle` stands for, from its place (`x`, `y`). The
+/// caller draws the view again, once: Slint loses a row changed twice in the
+/// same event (see `in_place`).
+fn turn(app: &App, state: &AppState, controls: &Controls, handle: &str, x: f32, y: f32) {
+    TURNING.set(true);
     match controls.view.as_deref() {
         Some(PluginView::Eq(display)) => {
             if let Some(band) = band(handle) {
-                eq_ui::drag(app, &controls, display, band, x, y);
+                eq_ui::drag(app, controls, display, band, x, y);
             }
         }
-        Some(PluginView::Dynamics(d)) => dynamics_ui::drag(app, &controls, d, handle, x, y),
-        Some(PluginView::Scope(scope)) => {
-            scope_ui::drag(app, state, &controls, scope, handle, x, y)
-        }
+        Some(PluginView::Dynamics(d)) => dynamics_ui::drag(app, controls, d, handle, x, y),
+        Some(PluginView::Scope(scope)) => scope_ui::drag(app, state, controls, scope, handle, x, y),
         Some(PluginView::StepGrid(_)) | None => {}
     }
+    TURNING.set(false);
 }
 
-/// The handle dragged was let go
-pub(crate) fn released() {
+/// The handle dragged was let go: the view is drawn again, for the time
+/// across that the drag held still
+pub(crate) fn released(app: &App, state: &AppState) {
     scope_ui::released();
+    refresh(app, state);
 }
 
-/// A handle was double-tapped
+/// A handle was double-tapped: an EQ band with a switch goes on or off, any
+/// other handle puts the controls it drags back to their defaults
 pub(crate) fn double_tapped(app: &App, state: &AppState, handle: &str) {
-    let Some(controls) = Controls::of_selection(app, state) else {
+    let Some(mut controls) = Controls::of_selection(app, state) else {
         return;
     };
     if let (Some(PluginView::Eq(display)), Some(band)) = (controls.view.as_deref(), band(handle)) {
-        eq_ui::toggle(app, &controls, display, band);
+        if eq_ui::toggle(app, &controls, display, band) {
+            return;
+        }
     }
+    // The drag says which controls, the place does not matter
+    controls.to_default = true;
+    turn(app, state, &controls, handle, 0.5, 0.5);
+    released(app, state);
 }
 
 /// `rows` in the model `current`, changed in place when it has as many: a
@@ -313,6 +342,20 @@ mod tests {
             "M 0.0 10.0 L 0.0 1.0 L 2.0 3.0 L 2.0 10.0 Z"
         );
         assert_eq!(area([], 10.0), "");
+    }
+
+    #[test]
+    fn a_control_stays_within_its_range() {
+        let port = |min, max| PortInfo {
+            min,
+            max,
+            ..Default::default()
+        };
+        assert_eq!(within(&port(-24.0, 24.0), 3.0), Some(3.0));
+        assert_eq!(within(&port(-24.0, 24.0), 90.0), Some(24.0));
+        // Bounds the wrong way round, or missing
+        assert_eq!(within(&port(24.0, -24.0), -90.0), Some(-24.0));
+        assert_eq!(within(&port(f32::NAN, f32::NAN), 0.5), None);
     }
 
     #[test]

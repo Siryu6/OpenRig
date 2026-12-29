@@ -652,6 +652,7 @@ export component LooperView inherits Rectangle {
             level-slider := Slider {
                 horizontal-stretch: 1;
                 value: root.level;
+                default-value: 1.0;
                 focused: root.focused == 20;
                 adjusting: root.adjusting;
                 changed(v) => {

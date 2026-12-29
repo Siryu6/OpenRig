@@ -559,6 +559,7 @@ export component App inherits Window {
     callback save-preset(string);   // as a new preset
     callback update-preset();       // over the current one
     callback delete-preset(string);
+    callback new-chain();           // empty chain, saved nowhere
     callback create-scene(string);
     callback load-scene(string);
     callback delete-scene(string);
@@ -1845,6 +1846,7 @@ export component App inherits Window {
                 current-preset-name: root.current-preset-name;
                 current-preset-id: root.current-preset-id;
                 modified: root.preset-modified;
+                can-clear: root.current-preset-id != "" || root.positioned-nodes.length > 0;
                 show-save-dialog <=> root.presets-save-dialog;
 
                 show-setlists(mode) => {
@@ -1863,6 +1865,10 @@ export component App inherits Window {
                 }
                 delete-preset(id) => {
                     root.delete-preset(id);
+                }
+                new-chain => {
+                    root.new-chain();
+                    root.current-view = View.rack;
                 }
                 close => {
                     root.current-view = View.rack;

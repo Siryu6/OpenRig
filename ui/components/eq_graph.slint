@@ -3,7 +3,8 @@ import { EqView, PlotHandle, Spectrum } from "../types.slint";
 import { FreqAxis, FreqGrid, Handle, InOut, Plot, PlotPath } from "plot.slint";
 
 // EQ curve of a block, with a point per band: drag a point to move its
-// frequency and gain, double-tap it to switch the band on or off
+// frequency and gain; what a double tap does is up to the EQ (a block's:
+// plugin_view::double_tapped, an output's: its band on or off)
 export component EqGraph inherits Rectangle {
     in property <EqView> eq;
     // Apart from `eq`: its rows are updated in place, so a point keeps the

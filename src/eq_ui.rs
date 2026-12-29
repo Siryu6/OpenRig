@@ -148,13 +148,14 @@ pub(crate) fn drag(app: &App, controls: &Controls, display: &Display, n: usize, 
     controls.set(app, band.gain.as_deref(), PLOT.gain(y));
 }
 
-/// Switch band `n` on or off
-pub(crate) fn toggle(app: &App, controls: &Controls, display: &Display, n: usize) {
-    let Some(band) = display.bands.get(n) else {
-        return;
+/// Switch band `n` on or off; false when it has no switch
+pub(crate) fn toggle(app: &App, controls: &Controls, display: &Display, n: usize) -> bool {
+    let Some(band) = display.bands.get(n).filter(|b| b.switch.is_some()) else {
+        return false;
     };
     let on = band.state(&|s: &str| controls.value(s)).on;
     controls.set(app, band.switch.as_deref(), if on { 0.0 } else { 1.0 });
+    true
 }
 
 #[cfg(test)]

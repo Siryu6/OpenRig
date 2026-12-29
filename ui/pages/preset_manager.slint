@@ -13,12 +13,14 @@ export component PresetManager inherits Rectangle {
     in property <string> current-preset-name: "Default";
     in property <string> current-preset-id: ""; // empty: unsaved
     in property <bool> modified: true;          // saving would change it
+    in property <bool> can-clear: true;         // a preset is loaded or the chain has blocks
     in property <int> focused: -1;                // the encoder's preset
 
     callback preset-selected(string); // preset id
     callback save-preset(string);     // name, as a new preset
     callback update-preset();         // over the current preset
     callback delete-preset(string);   // preset id
+    callback new-chain();             // empty chain, saved nowhere
     callback close();
     callback show-setlists(int); // 0 = list, 1 = footswitch slots
 
@@ -93,6 +95,16 @@ export component PresetManager inherits Rectangle {
                 clicked => {
                     root.save-preset-name = root.current-preset-id != "" ? root.current-preset-name : "";
                     root.show-save-dialog = true;
+                }
+            }
+            // Start from nothing: unsaved edits come back with the toast's Undo
+            Button {
+                horizontal-stretch: 0;
+                icon: "close";
+                text: "Clear";
+                enabled: root.can-clear;
+                clicked => {
+                    root.new-chain();
                 }
             }
         }

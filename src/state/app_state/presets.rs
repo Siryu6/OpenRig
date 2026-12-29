@@ -256,6 +256,27 @@ impl AppState {
         Ok(())
     }
 
+    /// A new chain: empty, saved nowhere (the mono/stereo mode and the tempo
+    /// stay). What it replaces comes back with `undo_switch`, as after a
+    /// preset switch.
+    pub fn new_chain(&self) -> Result<()> {
+        // "" is no preset's id: the current preset is always the one left
+        let left = self.leaving_for("");
+        let (stereo_mode, bpm) = {
+            let chain = self.effect_chain.locked();
+            (chain.stereo_mode, chain.bpm)
+        };
+        self.preset_manager.locked().clear_current();
+        self.load_chain(EffectChainState {
+            stereo_mode,
+            bpm,
+            ..Default::default()
+        })?;
+        self.left_behind(left);
+        info!("New chain");
+        Ok(())
+    }
+
     /// What a switch to preset `to` leaves behind: the unsaved edits of
     /// the current preset, or a chain never saved. Nothing when `to` is the
     /// current preset: loading it again asks for it as saved.
@@ -303,9 +324,11 @@ impl AppState {
     }
 
     /// The switch that left `left` behind can still be undone: no preset
-    /// loaded since, and the one loaded not edited (its edits would go)
+    /// loaded since, and the one loaded not edited (its edits would go).
+    /// The same for a new chain, which has no preset: still as it was loaded.
     fn can_undo_switch(&self, left: &LeftEdits) -> bool {
-        left.loads == self.loads.load(Ordering::Relaxed) && !self.edit_status().preset_modified
+        let chain = self.chain();
+        left.loads == self.loads.load(Ordering::Relaxed) && chain.same_preset(&self.saved.locked())
     }
 
     /// Name of the preset whose unsaved edits the last preset switch
