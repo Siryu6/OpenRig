@@ -444,7 +444,7 @@ What OpenRig does, in more technical detail than the
   passwords, accounts or Wi-Fi. The remote control downloads and uploads
   backups too. See [BACKUP.md](BACKUP.md).
 - **Tuner** down to 38 Hz (7- and 8-string drop tunings, bass; the note shows within about 0.1 s of the pluck, even on a quiet input, and stays while the string rings out; analysis only while the tuner page is open; Mute, on by default and remembered with the reference pitch, silences the outputs only while the tuner is open, here or on the web remote) and
-  **looper** (record, overdub layers, undo and redo, up to 3 minutes) after the effects.
+  **looper** (four tracks, record, overdub layers, undo and redo, up to 3 minutes) after the effects.
   On the tempo of the preset (tap tempo on the page too, MIDI clock) and a
   bar of 2 to 12 beats (6/8, 9/8 and 12/8 click in eighth notes), the
   looper can count one bar in before a recording, or before an overdub
@@ -464,15 +464,19 @@ What OpenRig does, in more technical detail than the
   back once it fits again. A metronome click can run while recording, playing and
   overdubbing (the bars are then always quantized). The click has its own
   level, is heard on the main mix and never recorded. The page shows the
-  bar and beat large, and the loop's waveform with its bar lines and the
-  playhead. Overdubs keep the length; Loop ×2 doubles it (the loop plays
-  twice, later overdubs span both), up to 3 minutes. ½ Speed plays the loop an
-  octave down at half speed (MIDI CC66 too); overdubs go back to full
-  speed. Saved loops: the loop as it sounds (all layers mixed) is saved
-  under a name (the date and time by default) as a WAV file with its bar
-  grid in `loops/` of the data directory, and loaded back or deleted from
-  the Loops list; a WAV file copied there is listed too, as a free-length
-  loop. Loops last up to 3 minutes at 44.1 and 48 kHz; above, the buffer
+  selected track's state, bar and beat, and a row per track with its
+  waveform and playhead. Overdubs keep the length; Loop ×2 doubles it (the loop plays
+  twice, later overdubs span both), up to 3 minutes. ½ Speed plays every
+  track an octave down at half speed (MIDI CC66 too), once no track is
+  being recorded over the others; overdubs go back to full speed. Saved
+  loops: the loops as they sound are saved under a name (the date and time
+  by default) in `loops/` of the data directory: a WAV file of the loop
+  with its bar grid, its track, level and mute; with several tracks, the
+  WAV file is the tracks mixed (levels and mutes applied) and one WAV per
+  track sits beside it, so they load back on their tracks with their
+  levels and mutes; loaded back or deleted from the Loops
+  list. A WAV file copied there is listed too, as a free-length loop on
+  track 1. Loops last up to 3 minutes at 44.1 and 48 kHz; above, the buffer
   keeps its size (69 MB), so 90 s at 96 kHz. The first recording gets the
   whole buffer, allocated when the looper is first used (never on the audio
   thread), with one more kept ready for the next recording; each overdub
@@ -485,6 +489,22 @@ What OpenRig does, in more technical detail than the
   and any transport key while armed cancels (MIDI CC75 switches it). The
   count-in, quantize, click, length and first note settings are kept with
   the session.
+  **Tracks**: four, as on Boss RC-series loopers. Touch a track's row (or
+  the Track stepper, MIDI CC76) to select it: the transport keys, Undo,
+  Redo, Clear, Loop ×2 and the level slider act on it. The first loop
+  recorded sets the length; every other track lasts a whole number of
+  them and stays in time with it. A track recorded over the others starts
+  at once (on the next bar line when quantizing or with the count-in) and
+  its free end is rounded up to a whole number of loops (silence fills
+  the rest); a fixed length is counted in bars, then rounded up the same
+  way. Play on a stopped track cues it (CUED) until the start of the next
+  loop; Play pressed again on a playing track starts every other track,
+  Stop pressed on a stopped one stops them all (fading out in 10 ms).
+  One track writes at a time: recording or overdubbing another ends the
+  overdub running, which plays on. M mutes a track (MIDI CC77, the
+  selected one): it plays on, silent, after a 10 ms fade. Clear on an
+  empty track clears every track; with them all clear, the next loop sets
+  the length again.
 - **Metronome**, independent of the looper, on any page: the top bar key
   (or `m`, or MIDI CC70) starts it, its panel sets the tempo (− / +, TAP),
   the beats per bar (accent on the first) and the level. It follows the
@@ -503,7 +523,7 @@ What OpenRig does, in more technical detail than the
 - **MIDI** (feature `midi`, default): every USB / DIN MIDI input is heard,
   hot-plugged. Helix-compatible map: Program Change and CC0 banks for
   presets (or setlist slots), CC69 scenes, CC64 tap, CC68 tuner, CC70 metronome, CC49–56
-  footswitches, CC60–63, CC66, CC73 and CC75 looper, CC57–58 navigate the screen like
+  footswitches, CC60–63, CC66, CC73 and CC75–77 looper, CC57–58 navigate the screen like
   the encoder; MIDI clock sets the tempo; MIDI learn on any
   block parameter or on / off (expression pedals) with a heel / toe range,
   saved with the preset; an expression pedal set once in Settings → MIDI
@@ -527,7 +547,7 @@ What OpenRig does, in more technical detail than the
   load. Live: the switches (a press acts like the footswitch), then the
   tempo (press, then turn), tap and the mode. Looper: Record, Overdub,
   Play, Stop, Undo, Clear, Loop ×2, ½ Speed, Loops, the tempo, tap, the
-  bar, the length, count-in, quantize, the click, the click level and the level. Tuner: mute and the reference
+  bar, the length, count-in, quantize, the click, the click level, the track and its level. Tuner: mute and the reference
   pitch. Holding on a main page opens a page switcher (Rack, Presets,
   Live, Tuner, Looper, Settings, Click for the metronome panel: on /
   off, tempo, tap, beats per bar, level, and Save, which saves the edits

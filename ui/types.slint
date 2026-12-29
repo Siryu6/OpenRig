@@ -157,6 +157,17 @@ export enum LooperState {
     Recording,
     Playing,
     Overdubbing,
+    Cued,       // waiting for the loop's start (or bar) to start
+}
+
+// One of the looper's tracks
+export struct LooperLane {
+    state: LooperState,
+    muted: bool,
+    level: float,       // 0.0 .. 1.0
+    length: float,      // seconds
+    position: float,    // seconds
+    wave: [float],      // peaks 0..1 from its start to its end
 }
 
 // A loop saved by the looper

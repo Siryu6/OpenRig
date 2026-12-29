@@ -702,18 +702,21 @@ fn the_monitor_follows_the_looper() {
     // A recording's overview: at most every 40 ms (40 frames here)
     let mut l = looper.locked();
     run(&mut l, 0.5, 10);
-    let early = monitor.waveform().unwrap().0;
+    let early = monitor.waveforms().unwrap().0;
     run(&mut l, 0.5, 10);
-    assert_eq!(monitor.waveform().unwrap().0, early);
+    assert_eq!(monitor.waveforms().unwrap().0, early);
     run(&mut l, 0.5, 40);
-    assert_eq!(monitor.waveform().unwrap().0, l.status().wave_version);
+    assert_eq!(monitor.waveforms().unwrap().0, l.status().wave_version);
     run(&mut l, 0.25, 940);
     l.play();
     run(&mut l, 0.0, 10);
     // Every block: the same status as the looper's, and its overview
     assert_eq!(monitor.status(), Some(l.status()));
-    let (version, wave) = monitor.waveform().unwrap();
-    assert_eq!((version, wave), (l.status().wave_version, l.waveform()));
+    let (version, waves) = monitor.waveforms().unwrap();
+    assert_eq!(
+        (version, &waves[0]),
+        (l.status().wave_version, &l.waveform())
+    );
     // Settings and a new sample rate show at once
     let settings = LooperSettings {
         beats_per_bar: 3,
@@ -723,7 +726,7 @@ fn the_monitor_follows_the_looper() {
     assert_eq!(monitor.status().unwrap().next_beats_per_bar, 3);
     let at_2000 = l.with_sample_rate(2000.0);
     assert_eq!(monitor.status(), Some(at_2000.status()));
-    assert!(monitor.waveform().unwrap().1.is_empty());
+    assert!(monitor.waveforms().unwrap().1.iter().all(Vec::is_empty));
     assert!(Arc::ptr_eq(&monitor, &at_2000.monitor()));
 }
 
@@ -800,8 +803,7 @@ fn a_save_copies_one_state_of_the_loop() {
     // (that overdub, empty, undone)
     Looper::control(&looper, |l| l.undo());
     let both = 0.5 + 0.25 * OVERDUB_GAIN;
-    assert!(Looper::snapshot(&looper)
-        .unwrap()
+    assert!(Looper::snapshot(&looper).unwrap().tracks[0]
         .frames
         .iter()
         .all(|&s| (s - both).abs() < 1e-6));
@@ -818,8 +820,8 @@ fn a_save_copies_one_state_of_the_loop() {
         Err(SnapshotError::Changed)
     );
     let audio = Looper::snapshot(&looper).unwrap();
-    assert_eq!(audio.frames.len(), 2 * 10000);
-    assert!(audio.frames.iter().all(|&s| s == 0.5));
+    assert_eq!(audio.tracks[0].frames.len(), 2 * 10000);
+    assert!(audio.tracks[0].frames.iter().all(|&s| s == 0.5));
 }
 
 #[test]
@@ -836,24 +838,25 @@ fn a_saved_loop_loads_back_on_its_bars() {
     Looper::control(&looper, |l| l.play());
     feed(&mut looper.locked(), std::iter::repeat_n(0.0, 11));
     let audio = Looper::snapshot(&looper).unwrap();
-    assert_eq!(audio.frames.len(), 2 * 4000);
+    assert_eq!(audio.tracks[0].frames.len(), 2 * 4000);
     assert_eq!(audio.sample_rate, 1000);
     assert_eq!((audio.bpm, audio.beats_per_bar, audio.bars), (120.0, 4, 2));
     // Before the level
-    assert_eq!(audio.frames[2 * 100], 0.025);
+    assert_eq!(audio.tracks[0].frames[2 * 100], 0.025);
 
     let other = Mutex::new(Looper::new(1000.0));
     Looper::load(&other, &audio).unwrap();
     let mut l = other.locked();
     assert_eq!(l.state(), LooperState::Stopped);
     // Room kept for every layer: overdubs never reallocate in the callback
-    assert!(l.layers.capacity() >= l.max_layers);
+    assert!(l.tracks[0].layers.capacity() >= l.max_layers);
     assert_eq!(l.loop_bars(), 2);
     assert_eq!(l.beats_per_bar(), 4);
     assert_eq!(l.waveform().len(), WAVE_POINTS);
     l.play();
     let out = feed(&mut l, std::iter::repeat_n(0.0, 4000));
-    assert_eq!(out[100], 0.025);
+    // At the level it was saved with
+    assert_eq!(out[100], 0.0125);
     assert_eq!(l.beat(), Some((1, 1)));
     drop(l);
 
@@ -863,24 +866,15 @@ fn a_saved_loop_loads_back_on_its_bars() {
     let l = other.locked();
     assert_eq!(l.loop_bars(), 2);
     assert_eq!(l.loop_length_seconds(), 4.0);
-    assert!((l.mix(150).0 - 0.025).abs() < 1e-4);
+    assert!((l.tracks[0].mix(150).0 - 0.025).abs() < 1e-4);
     drop(l);
 
     // Free length (no bars)
-    let free = LoopAudio {
-        frames: vec![0.1; 2 * 1234],
-        sample_rate: 1000,
-        bpm: 90.0,
-        beats_per_bar: 3,
-        bars: 0,
-    };
+    let free = LoopAudio::single(vec![0.1; 2 * 1234], 1000, 90.0, 3, 0);
     Looper::load(&other, &free).unwrap();
-    assert_eq!(other.locked().loop_length, 1234 * 3 / 2);
+    assert_eq!(other.locked().tracks[0].length, 1234 * 3 / 2);
     assert_eq!(other.locked().loop_bars(), 0);
-    let empty = LoopAudio {
-        frames: vec![],
-        ..free
-    };
+    let empty = LoopAudio::single(vec![], 1000, 90.0, 3, 0);
     assert!(Looper::load(&other, &empty).is_err());
 }
 
@@ -889,26 +883,16 @@ fn a_loop_longer_than_the_buffer_is_refused() {
     // 1000 Hz, 30 s at most: 16 bars of 2 s are too long
     let looper = Mutex::new(Looper::new(1000.0));
     looper.locked().max_samples = 30_000;
-    let long = LoopAudio {
-        frames: vec![0.1; 2 * 32000],
-        sample_rate: 1000,
-        bpm: 120.0,
-        beats_per_bar: 4,
-        bars: 16,
-    };
+    let long = LoopAudio::single(vec![0.1; 2 * 32000], 1000, 120.0, 4, 16);
     let error = Looper::load(&looper, &long).unwrap_err();
     assert!(error.contains("32.0 s"), "{error}");
-    assert_eq!(looper.locked().loop_length, 0);
+    assert_eq!(looper.locked().tracks[0].length, 0);
 
     // A frame over (rounding): loaded on its bars
-    let exact = LoopAudio {
-        frames: vec![0.1; 2 * 30001],
-        bars: 15,
-        ..long
-    };
+    let exact = LoopAudio::single(vec![0.1; 2 * 30001], 1000, 120.0, 4, 15);
     Looper::load(&looper, &exact).unwrap();
     let l = looper.locked();
-    assert_eq!(l.loop_length, 30000);
+    assert_eq!(l.tracks[0].length, 30000);
     assert_eq!(l.loop_bars(), 15);
     assert_eq!(l.beats_per_bar(), 4);
 }
@@ -1027,8 +1011,9 @@ fn redo_survives_a_stop_and_a_multiply() {
     assert!(looper.multiply(2));
     looper.redo();
     looper.play();
-    // The overdub repeats over the doubled loop
-    assert!(run(&mut looper, 0.0, 200)
+    // The overdub repeats over the doubled loop (once faded in again: it
+    // was still fading out)
+    assert!(run(&mut looper, 0.0, 200)[20..]
         .iter()
         .all(|&s| (s - (0.5 + 0.375 * OVERDUB_GAIN)).abs() < 1e-6));
 }
@@ -1126,7 +1111,11 @@ fn loops_last_three_minutes_up_to_48_khz() {
 
 /// Frames in each layer's buffer
 fn buffers(looper: &Looper) -> Vec<usize> {
-    looper.layers.iter().map(|l| l.frames.len() / 2).collect()
+    looper.tracks[0]
+        .layers
+        .iter()
+        .map(|l| l.frames.len() / 2)
+        .collect()
 }
 
 #[test]
@@ -1192,13 +1181,247 @@ fn a_short_last_layer_grows_before_an_overdub_over_a_doubled_loop() {
 #[test]
 fn a_loaded_loop_takes_its_own_length() {
     let looper = Mutex::new(Looper::new(1000.0));
-    let audio = LoopAudio {
-        frames: vec![0.1; 2 * 500],
-        sample_rate: 1000,
-        bpm: 120.0,
-        beats_per_bar: 4,
-        bars: 0,
-    };
+    let audio = LoopAudio::single(vec![0.1; 2 * 500], 1000, 120.0, 4, 0);
     Looper::load(&looper, &audio).unwrap();
     assert_eq!(buffers(&looper.locked()), [500]);
+}
+
+/// Track 1: a loop of 100 frames at 0.5, playing; track 2 selected
+fn one_track_playing() -> Looper {
+    let mut looper = Looper::new(1000.0);
+    looper.record();
+    run(&mut looper, 0.5, 100);
+    looper.play();
+    looper.select(1);
+    looper
+}
+
+#[test]
+fn a_second_track_lasts_whole_loops_of_the_first() {
+    let mut looper = one_track_playing();
+    run(&mut looper, 0.0, 30);
+    looper.record();
+    assert_eq!(looper.state(), LooperState::Recording);
+    run(&mut looper, 0.25, 150);
+    looper.play();
+    // Started 30 frames into the first loop, 150 frames long: two loops
+    assert_eq!(looper.tracks[1].length, 200);
+    assert_eq!(looper.status().tracks[1].state, LooperState::Playing);
+    assert_eq!(looper.status().tracks[0].state, LooperState::Playing);
+    // Both heard, the second where it was played over the first
+    let out = run(&mut looper, 0.0, 200);
+    assert!(out.iter().all(|&s| s >= 0.5 - 1e-6));
+    assert!(out.iter().any(|&s| (s - 0.75).abs() < 1e-6));
+    // Recorded from frame 30 of the base: what was played there plays there
+    let mix = |at: usize| looper.tracks[1].mix(at).0;
+    assert_eq!((mix(29), mix(30), mix(179)), (0.0, 0.25, 0.25));
+    assert_eq!(mix(180), 0.0);
+}
+
+#[test]
+fn a_stopped_track_starts_with_the_next_loop() {
+    let mut looper = one_track_playing();
+    looper.record();
+    run(&mut looper, 0.25, 100);
+    looper.stop();
+    run(&mut looper, 0.0, 20); // faded out
+    assert_eq!(looper.status().tracks[1].state, LooperState::Stopped);
+    run(&mut looper, 0.0, 30);
+    looper.play();
+    assert_eq!(looper.state(), LooperState::Cued);
+    // Waits for the start of the first loop, then joins it in time
+    let out = run(&mut looper, 0.0, 50);
+    assert!(out.iter().all(|&s| (s - 0.5).abs() < 1e-6));
+    assert_eq!(looper.state(), LooperState::Cued);
+    let out = run(&mut looper, 0.0, 50);
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert!(out[20..].iter().all(|&s| (s - 0.75).abs() < 1e-6));
+}
+
+#[test]
+fn a_muted_track_plays_on_silent() {
+    let mut looper = one_track_playing();
+    looper.set_muted(0, true);
+    assert!(looper.muted(0));
+    let out = run(&mut looper, 0.0, 100);
+    // Faded out, not cut
+    assert!(out[0] > 0.4);
+    assert!(out[20..].iter().all(|&s| s == 0.0));
+    assert_eq!(looper.status().tracks[0].state, LooperState::Playing);
+    assert!(looper.status().tracks[0].muted);
+    looper.set_muted(0, false);
+    let out = run(&mut looper, 0.0, 100);
+    assert!(out[20..].iter().all(|&s| (s - 0.5).abs() < 1e-6));
+}
+
+#[test]
+fn play_and_stop_pressed_again_act_on_every_track() {
+    let mut looper = one_track_playing();
+    looper.record();
+    run(&mut looper, 0.25, 100);
+    looper.play();
+    looper.select(0);
+    looper.stop();
+    looper.select(1);
+    looper.stop();
+    run(&mut looper, 0.0, 20);
+    // Stop on a stopped track: all stop (nothing else runs here)
+    looper.stop();
+    assert!(looper
+        .status()
+        .tracks
+        .iter()
+        .all(|t| t.state == LooperState::Stopped));
+    looper.play();
+    assert_eq!(looper.state(), LooperState::Playing);
+    // Play on a playing track: the others start with it
+    looper.play();
+    assert_eq!(looper.status().tracks[0].state, LooperState::Cued);
+    run(&mut looper, 0.0, 100);
+    assert_eq!(looper.status().tracks[0].state, LooperState::Playing);
+}
+
+#[test]
+fn clear_on_an_empty_track_clears_them_all() {
+    let mut looper = one_track_playing();
+    looper.record();
+    run(&mut looper, 0.25, 100);
+    looper.play();
+    looper.clear();
+    assert_eq!(looper.tracks[1].length, 0);
+    assert_eq!(looper.tracks[0].length, 100);
+    looper.clear();
+    assert!(looper.tracks.iter().all(|t| t.length == 0));
+    // The next loop sets the length again
+    looper.record();
+    run(&mut looper, 0.5, 70);
+    looper.play();
+    assert_eq!(looper.tracks[1].length, 70);
+}
+
+#[test]
+fn one_track_writes_at_a_time() {
+    let mut looper = one_track_playing();
+    looper.select(0);
+    looper.overdub();
+    assert_eq!(looper.state(), LooperState::Overdubbing);
+    run(&mut looper, 0.25, 10);
+    // Recording another track ends the overdub, which plays on
+    looper.select(1);
+    looper.record();
+    assert_eq!(looper.status().tracks[0].state, LooperState::Playing);
+    assert_eq!(looper.state(), LooperState::Recording);
+}
+
+#[test]
+fn half_speed_waits_for_the_tracks_to_be_recorded() {
+    let mut looper = one_track_playing();
+    looper.record();
+    looper.set_half_speed(true);
+    assert!(!looper.half_speed());
+    run(&mut looper, 0.25, 100);
+    looper.play();
+    looper.set_half_speed(true);
+    assert!(looper.half_speed());
+}
+
+#[test]
+fn tracks_are_saved_and_loaded_on_their_slots() {
+    let looper = Mutex::new(one_track_playing());
+    Looper::control(&looper, |l| {
+        l.select(2);
+        l.set_level(0.5);
+        l.record();
+    });
+    run(&mut looper.locked(), 0.25, 200);
+    Looper::control(&looper, |l| {
+        l.play();
+        l.set_muted(0, true);
+    });
+    let audio = Looper::snapshot(&looper).unwrap();
+    assert_eq!(audio.tracks.len(), 2);
+    assert_eq!((audio.tracks[0].track, audio.tracks[1].track), (0, 2));
+    assert_eq!(audio.base, 100);
+    assert_eq!(audio.tracks[1].frames.len(), 2 * 200);
+    assert!((audio.tracks[0].muted, audio.tracks[1].level) == (true, 0.5));
+    // The mix as heard: the muted track left out, the level applied
+    let mix = audio.mixdown();
+    assert_eq!(mix.len(), 2 * 200);
+    assert_eq!(mix[0], 0.125);
+
+    let other = Mutex::new(Looper::new(1000.0));
+    Looper::load(&other, &audio).unwrap();
+    let l = other.locked();
+    assert_eq!(
+        l.tracks.iter().map(|t| t.length).collect::<Vec<_>>(),
+        [100, 0, 200, 0]
+    );
+    assert!(l.muted(0));
+    assert_eq!(l.status().tracks[2].level, 0.5);
+    assert_eq!(l.base, 100);
+}
+
+#[test]
+fn a_loop_started_during_a_count_in_starts_with_it() {
+    let mut looper = Looper::new(1000.0);
+    looper.set_tempo(120.0);
+    looper.record();
+    run(&mut looper, 0.5, 100);
+    looper.stop();
+    run(&mut looper, 0.0, 20);
+    looper.set_settings(LooperSettings {
+        count_in: true,
+        click_level: 0.0,
+        ..looper.settings()
+    });
+    looper.select(1);
+    looper.record();
+    assert_eq!(looper.state(), LooperState::CountIn);
+    looper.select(0);
+    looper.play();
+    // Waits for the count-in: the bar starts for both
+    let mut frames = 0;
+    while looper.status().tracks[1].state == LooperState::CountIn && frames < 3000 {
+        assert_eq!(looper.state(), LooperState::Cued);
+        run(&mut looper, 0.0, 1);
+        frames += 1;
+    }
+    assert!(frames >= 1000, "{frames}");
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.status().tracks[1].state, LooperState::Recording);
+    assert_eq!(looper.tracks[0].playhead, looper.grid);
+    assert_eq!(looper.tracks[1].playhead % 100, looper.grid);
+}
+
+#[test]
+fn clearing_the_first_loop_under_a_recording_keeps_its_length() {
+    let mut looper = one_track_playing();
+    looper.record();
+    run(&mut looper, 0.25, 50);
+    looper.select(0);
+    looper.clear();
+    assert_eq!(looper.base, 100);
+    looper.select(1);
+    run(&mut looper, 0.25, 250);
+    looper.play();
+    // Three loops of the length track 1 set
+    assert_eq!(looper.tracks[1].length, 300);
+}
+
+#[test]
+fn the_mixdown_stays_within_the_buffer() {
+    let track = |frames: usize| TrackAudio {
+        track: 0,
+        frames: vec![0.5; 2 * frames],
+        level: 1.0,
+        muted: false,
+    };
+    let mix = |lengths: &[usize]| LoopAudio {
+        tracks: lengths.iter().map(|&n| track(n)).collect(),
+        ..LoopAudio::single(Vec::new(), 1000, 120.0, 4, 0)
+    };
+    // 3 and 4 loops of 100: together after 1200 frames
+    assert_eq!(mix(&[300, 400]).mixdown().len(), 2 * 1200);
+    // Together only after more than 3 minutes: the longest
+    assert_eq!(mix(&[90_000, 120_000]).mixdown().len(), 2 * 120_000);
 }

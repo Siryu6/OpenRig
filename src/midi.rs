@@ -27,6 +27,8 @@
 //! | CC 72 | Preset: 0–63 previous, 64–127 next |
 //! | CC 73 | Looper: redo (64–127), after an undo (a CC Helix leaves free) |
 //! | CC 75 | Looper: first note, 0–63 off, 64–127 on: Record then waits for a note (CC 74 is left to MPE synths) |
+//! | CC 76 | Looper track: 0–3 track 1–4, 4 next, 5 previous (the keys above act on it) |
+//! | CC 77 | Looper: mute the selected track, 0–63 off, 64–127 on |
 //! | MIDI clock | Tempo (when enabled) |
 //! | MIDI Start | The bar starts again on its first beat (when the clock is followed) |
 //!
@@ -212,6 +214,11 @@ pub enum LooperAction {
     HalfSpeed(bool),
     /// First note on (true: Record arms the looper) or off
     FirstNote(bool),
+    /// Select track n (from 0)
+    Track(usize),
+    TrackStep(Step),
+    /// Mute the selected track (true) or not
+    Mute(bool),
 }
 
 /// What a message asks for
@@ -276,13 +283,15 @@ pub const CC_PRESET_STEP: u8 = 72;
 pub const CC_LOOPER_REDO: u8 = 73;
 /// CC 74 is the timbre of MPE synths: left to the plugins
 pub const CC_LOOPER_FIRST_NOTE: u8 = 75;
+pub const CC_LOOPER_TRACK: u8 = 76;
+pub const CC_LOOPER_MUTE: u8 = 77;
 
 /// CCs with a global meaning (or reserved for one, as on Helix): they
 /// cannot be learned by a block
 pub fn is_global(controller: u8) -> bool {
     matches!(
         controller,
-        CC_BANK_MSB | CC_BANK | 49..=73 | CC_LOOPER_FIRST_NOTE | 120..=127
+        CC_BANK_MSB | CC_BANK | 49..=73 | CC_LOOPER_FIRST_NOTE..=CC_LOOPER_MUTE | 120..=127
     )
 }
 
@@ -295,7 +304,7 @@ pub fn global_name(controller: u8) -> &'static str {
         CC_LOOPER_RECORD..=CC_LOOPER_UNDO
         | CC_LOOPER_REVERSE..=CC_LOOPER_BLOCK
         | CC_LOOPER_REDO
-        | CC_LOOPER_FIRST_NOTE => "the looper",
+        | CC_LOOPER_FIRST_NOTE..=CC_LOOPER_MUTE => "the looper",
         CC_TAP => "tap tempo",
         CC_TUNER => "the tuner",
         CC_SCENE => "scenes",
@@ -352,6 +361,13 @@ pub fn action(message: MidiMessage, settings: &MidiSettings) -> Option<MidiActio
             CC_LOOPER_SPEED => Some(MidiAction::Looper(LooperAction::HalfSpeed(high(value)))),
             CC_LOOPER_REDO if high(value) => Some(MidiAction::Looper(LooperAction::Redo)),
             CC_LOOPER_FIRST_NOTE => Some(MidiAction::Looper(LooperAction::FirstNote(high(value)))),
+            CC_LOOPER_TRACK => match value {
+                0..=3 => Some(MidiAction::Looper(LooperAction::Track(value as usize))),
+                4 => Some(MidiAction::Looper(LooperAction::TrackStep(Step::Next))),
+                5 => Some(MidiAction::Looper(LooperAction::TrackStep(Step::Previous))),
+                _ => None,
+            },
+            CC_LOOPER_MUTE => Some(MidiAction::Looper(LooperAction::Mute(high(value)))),
             CC_TAP if high(value) => Some(MidiAction::Tap),
             CC_TUNER => Some(MidiAction::Tuner),
             CC_METRONOME => Some(MidiAction::Metronome(high(value))),
@@ -619,6 +635,20 @@ mod tests {
             Some(MidiAction::Looper(LooperAction::FirstNote(false)))
         );
         assert_eq!(global_name(75), "the looper");
+        assert_eq!(
+            act(cc(76, 2)),
+            Some(MidiAction::Looper(LooperAction::Track(2)))
+        );
+        assert_eq!(
+            act(cc(76, 5)),
+            Some(MidiAction::Looper(LooperAction::TrackStep(Step::Previous)))
+        );
+        assert_eq!(act(cc(76, 6)), None);
+        assert_eq!(
+            act(cc(77, 127)),
+            Some(MidiAction::Looper(LooperAction::Mute(true)))
+        );
+        assert_eq!(global_name(77), "the looper");
         // CC 74 (MPE timbre) stays with the plugins
         assert!(!is_global(74));
         // Reserved global CCs do nothing; the others are for the blocks
@@ -669,7 +699,7 @@ mod tests {
         assert_eq!(expression_step(None, -1), None);
         assert_eq!(expression_step(Some(1), -1), None);
         assert_eq!(expression_step(Some(48), 1), Some(74));
-        assert_eq!(expression_step(Some(74), 1), Some(76));
+        assert_eq!(expression_step(Some(74), 1), Some(78));
         assert_eq!(expression_step(Some(74), -1), Some(48));
         assert_eq!(expression_step(Some(119), 1), Some(119));
         assert_eq!(expression_step(Some(64), 1), Some(1), "not a choice");
