@@ -42,7 +42,14 @@ pub fn setup(app: &App, state: &Arc<AppState>) {
     }
     on!(on_looper_multiply, |app, state| {
         if !state.looper_control(|l| l.multiply(2)) {
-            show_status(&app, "The loop cannot be doubled: 30 s at most".into());
+            let most = state
+                .looper_monitor
+                .status()
+                .map_or(pedalboard::audio::MAX_LOOP_SECONDS, |s| s.max_seconds());
+            show_status(
+                &app,
+                format!("The loop cannot be doubled: {} at most", duration(most)).into(),
+            );
         }
     });
     on!(on_looper_half_speed_changed, |_app, state, on| {
@@ -74,6 +81,16 @@ pub fn setup(app: &App, state: &Arc<AppState>) {
 fn signature(beats: u8) -> String {
     let unit = if matches!(beats, 6 | 9 | 12) { 8 } else { 4 };
     format!("{beats}/{unit}")
+}
+
+/// "3 min", "1 min 30 s", "45 s"
+fn duration(seconds: f32) -> String {
+    let seconds = seconds.max(0.0).round() as u32;
+    match (seconds / 60, seconds % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
 }
 
 /// "m:ss.t"
@@ -333,6 +350,9 @@ mod tests {
         assert_eq!(signature(6), "6/8");
         assert_eq!(time(0.0), "0:00.0");
         assert_eq!(time(75.36), "1:15.4");
+        assert_eq!(duration(180.0), "3 min");
+        assert_eq!(duration(90.0), "1 min 30 s");
+        assert_eq!(duration(30.0), "30 s");
     }
 
     #[test]

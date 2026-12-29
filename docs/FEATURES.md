@@ -439,7 +439,7 @@ What OpenRig does, in more technical detail than the
   passwords, accounts or Wi-Fi. The remote control downloads and uploads
   backups too. See [BACKUP.md](BACKUP.md).
 - **Tuner** down to 38 Hz (7- and 8-string drop tunings, bass; the note shows within about 0.1 s of the pluck, even on a quiet input, and stays while the string rings out; analysis only while the tuner page is open; Mute, on by default and remembered with the reference pitch, silences the outputs only while the tuner is open, here or on the web remote) and
-  **looper** (record, overdub layers, undo and redo, 30 s max) after the effects.
+  **looper** (record, overdub layers, undo and redo, up to 3 minutes) after the effects.
   On the tempo of the preset (tap tempo on the page too, MIDI clock) and a
   bar of 2 to 12 beats (6/8, 9/8 and 12/8 click in eighth notes), the
   looper can count one bar in before a recording, or before an overdub
@@ -453,7 +453,7 @@ What OpenRig does, in more technical detail than the
   the first recorded beat (after the count-in), and the loop plays at once;
   Stop or Overdub pressed before then choose what follows the end instead
   (stopped, or overdubbing), Record starts over. Lengths that do not fit
-  the 30 s at the tempo and bar cannot be picked; when a tempo or bar change
+  the 3 minutes at the tempo and bar cannot be picked; when a tempo or bar change
   makes the length set too long, the recording gets the longest length
   that fits (Free when not even one bar fits), and the length set comes
   back once it fits again. A metronome click can run while recording, playing and
@@ -461,13 +461,17 @@ What OpenRig does, in more technical detail than the
   level, is heard on the main mix and never recorded. The page shows the
   bar and beat large, and the loop's waveform with its bar lines and the
   playhead. Overdubs keep the length; Loop ×2 doubles it (the loop plays
-  twice, later overdubs span both), up to 30 s. ½ Speed plays the loop an
+  twice, later overdubs span both), up to 3 minutes. ½ Speed plays the loop an
   octave down at half speed (MIDI CC66 too); overdubs go back to full
   speed. Saved loops: the loop as it sounds (all layers mixed) is saved
   under a name (the date and time by default) as a WAV file with its bar
   grid in `loops/` of the data directory, and loaded back or deleted from
   the Loops list; a WAV file copied there is listed too, as a free-length
-  loop. Undo takes the last overdub off and Redo puts it back (MIDI CC63
+  loop. Loops last up to 3 minutes at 44.1 and 48 kHz; above, the buffer
+  keeps its size (69 MB), so 90 s at 96 kHz. The first recording gets the
+  whole buffer, allocated when the looper is first used (never on the audio
+  thread), with one more kept ready for the next recording; each overdub
+  gets the loop's length only. Undo takes the last overdub off and Redo puts it back (MIDI CC63
   and CC73), several steps either way, until a new overdub, recording,
   clear or load. **First note**: Record arms the looper (WAITING FOR A
   NOTE) and the recording starts on the first note played, when the input
