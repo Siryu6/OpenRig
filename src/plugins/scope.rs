@@ -335,7 +335,7 @@ pub fn note_beats(label: &str) -> Option<f32> {
     };
     let (a, b) = fraction.split_once('/')?;
     let (a, b): (f32, f32) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
-    (a > 0.0 && b > 0.0).then(|| 4.0 * a / b * factor)
+    (a > 0.0 && b > 0.0).then_some(4.0 * a / b * factor)
 }
 
 impl Cycle {
@@ -630,6 +630,61 @@ pub fn shift_name(semitones: i32) -> String {
     }
 }
 
+/// A drive's or amp's tone controls, low to high
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToneStack {
+    pub bands: Vec<ToneBand>,
+}
+
+/// One tone control: the part of the spectrum it works on, and its knob
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToneBand {
+    pub band: Tone,
+    pub level: Level,
+}
+
+/// What a tone control is named after
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Bass,
+    Mid,
+    Treble,
+    /// A single tone knob, darker to brighter
+    Tone,
+}
+
+impl Tone {
+    /// Where it is drawn across the spectrum, Hz: around where amps' tone
+    /// stacks work (a Fender's bass and a Marshall's mid hump, the treble's
+    /// bite), not a measure of this plugin
+    pub fn frequency(self) -> f32 {
+        match self {
+            Tone::Bass => 100.0,
+            Tone::Mid => 700.0,
+            Tone::Treble => 3000.0,
+            Tone::Tone => 1500.0,
+        }
+    }
+
+    /// Name of its handle, and its label on it
+    pub fn name(self) -> &'static str {
+        match self {
+            Tone::Bass => "bass",
+            Tone::Mid => "mid",
+            Tone::Treble => "treble",
+            Tone::Tone => "tone",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tone::Bass => "B",
+            Tone::Mid => "M",
+            Tone::Treble | Tone::Tone => "T",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -866,60 +921,5 @@ mod tests {
         assert_eq!(shift_name(-19), "octave and fifth down");
         assert_eq!(note_name(STANDARD_TUNING[0] - 2), "D");
         assert_eq!(note_name(-1), "B");
-    }
-}
-
-/// A drive's or amp's tone controls, low to high
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToneStack {
-    pub bands: Vec<ToneBand>,
-}
-
-/// One tone control: the part of the spectrum it works on, and its knob
-#[derive(Debug, Clone, PartialEq)]
-pub struct ToneBand {
-    pub band: Tone,
-    pub level: Level,
-}
-
-/// What a tone control is named after
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    Bass,
-    Mid,
-    Treble,
-    /// A single tone knob, darker to brighter
-    Tone,
-}
-
-impl Tone {
-    /// Where it is drawn across the spectrum, Hz: around where amps' tone
-    /// stacks work (a Fender's bass and a Marshall's mid hump, the treble's
-    /// bite), not a measure of this plugin
-    pub fn frequency(self) -> f32 {
-        match self {
-            Tone::Bass => 100.0,
-            Tone::Mid => 700.0,
-            Tone::Treble => 3000.0,
-            Tone::Tone => 1500.0,
-        }
-    }
-
-    /// Name of its handle, and its label on it
-    pub fn name(self) -> &'static str {
-        match self {
-            Tone::Bass => "bass",
-            Tone::Mid => "mid",
-            Tone::Treble => "treble",
-            Tone::Tone => "tone",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Tone::Bass => "B",
-            Tone::Mid => "M",
-            Tone::Treble | Tone::Tone => "T",
-        }
     }
 }
