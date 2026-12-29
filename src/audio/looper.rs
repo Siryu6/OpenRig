@@ -17,6 +17,12 @@
 //! length and repeats, so this is instant), played at half speed (an octave
 //! down, like the half speed of hardware loopers), and keeps a small peak
 //! overview of itself for the waveform display, updated as it plays.
+//!
+//! Undo takes the last overdub off and keeps it: Redo puts it back, until
+//! a new overdub, recording or clear. With First note set, Record arms the
+//! looper: the recording starts on the first note played (the input above
+//! [`FIRST_NOTE_LEVEL`]), with the few milliseconds before it kept so the
+//! attack is not cut.
 
 use std::sync::{Arc, Mutex};
 
@@ -41,6 +47,13 @@ const OVERDUB_GAIN: f32 = 0.8;
 /// A stop this close after a bar line ends the loop on that bar line instead
 /// of adding an almost empty bar: an eighth of a beat, at most this long
 const SNAP_MAX_SECONDS: f32 = 0.1;
+/// Peak level (about -34 dBFS) of the input that starts an armed recording:
+/// above the noise of a guitar chain, below the softest picked note
+pub const FIRST_NOTE_LEVEL: f32 = 0.02;
+/// Input kept before the first note, so its attack is recorded
+const PRE_ROLL_SECONDS: f32 = 0.01;
+/// Room for the pre-roll at the highest sample rates (10 ms at 192 kHz)
+const PRE_ROLL_MAX: usize = 2048;
 /// Points of the waveform overview of the loop
 pub const WAVE_POINTS: usize = 256;
 /// Points of the overview of the recording in progress, across the whole
@@ -56,6 +69,8 @@ pub const LENGTH_BARS: [u8; 4] = [1, 2, 4, 8];
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LooperState {
     Stopped,
+    /// Waiting for the first note to start recording (First note)
+    Armed,
     /// Clicking one bar before recording or overdubbing
     CountIn,
     Recording,
@@ -87,6 +102,9 @@ pub struct LooperSettings {
     /// recording is shortened to the longest one that fits, or Free when
     /// none does (see [`fitting_bars`]); the setting itself is kept.
     pub length_bars: u8,
+    /// Record arms the looper: the recording starts on the first note
+    /// played, with no count-in
+    pub first_note: bool,
 }
 
 impl Default for LooperSettings {
@@ -98,6 +116,7 @@ impl Default for LooperSettings {
             click: false,
             click_level: 0.5,
             length_bars: 0,
+            first_note: false,
         }
     }
 }
@@ -140,6 +159,8 @@ pub struct LooperStatus {
     /// Bars the recording ends at while `ending` (see [`Looper::ending_bars`])
     pub ending_bars: usize,
     pub half_speed: bool,
+    /// Undone overdubs that Redo can put back
+    pub can_redo: bool,
     /// The loop can be doubled (it fits the buffer twice)
     pub can_double: bool,
     /// Changes whenever the waveform overview does
@@ -225,6 +246,9 @@ pub struct Looper {
     max_layers: usize,
     /// Zeroed layer ready for the next recording or overdub
     spare: Option<Box<[f32]>>,
+    /// Overdubs undone, the last undone last, until Redo puts them back
+    /// or a new overdub, recording or clear drops them
+    undone: Vec<Layer>,
     /// Layers removed, to free outside the lock
     garbage: Vec<Layer>,
     state: LooperState,
@@ -241,6 +265,11 @@ pub struct Looper {
     /// Beat and bar of the loop, in samples, fixed when recording starts
     beat_length: usize,
     bar_length: usize,
+    /// Input while armed, the last `pre_roll` frames (ring, interleaved),
+    /// and frames written so far
+    pre_roll_frames: [f32; 2 * PRE_ROLL_MAX],
+    pre_roll: usize,
+    armed_frames: usize,
     /// Samples into the count-in, and the state that follows it
     count: usize,
     after_count: LooperState,
@@ -284,6 +313,7 @@ impl Looper {
             layers: Vec::with_capacity(max_layers),
             max_layers,
             spare: None,
+            undone: Vec::with_capacity(max_layers),
             garbage: Vec::with_capacity(max_layers),
             state: LooperState::Stopped,
             loop_length: 0,
@@ -295,6 +325,9 @@ impl Looper {
             bpm,
             beat_length,
             bar_length: beat_length * settings.beats_per_bar as usize,
+            pre_roll_frames: [0.0; 2 * PRE_ROLL_MAX],
+            pre_roll: ((sample_rate * PRE_ROLL_SECONDS) as usize).clamp(1, PRE_ROLL_MAX),
+            armed_frames: 0,
             count: 0,
             after_count: LooperState::Recording,
             click_beat: usize::MAX,
@@ -489,7 +522,7 @@ impl Looper {
             LooperState::Recording | LooperState::Playing | LooperState::Overdubbing => {
                 self.settings.click
             }
-            LooperState::Stopped => false,
+            LooperState::Stopped | LooperState::Armed => false,
         }
     }
 
@@ -523,14 +556,64 @@ impl Looper {
         }
     }
 
+    /// While armed: keep the input for the pre-roll, and start recording
+    /// when it reaches [`FIRST_NOTE_LEVEL`], with the pre-roll as the start
+    /// of the loop. On the audio thread: no allocation (the layer was
+    /// prepared by `record`).
+    fn wait_for_note(&mut self, l: f32, r: f32) {
+        if l.abs().max(r.abs()) < FIRST_NOTE_LEVEL {
+            let at = 2 * (self.armed_frames % self.pre_roll);
+            if let Some(frame) = self.pre_roll_frames.get_mut(at..at + 2) {
+                frame.copy_from_slice(&[l, r]);
+            }
+            self.armed_frames = self.armed_frames.saturating_add(1);
+            return;
+        }
+        // The pre-roll, oldest frame first
+        let kept = self.armed_frames.min(self.pre_roll);
+        let oldest = self.armed_frames - kept;
+        let mut peak = 0.0f32;
+        for i in 0..kept {
+            let from = 2 * ((oldest + i) % self.pre_roll);
+            let frame = match self.pre_roll_frames.get(from..from + 2) {
+                Some(&[left, right]) => [left, right],
+                _ => [0.0, 0.0],
+            };
+            peak = peak.max(frame[0].abs()).max(frame[1].abs());
+            if let Some(to) = self
+                .layers
+                .first_mut()
+                .and_then(|layer| layer.frames.get_mut(2 * i..2 * i + 2))
+            {
+                to.copy_from_slice(&frame);
+            }
+        }
+        if let Some(point) = self.record_wave.first_mut() {
+            *point = point.max(peak);
+        }
+        self.wave_version += 1;
+        self.playhead = kept;
+        self.click_beat = usize::MAX;
+        self.state = LooperState::Recording;
+    }
+
+    /// Any transport key while armed cancels: nothing was recorded
+    fn cancel_armed(&mut self) {
+        self.clear();
+    }
+
     /// Record the signal and mix the loop into it, in place (`left` and
     /// `right` have the same length). The click is added after recording, so
     /// it is heard but never recorded.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             self.on_frame();
+            if self.state == LooperState::Armed {
+                // The note that starts the recording is recorded below
+                self.wait_for_note(*l, *r);
+            }
             match self.state {
-                LooperState::Stopped => {}
+                LooperState::Stopped | LooperState::Armed => {}
                 LooperState::CountIn => self.count += 1,
                 LooperState::Recording => {
                     let at = 2 * self.playhead;
@@ -649,7 +732,7 @@ impl Looper {
     pub fn loop_length_seconds(&self) -> f32 {
         let length = match self.state {
             LooperState::Recording => self.playhead,
-            LooperState::CountIn => 0,
+            LooperState::CountIn | LooperState::Armed => 0,
             _ => self.loop_length,
         };
         length as f32 / self.sample_rate
@@ -732,9 +815,13 @@ impl Looper {
             ending: self.ending(),
             ending_bars: self.ending_bars(),
             half_speed: self.half_speed,
+            can_redo: self.can_redo(),
             can_double: self.loop_length > 0
                 && 2 * self.loop_length <= self.max_samples
-                && !matches!(self.state, LooperState::CountIn | LooperState::Recording),
+                && !matches!(
+                    self.state,
+                    LooperState::Armed | LooperState::CountIn | LooperState::Recording
+                ),
             wave_version: self.wave_version,
             sample_rate: self.sample_rate,
             max_samples: self.max_samples,

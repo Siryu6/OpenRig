@@ -116,11 +116,13 @@ fn encode(s: &LooperStatus) -> [u64; WORDS] {
         LooperState::Recording => 2,
         LooperState::Playing => 3,
         LooperState::Overdubbing => 4,
+        LooperState::Armed => 5,
     };
     let flags = u64::from(s.beat.is_some())
         | u64::from(s.ending) << 1
         | u64::from(s.half_speed) << 2
-        | u64::from(s.can_double) << 3;
+        | u64::from(s.can_double) << 3
+        | u64::from(s.can_redo) << 4;
     let (bar, beat) = s.beat.unwrap_or((0, 0));
     [
         state,
@@ -149,6 +151,7 @@ fn decode(w: &[u64; WORDS]) -> LooperStatus {
             2 => LooperState::Recording,
             3 => LooperState::Playing,
             4 => LooperState::Overdubbing,
+            5 => LooperState::Armed,
             _ => LooperState::Stopped,
         },
         length: f32_at(2),
@@ -161,6 +164,7 @@ fn decode(w: &[u64; WORDS]) -> LooperStatus {
         ending_bars: w[9] as usize,
         half_speed: flag(2),
         can_double: flag(3),
+        can_redo: flag(4),
         wave_version: w[10],
         sample_rate: f32_at(11),
         max_samples: w[12] as usize,
@@ -185,6 +189,7 @@ mod tests {
             ending_bars: 4,
             half_speed: true,
             can_double: false,
+            can_redo: true,
             wave_version: 42,
             sample_rate: 48000.0,
             max_samples: 1_440_000,

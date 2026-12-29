@@ -77,7 +77,10 @@ impl Looper {
         let (length, sample_rate, bpm, beats_per_bar, bars, id) = {
             let l = lock();
             if l.loop_length == 0
-                || matches!(l.state, LooperState::Recording | LooperState::CountIn)
+                || matches!(
+                    l.state,
+                    LooperState::Recording | LooperState::CountIn | LooperState::Armed
+                )
             {
                 return Err(SnapshotError::NoLoop);
             }
@@ -172,6 +175,7 @@ impl Looper {
             // audio thread pushes overdub layers and must not reallocate
             let l = &mut *l;
             l.garbage.append(&mut l.layers);
+            l.garbage.append(&mut l.undone);
             l.layers.push(Layer {
                 frames: layer,
                 length,

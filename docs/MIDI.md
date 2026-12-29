@@ -21,6 +21,7 @@ HeadRush, a Quad Cortex, a Boss…) works as is.
 | CC49–56 footswitches, CC64 tap, CC68 tuner, CC69 scenes, CC71 modes, CC72 presets | Line 6 Helix / HX (also HeadRush) |
 | CC60–63, CC66 looper | Line 6 Helix / HX |
 | CC70 metronome on / off | None common (Helix Stadium uses a panel-button CC; Quad Cortex has none): a CC the Helix map leaves free |
+| CC73 looper redo, CC75 looper first note | None common (the Helix toggles undo and redo on CC63, one step only): CCs the Helix map leaves free, CC74 left to MPE synths (timbre) |
 | MIDI clock (24 ppqn) drives the tempo, MIDI Start the first beat of the bar | MIDI 1.0 specification |
 | CC learn on any parameter, saved with the preset | Helix controller assign, Quad Cortex, Kemper |
 | The expression pedal assigned to a wah when it is added; auto on / off when the pedal moves | Helix / HX (EXP 1, wah auto-engage), Boss GT-1000, HeadRush |
@@ -47,12 +48,16 @@ HeadRush, a Quad Cortex, a Boss…) works as is.
 | CC70 | Metronome: 0–63 off, 64–127 on |
 | CC71 | Footswitch mode: 0 Stomp, 2 Setlist, 3 Scenes, 4 next, 5 previous (in the Live page order) |
 | CC72 | Preset: 0–63 previous, 64–127 next (setlist slots when a setlist is loaded) |
+| CC73 | Looper: redo (64–127), the last overdub undone comes back |
+| CC75 | Looper: first note, 0–63 off, 64–127 on (Record then waits for the first note played) |
 
 Loading the preset or the slot already active does nothing, so a controller
 that resends its PC does not interrupt tails.
 
-CC0, CC32, CC49–72 and CC120–127 (channel mode) are reserved: they cannot be
-learned.
+CC0, CC32, CC49–73, CC75 and CC120–127 (channel mode) are reserved: they
+cannot be learned. A preset that learned CC73 or CC75 before they drove the
+looper keeps the assignment, but the looper takes the messages: learn
+another CC.
 
 ### Navigation
 

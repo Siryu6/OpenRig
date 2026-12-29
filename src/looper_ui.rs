@@ -196,6 +196,7 @@ pub fn poll(app: &App, state: &AppState) {
     let longest = status.longest_length(state.tempo());
     app.set_looper_state(match status.state {
         Engine::Stopped => LooperState::Stopped,
+        Engine::Armed => LooperState::Armed,
         Engine::CountIn => LooperState::CountIn,
         Engine::Recording => LooperState::Recording,
         Engine::Playing => LooperState::Playing,
@@ -214,6 +215,7 @@ pub fn poll(app: &App, state: &AppState) {
     app.set_looper_longest_length(longest as i32);
     app.set_looper_half_speed(status.half_speed);
     app.set_looper_can_double(status.can_double);
+    app.set_looper_can_redo(status.can_redo);
     if WAVE_SHOWN.get() != status.wave_version {
         // The overview of a recording is published less often than the
         // status: shown when one newer than the shown one is there
@@ -271,6 +273,7 @@ fn transport(app: &App, state: &Arc<AppState>) {
     app.on_looper_stop(with_looper(|l| l.stop()));
     app.on_looper_overdub(with_looper(|l| l.overdub()));
     app.on_looper_undo(with_looper(|l| l.undo()));
+    app.on_looper_redo(with_looper(|l| l.redo()));
     app.on_looper_clear(with_looper(|l| l.clear()));
     let looper = state.looper.clone();
     app.on_looper_level_changed(move |level| {
@@ -280,7 +283,7 @@ fn transport(app: &App, state: &Arc<AppState>) {
         app,
         state,
         on_looper_settings_changed,
-        |app, state, beats, count_in, quantize, click, click_level, length| {
+        |app, state, beats, count_in, quantize, click, click_level, length, first_note| {
             state.set_looper_settings(pedalboard::audio::LooperSettings {
                 beats_per_bar: beats.clamp(0, u8::MAX as i32) as u8,
                 count_in,
@@ -288,13 +291,27 @@ fn transport(app: &App, state: &Arc<AppState>) {
                 click,
                 click_level,
                 length_bars: length.clamp(0, u8::MAX as i32) as u8,
+                first_note,
             });
             show_looper_settings(&app, state);
         }
     );
 }
 
-/// Show the count-in, quantization, click and length settings of the looper
+/// First note on or off (MIDI CC 75), as the page's key
+pub fn set_first_note(app: &App, state: &AppState, on: bool) {
+    let settings = state.looper_settings();
+    if settings.first_note != on {
+        state.set_looper_settings(pedalboard::audio::LooperSettings {
+            first_note: on,
+            ..settings
+        });
+        show_looper_settings(app, state);
+    }
+}
+
+/// Show the count-in, quantization, click, length and first note settings
+/// of the looper
 fn show_looper_settings(app: &App, state: &AppState) {
     let settings = state.looper_settings();
     app.set_looper_beats_per_bar(settings.beats_per_bar as i32);
@@ -303,6 +320,7 @@ fn show_looper_settings(app: &App, state: &AppState) {
     app.set_looper_click(settings.click);
     app.set_looper_click_level(settings.click_level);
     app.set_looper_length_bars(settings.length_bars as i32);
+    app.set_looper_first_note(settings.first_note);
 }
 
 #[cfg(test)]
