@@ -141,8 +141,9 @@ impl Looper {
         // (a few frames over: the rounding of a resampling)
         if length > max_samples + (sample_rate / 100.0) as usize {
             return Err(format!(
-                "it lasts {:.1} s, the looper holds {MAX_LOOP_SECONDS:.0} s at most",
-                length as f32 / sample_rate
+                "it lasts {:.1} s, the looper holds {:.0} s at most",
+                length as f32 / sample_rate,
+                max_samples as f32 / sample_rate
             ));
         }
         length = length.min(max_samples);
@@ -158,7 +159,8 @@ impl Looper {
         if audio.bars > 0 && length >= audio.bars * beats {
             length = beat_length * beats * audio.bars;
         }
-        let mut layer = new_layer(max_samples);
+        // As long as the loop: the first layer is not recorded on again
+        let mut layer = new_layer(length);
         layer[..2 * length].copy_from_slice(&frames[..2 * length]);
         let peaks: Vec<f32> = layer[..2 * length]
             .chunks(2 * length.div_ceil(RECORD_POINTS).max(1))

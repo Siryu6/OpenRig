@@ -52,9 +52,9 @@ fn overdub_adds_a_layer_and_undo_removes_it() {
 
 #[test]
 fn recording_stops_when_the_buffer_is_full() {
-    let mut looper = Looper::new(10.0); // 300 samples max
+    let mut looper = Looper::new(10.0); // 1800 samples max
     looper.record();
-    let out = run(&mut looper, 1.0, 400);
+    let out = run(&mut looper, 1.0, 2000);
     assert_eq!(looper.state(), LooperState::Playing);
     assert_eq!(looper.loop_length_seconds(), MAX_LOOP_SECONDS);
     assert!(out.iter().all(|&s| s >= 1.0)); // every sample written
@@ -94,8 +94,10 @@ fn cycle_walks_through_the_states() {
 
 /// 1000 Hz, 120 BPM in 4/4: beats of 500 samples, bars of 2000, a
 /// snap of 62 samples
+/// 1000 Hz with a 30 s buffer (the tests of lengths were worked out on it)
 fn timed(settings: LooperSettings) -> Looper {
     let mut looper = Looper::new(1000.0);
+    looper.max_samples = 30_000;
     looper.set_tempo(120.0);
     looper.set_settings(settings);
     looper
@@ -602,8 +604,8 @@ fn multiply_repeats_the_loop_and_overdubs_span_it() {
     let out = feed(&mut looper, std::iter::repeat_n(0.0, 200));
     assert_eq!(out[50], 50.0);
     assert_eq!(out[150], 50.0 + OVERDUB_GAIN);
-    // Too long for the buffer (30 s)
-    assert!(!looper.multiply(200));
+    // Too long for the buffer (3 minutes)
+    assert!(!looper.multiply(1000));
     assert!(looper.multiply(3));
     assert_eq!(looper.loop_length_seconds(), 0.6);
     // Nothing to multiply
@@ -886,6 +888,7 @@ fn a_saved_loop_loads_back_on_its_bars() {
 fn a_loop_longer_than_the_buffer_is_refused() {
     // 1000 Hz, 30 s at most: 16 bars of 2 s are too long
     let looper = Mutex::new(Looper::new(1000.0));
+    looper.locked().max_samples = 30_000;
     let long = LoopAudio {
         frames: vec![0.1; 2 * 32000],
         sample_rate: 1000,
@@ -1110,4 +1113,92 @@ fn first_note_goes_before_the_count_in_and_keeps_fixed_lengths() {
     feed(&mut looper, std::iter::repeat_n(0.5, 2500));
     assert_eq!(looper.state(), LooperState::Playing);
     assert_eq!(looper.loop_bars(), 1);
+}
+
+#[test]
+fn loops_last_three_minutes_up_to_48_khz() {
+    let status = |rate| Looper::new(rate).status().max_seconds();
+    assert_eq!(status(44100.0), MAX_LOOP_SECONDS);
+    assert_eq!(status(48000.0), MAX_LOOP_SECONDS);
+    // The buffer keeps its size above
+    assert_eq!(status(96000.0), MAX_LOOP_SECONDS / 2.0);
+}
+
+/// Frames in each layer's buffer
+fn buffers(looper: &Looper) -> Vec<usize> {
+    looper.layers.iter().map(|l| l.frames.len() / 2).collect()
+}
+
+#[test]
+fn overdubs_get_the_length_of_the_loop_only() {
+    let looper = Mutex::new(Looper::new(1000.0));
+    let control = |f: fn(&mut Looper)| Looper::control(&looper, f);
+    control(|l| l.record());
+    run(&mut looper.locked(), 0.5, 100);
+    control(|l| l.play());
+    control(|l| l.overdub());
+    run(&mut looper.locked(), 0.25, 100);
+    control(|l| l.play());
+    // The recording has the whole buffer, the overdub the loop
+    assert_eq!(buffers(&looper.locked()), [180_000, 100]);
+    // A recording ended by Overdub takes the overdub spare when it is long
+    // enough, else the recording spare
+    control(|l| l.record());
+    run(&mut looper.locked(), 0.5, 100);
+    control(|l| l.overdub());
+    assert_eq!(buffers(&looper.locked()), [180_000, 100]);
+    control(|l| l.record());
+    run(&mut looper.locked(), 0.5, 150);
+    control(|l| l.overdub());
+    assert_eq!(buffers(&looper.locked()), [180_000, 180_000]);
+    // Doubled, the next overdub spans both passes
+    control(|l| l.play());
+    control(|l| {
+        l.multiply(2);
+    });
+    control(|l| l.overdub());
+    run(&mut looper.locked(), 0.125, 300);
+    control(|l| l.play());
+    let l = looper.locked();
+    assert_eq!(buffers(&l)[2], 300);
+    assert!(l.spare.as_ref().is_some_and(|s| s.len() == 2 * 180_000));
+}
+
+#[test]
+fn a_short_last_layer_grows_before_an_overdub_over_a_doubled_loop() {
+    let looper = Mutex::new(Looper::new(1000.0));
+    looper.locked().max_layers = 2;
+    let control = |f: fn(&mut Looper)| Looper::control(&looper, f);
+    control(|l| l.record());
+    feed(&mut looper.locked(), (0..100).map(|i| i as f32));
+    control(|l| l.play());
+    control(|l| l.overdub());
+    feed(&mut looper.locked(), std::iter::repeat_n(1.0, 100));
+    control(|l| l.play());
+    control(|l| {
+        l.multiply(2);
+    });
+    // All layers used: the 100-frame overdub must hold 200 now
+    control(|l| l.overdub());
+    assert_eq!(buffers(&looper.locked()), [180_000, 200]);
+    feed(&mut looper.locked(), std::iter::repeat_n(2.0, 200));
+    control(|l| l.play());
+    let out = feed(&mut looper.locked(), std::iter::repeat_n(0.0, 200));
+    let first = OVERDUB_GAIN + 2.0 * OVERDUB_GAIN;
+    assert!((out[10] - (10.0 + first)).abs() < 1e-5);
+    assert!((out[110] - (10.0 + first)).abs() < 1e-5);
+}
+
+#[test]
+fn a_loaded_loop_takes_its_own_length() {
+    let looper = Mutex::new(Looper::new(1000.0));
+    let audio = LoopAudio {
+        frames: vec![0.1; 2 * 500],
+        sample_rate: 1000,
+        bpm: 120.0,
+        beats_per_bar: 4,
+        bars: 0,
+    };
+    Looper::load(&looper, &audio).unwrap();
+    assert_eq!(buffers(&looper.locked()), [500]);
 }

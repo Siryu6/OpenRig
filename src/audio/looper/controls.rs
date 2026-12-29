@@ -159,15 +159,12 @@ impl Looper {
                 self.garbage.append(&mut self.undone);
                 self.set_half_speed(false);
                 // The audio thread takes the layer: it must be ready
-                if self.spare.is_none() {
-                    self.spare = Some(new_layer(self.max_samples));
+                // (normally prepared by `control`)
+                if self.overdub_layer_needed().is_some() && self.spare.is_none() {
+                    self.overdub_spare = Some(new_layer(self.loop_length));
                 }
                 if self.layers.len() == self.max_layers {
-                    // Its repeats are recorded on one by one
-                    let length = self.loop_length;
-                    if let Some(last) = self.layers.last_mut() {
-                        last.unfold(length);
-                    }
+                    self.unfold_last();
                 }
                 if self.state == LooperState::Stopped && self.settings.count_in {
                     self.playhead = 0;
@@ -180,6 +177,35 @@ impl Looper {
                 self.push_overdub_layer();
                 self.state = LooperState::Overdubbing;
             }
+        }
+    }
+
+    /// With all layers used, the overdub goes into the last one: its
+    /// repeats are written out over the whole loop, to be recorded on one by
+    /// one. A layer too short for the loop (made before a multiply) moves to
+    /// the overdub spare first.
+    fn unfold_last(&mut self) {
+        let length = self.loop_length;
+        let short = self
+            .layers
+            .last()
+            .is_some_and(|last| last.frames.len() < 2 * length);
+        if short {
+            let mut frames = match self.overdub_spare.take() {
+                Some(frames) if frames.len() >= 2 * length => frames,
+                _ => new_layer(length),
+            };
+            if let Some(last) = self.layers.last_mut() {
+                let kept = 2 * last.length.min(length);
+                if let (Some(to), Some(from)) = (frames.get_mut(..kept), last.frames.get(..kept)) {
+                    to.copy_from_slice(from);
+                }
+                std::mem::swap(&mut last.frames, &mut frames);
+            }
+            self.garbage.push(Layer { frames, length: 0 });
+        }
+        if let Some(last) = self.layers.last_mut() {
+            last.unfold(length);
         }
     }
 

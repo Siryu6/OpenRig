@@ -2,8 +2,10 @@
 //!
 //! Loops are recorded in stereo. `process` runs on the audio thread and
 //! never allocates. The control methods run on the UI thread through
-//! [`Looper::control`], which allocates and frees the layers (11.5 MB each)
-//! outside the lock the audio thread shares.
+//! [`Looper::control`], which allocates and frees the layers outside the
+//! lock the audio thread shares. The first recording gets the whole buffer
+//! (3 minutes, 69 MB at 48 kHz), and one more is kept ready for the next
+//! recording; overdubs get the length of the loop only.
 //!
 //! With the tempo of the preset and a bar length, the looper can click the
 //! beats (a metronome), count one bar in before recording (or overdubbing
@@ -40,8 +42,11 @@ pub use snapshot::{LoopAudio, SnapshotError};
 use timing::longest_length;
 pub use timing::{beat_samples, fitting_bars, quantized_length};
 
-/// Maximum loop length
-const MAX_LOOP_SECONDS: f32 = 30.0;
+/// Maximum loop length, at up to [`MAX_LOOP_RATE`]
+pub const MAX_LOOP_SECONDS: f32 = 180.0;
+/// Above this sample rate the buffer keeps its size (69 MB of stereo
+/// frames), so loops get shorter: 90 s at 96 kHz
+const MAX_LOOP_RATE: f32 = 48000.0;
 /// Overdubbed layers are recorded slightly lower to leave headroom
 const OVERDUB_GAIN: f32 = 0.8;
 /// A stop this close after a bar line ends the loop on that bar line instead
@@ -57,9 +62,9 @@ const PRE_ROLL_MAX: usize = 2048;
 /// Points of the waveform overview of the loop
 pub const WAVE_POINTS: usize = 256;
 /// Points of the overview of the recording in progress, across the whole
-/// buffer (15 ms each at 30 s): the loop's overview is made from them when
-/// the recording ends
-const RECORD_POINTS: usize = 2048;
+/// buffer (22 ms each at 3 minutes): the loop's overview is made from them
+/// when the recording ends
+const RECORD_POINTS: usize = 8192;
 
 pub const MIN_BEATS_PER_BAR: u8 = 2;
 pub const MAX_BEATS_PER_BAR: u8 = 12;
@@ -173,6 +178,11 @@ pub struct LooperStatus {
 }
 
 impl LooperStatus {
+    /// Longest loop, in seconds
+    pub fn max_seconds(&self) -> f32 {
+        self.max_samples as f32 / self.sample_rate.max(1.0)
+    }
+
     /// Longest of [`LENGTH_BARS`] the next recording at `bpm` can last
     /// (0: not even one bar fits the buffer)
     pub fn longest_length(&self, bpm: f32) -> u8 {
@@ -244,8 +254,12 @@ pub struct Looper {
     /// Layer 0 is the first recording, the others are overdubs
     layers: Vec<Layer>,
     max_layers: usize,
-    /// Zeroed layer ready for the next recording or overdub
+    /// Zeroed layer of the whole buffer, ready for the next recording (or
+    /// the overdub that ends one)
     spare: Option<Box<[f32]>>,
+    /// Zeroed layer of the loop's length at least, ready for the next
+    /// overdub
+    overdub_spare: Option<Box<[f32]>>,
     /// Overdubs undone, the last undone last, until Redo puts them back
     /// or a new overdub, recording or clear drops them
     undone: Vec<Layer>,
@@ -302,7 +316,7 @@ pub struct Looper {
 
 impl Looper {
     pub fn new(sample_rate: f32) -> Self {
-        let max_samples = (sample_rate * MAX_LOOP_SECONDS) as usize;
+        let max_samples = (sample_rate.min(MAX_LOOP_RATE) * MAX_LOOP_SECONDS) as usize;
         let max_layers = 8;
         let settings = LooperSettings::default();
         let bpm = crate::presets::DEFAULT_BPM;
@@ -313,6 +327,7 @@ impl Looper {
             layers: Vec::with_capacity(max_layers),
             max_layers,
             spare: None,
+            overdub_spare: None,
             undone: Vec::with_capacity(max_layers),
             garbage: Vec::with_capacity(max_layers),
             state: LooperState::Stopped,
@@ -670,15 +685,30 @@ impl Looper {
     /// after, so the audio thread never waits on them.
     pub fn control<R>(looper: &Mutex<Looper>, f: impl FnOnce(&mut Looper) -> R) -> R {
         let lock = || looper.locked();
-        let needed = {
+        let (record, overdub) = {
             let looper = lock();
-            looper.spare.is_none().then_some(looper.max_samples)
+            (
+                looper.spare.is_none().then_some(looper.max_samples),
+                looper.overdub_layer_needed(),
+            )
         };
-        let mut spare = needed.map(new_layer);
+        let mut spare = record.map(new_layer);
+        let overdub_spare = overdub.map(new_layer);
         let (result, garbage) = {
             let mut looper = lock();
             if looper.spare.is_none() {
                 looper.spare = spare.take();
+            }
+            if let Some(frames) = overdub_spare {
+                if looper
+                    .overdub_layer_needed()
+                    .is_some_and(|n| 2 * n <= frames.len())
+                {
+                    let old = looper.overdub_spare.replace(frames);
+                    looper
+                        .garbage
+                        .extend(old.map(|frames| Layer { frames, length: 0 }));
+                }
             }
             let result = f(&mut looper);
             looper.publish();
@@ -694,6 +724,28 @@ impl Looper {
             .unwrap_or_else(|| new_layer(self.max_samples))
     }
 
+    /// Frames the overdub spare must be prepared with, when the one ready
+    /// is missing or too short for the loop (none without a loop: the
+    /// overdub that ends a recording takes the recording spare)
+    fn overdub_layer_needed(&self) -> Option<usize> {
+        let fits = |frames: &[f32]| frames.len() >= 2 * self.loop_length;
+        (self.loop_length > 0 && !self.overdub_spare.as_deref().is_some_and(fits))
+            .then_some(self.loop_length)
+    }
+
+    /// A zeroed layer for an overdub over the whole loop: the overdub
+    /// spare, or else the recording one. On the audio thread: no allocation.
+    fn take_overdub_layer(&mut self) -> Option<Box<[f32]>> {
+        let length = self.loop_length;
+        match self.overdub_spare.take() {
+            Some(frames) if frames.len() >= 2 * length => Some(frames),
+            other => {
+                self.overdub_spare = other;
+                self.spare.take()
+            }
+        }
+    }
+
     /// A new overdub layer over the whole loop, from the spare one; with all
     /// layers used, the last one keeps accumulating. On the audio thread: no
     /// allocation (`overdub` unfolded the last layer already). Overdubs are
@@ -704,7 +756,7 @@ impl Looper {
         self.fraction = 0.0;
         self.loop_id += 1;
         if self.layers.len() < self.max_layers {
-            if let Some(frames) = self.spare.take() {
+            if let Some(frames) = self.take_overdub_layer() {
                 self.layers.push(Layer {
                     frames,
                     length: self.loop_length,

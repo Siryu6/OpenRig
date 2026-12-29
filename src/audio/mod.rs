@@ -18,7 +18,7 @@ pub mod tuner;
 
 pub use chain_switcher::{ChainControl, ChainSwitcher};
 pub use engine::AudioEngine;
-pub use looper::{Looper, LooperMonitor, LooperSettings};
+pub use looper::{Looper, LooperMonitor, LooperSettings, MAX_LOOP_SECONDS};
 pub use metronome::{Metronome, MetronomeControl, MetronomeSettings};
 pub use split_chain::{ChainNode, SplitType};
 pub use tuner::{Tuner, TunerDisplay, TunerResult, TunerSettings};
