@@ -16,8 +16,10 @@ use std::sync::atomic::{fence, AtomicU32, AtomicU64, Ordering};
 
 use super::looper::{LooperState, LooperStatus, TrackStatus, TRACKS, WAVE_POINTS};
 
-/// Words of a [`LooperStatus`], see [`encode`]
-const WORDS: usize = 15 + TRACK_WORDS * TRACKS;
+/// Words of a [`LooperStatus`] before its tracks, see [`encode`]
+const HEAD_WORDS: usize = 11;
+/// Words of a [`LooperStatus`]
+const WORDS: usize = HEAD_WORDS + TRACK_WORDS * TRACKS;
 /// Words of a [`TrackStatus`]
 const TRACK_WORDS: usize = 4;
 /// Reads tried before giving up on a writer that keeps writing
@@ -149,19 +151,14 @@ fn state_of(code: u64) -> LooperState {
 }
 
 fn encode(s: &LooperStatus) -> [u64; WORDS] {
-    let state = state_code(s.state);
     let flags = u64::from(s.beat.is_some())
         | u64::from(s.ending) << 1
         | u64::from(s.half_speed) << 2
         | u64::from(s.can_double) << 3
         | u64::from(s.can_redo) << 4;
     let (bar, beat) = s.beat.unwrap_or((0, 0));
-    let head = [
-        state,
+    let head: [u64; HEAD_WORDS] = [
         flags,
-        u64::from(s.length.to_bits()),
-        u64::from(s.position.to_bits()),
-        s.layers as u64,
         bar as u64,
         beat as u64,
         s.beats_per_bar as u64,
@@ -174,11 +171,11 @@ fn encode(s: &LooperStatus) -> [u64; WORDS] {
         s.selected as u64,
     ];
     let mut words = [0; WORDS];
-    words[..head.len()].copy_from_slice(&head);
+    words[..HEAD_WORDS].copy_from_slice(&head);
     for (t, slot) in s
         .tracks
         .iter()
-        .zip(words[head.len()..].as_chunks_mut::<TRACK_WORDS>().0)
+        .zip(words[HEAD_WORDS..].as_chunks_mut::<TRACK_WORDS>().0)
     {
         *slot = [
             state_code(t.state) | u64::from(t.muted) << 8 | (t.layers as u64) << 16,
@@ -191,10 +188,10 @@ fn encode(s: &LooperStatus) -> [u64; WORDS] {
 }
 
 fn decode(w: &[u64; WORDS]) -> LooperStatus {
-    let flag = |bit: u32| w[1] >> bit & 1 == 1;
+    let flag = |bit: u32| w[0] >> bit & 1 == 1;
     let f32_at = |i: usize| f32::from_bits(w[i] as u32);
     let track = |i: usize| {
-        let at = 15 + TRACK_WORDS * i;
+        let at = HEAD_WORDS + TRACK_WORDS * i;
         TrackStatus {
             state: state_of(w[at] & 0xff),
             muted: w[at] >> 8 & 1 == 1,
@@ -205,23 +202,19 @@ fn decode(w: &[u64; WORDS]) -> LooperStatus {
         }
     };
     LooperStatus {
-        state: state_of(w[0]),
-        length: f32_at(2),
-        position: f32_at(3),
-        layers: w[4] as usize,
-        beat: flag(0).then_some((w[5] as usize, w[6] as usize)),
-        beats_per_bar: w[7] as usize,
-        bars: w[8] as usize,
+        beat: flag(0).then_some((w[1] as usize, w[2] as usize)),
+        beats_per_bar: w[3] as usize,
+        bars: w[4] as usize,
         ending: flag(1),
-        ending_bars: w[9] as usize,
+        ending_bars: w[5] as usize,
         half_speed: flag(2),
         can_double: flag(3),
         can_redo: flag(4),
-        wave_version: w[10],
-        sample_rate: f32_at(11),
-        max_samples: w[12] as usize,
-        next_beats_per_bar: w[13] as u8,
-        selected: w[14] as usize,
+        wave_version: w[6],
+        sample_rate: f32_at(7),
+        max_samples: w[8] as usize,
+        next_beats_per_bar: w[9] as u8,
+        selected: w[10] as usize,
         tracks: std::array::from_fn(track),
     }
 }
@@ -232,10 +225,6 @@ mod tests {
 
     fn status() -> LooperStatus {
         LooperStatus {
-            state: LooperState::Overdubbing,
-            length: 3.5,
-            position: 1.25,
-            layers: 3,
             beat: Some((2, 4)),
             beats_per_bar: 4,
             bars: 2,
@@ -278,7 +267,6 @@ mod tests {
         assert_eq!(read[3][7], 0.25);
 
         let stopped = LooperStatus {
-            state: LooperState::Stopped,
             beat: None,
             wave_version: 43,
             ..published
@@ -289,13 +277,7 @@ mod tests {
         assert_eq!(version, 43);
         assert!(read.iter().all(Vec::is_empty));
         // A status alone keeps the overview
-        monitor.publish(
-            &LooperStatus {
-                layers: 1,
-                ..stopped
-            },
-            None,
-        );
+        monitor.publish(&LooperStatus { bars: 1, ..stopped }, None);
         assert_eq!(monitor.wave_version(), 43);
     }
 
@@ -309,7 +291,7 @@ mod tests {
                     let n = i as usize;
                     // Every field from one counter: a torn read mixes them
                     let s = LooperStatus {
-                        layers: n,
+                        selected: n,
                         bars: n,
                         ending_bars: n,
                         wave_version: i,
@@ -323,7 +305,7 @@ mod tests {
         let mut seen = 0;
         while !writer.is_finished() {
             if let Some(s) = monitor.status() {
-                assert_eq!(s.layers, s.bars);
+                assert_eq!(s.selected, s.bars);
                 assert_eq!(s.bars, s.ending_bars);
                 assert_eq!(s.wave_version as usize, s.max_samples);
                 seen += 1;
