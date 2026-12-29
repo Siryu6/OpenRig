@@ -160,6 +160,7 @@ export component LooperView inherits Rectangle {
     in property <bool> ending: false;
     in property <bool> half-speed: false;
     in property <bool> can-double: false;
+    in property <bool> can-redo: false;
     in property <[float]> wave: [];
     // Saved loops
     in-out property <bool> show-loops: false;
@@ -173,6 +174,7 @@ export component LooperView inherits Rectangle {
     in property <bool> quantize: false;
     in property <bool> click: false;
     in property <float> click-level: 0.5;
+    in property <bool> first-note: false;
     // Fixed length in bars (0: free), the longest that fits at the tempo,
     // and the bars a recording ends at (0: none set)
     in property <int> length-bars: 0;
@@ -181,12 +183,13 @@ export component LooperView inherits Rectangle {
 
     callback tempo-changed(float);
     callback tap();
-    callback settings-changed(int, bool, bool, bool, float, int);
+    callback settings-changed(int, bool, bool, bool, float, int, bool);
     callback record-clicked();
     callback play-clicked();
     callback stop-clicked();
     callback overdub-clicked();
     callback undo-clicked();
+    callback redo-clicked();
     callback clear-clicked();
     callback multiply-clicked();
     callback half-speed-toggled();
@@ -195,20 +198,20 @@ export component LooperView inherits Rectangle {
     callback save-loop(string);
     callback load-loop(string);
     callback delete-loop(string);
-    // Encoder focus: Record, Overdub, Play, Stop, Undo, Clear, x2, half
-    // speed, Loops, tempo, tap, bar, length, count-in, quantize, click,
-    // click level, level
+    // Encoder focus: Record, Overdub, Play, Stop, Undo, Redo, Clear, x2,
+    // half speed, Loops, tempo, tap, bar, length, count-in, quantize, first
+    // note, click, click level, level
     in property <int> focused: -1;
     in property <bool> adjusting;
 
     private property <int> length-shown: LoopLength.shown(root.length-bars, root.longest-length);
 
     private property <color> state-color:
-        root.state == LooperState.Recording || root.state == LooperState.CountIn ? Theme.danger :
+        root.state == LooperState.Recording || root.state == LooperState.CountIn || root.state == LooperState.Armed ? Theme.danger :
         root.state == LooperState.Overdubbing ? Theme.warning :
         root.state == LooperState.Playing ? Theme.success : Theme.text-muted;
     private property <float> progress: root.loop-length > 0 ? max(0, min(1, root.current-position / root.loop-length)) : 0;
-    private property <bool> has-loop: root.loop-length > 0 && root.state != LooperState.Recording && root.state != LooperState.CountIn;
+    private property <bool> has-loop: root.loop-length > 0 && root.state != LooperState.Recording && root.state != LooperState.CountIn && root.state != LooperState.Armed;
     private property <bool> saving: false;
     private property <string> save-name: "";
     private property <string> confirm-delete-id: "";
@@ -245,7 +248,8 @@ export component LooperView inherits Rectangle {
                         }
                     }
                     Text {
-                        text: root.state == LooperState.CountIn ? "COUNT-IN" :
+                        text: root.state == LooperState.Armed ? "WAITING FOR A NOTE" :
+                            root.state == LooperState.CountIn ? "COUNT-IN" :
                             root.state == LooperState.Recording && root.ending ? "RECORDING TO BAR " + root.ending-bars :
                             root.state == LooperState.Recording ? "RECORDING" :
                             root.state == LooperState.Overdubbing ? "OVERDUBBING" :
@@ -352,7 +356,7 @@ export component LooperView inherits Rectangle {
                 focused: root.focused == 0;
                 label: "Record";
                 tone: Theme.danger;
-                active: root.state == LooperState.Recording || root.state == LooperState.CountIn;
+                active: root.state == LooperState.Recording || root.state == LooperState.CountIn || root.state == LooperState.Armed;
                 clicked => {
                     root.record-clicked();
                 }
@@ -399,16 +403,27 @@ export component LooperView inherits Rectangle {
                 icon: "undo";
                 focused: root.focused == 4;
                 text: "Undo";
-                // Nothing played yet during a count-in
-                enabled: root.layer-count > 0 && root.state != LooperState.CountIn;
+                // Nothing played yet during a count-in, or armed
+                enabled: root.layer-count > 0 && root.state != LooperState.CountIn && root.state != LooperState.Armed;
                 clicked => {
                     root.undo-clicked();
+                }
+            }
+            // The last overdub undone, back
+            Button {
+                horizontal-stretch: 1;
+                icon: "redo";
+                focused: root.focused == 5;
+                text: "Redo";
+                enabled: root.can-redo;
+                clicked => {
+                    root.redo-clicked();
                 }
             }
             Button {
                 horizontal-stretch: 1;
                 icon: "trash";
-                focused: root.focused == 5;
+                focused: root.focused == 6;
                 text: "Clear";
                 variant: "danger";
                 enabled: root.loop-length > 0 || root.layer-count > 0;
@@ -419,7 +434,7 @@ export component LooperView inherits Rectangle {
             // Multiply: the loop repeated, for longer overdubs
             Button {
                 horizontal-stretch: 1;
-                focused: root.focused == 6;
+                focused: root.focused == 7;
                 text: "Loop ×2";
                 enabled: root.can-double;
                 clicked => {
@@ -429,7 +444,7 @@ export component LooperView inherits Rectangle {
             // Half speed: an octave down (overdubs go back to full speed)
             Button {
                 horizontal-stretch: 1;
-                focused: root.focused == 7;
+                focused: root.focused == 8;
                 text: "½ Speed";
                 active: root.half-speed;
                 clicked => {
@@ -439,7 +454,7 @@ export component LooperView inherits Rectangle {
             Button {
                 horizontal-stretch: 1;
                 icon: "folder";
-                focused: root.focused == 8;
+                focused: root.focused == 9;
                 text: "Loops";
                 clicked => {
                     root.confirm-delete-id = "";
@@ -454,7 +469,7 @@ export component LooperView inherits Rectangle {
             spacing: Theme.space-md;
             TempoStepper {
                 horizontal-stretch: 1;
-                focused: root.focused == 9;
+                focused: root.focused == 10;
                 adjusting: root.adjusting;
                 tempo: root.tempo;
                 tempo-clock: root.tempo-clock;
@@ -463,55 +478,55 @@ export component LooperView inherits Rectangle {
                 }
             }
             TapKey {
-                focused: root.focused == 10;
+                focused: root.focused == 11;
                 tap => {
                     root.tap();
                 }
             }
             Stepper {
                 horizontal-stretch: 1;
-                focused: root.focused == 11;
+                focused: root.focused == 12;
                 adjusting: root.adjusting;
                 text: Meter.signature(root.beats-per-bar);
                 can-decrement: root.beats-per-bar > 2;
                 can-increment: root.beats-per-bar < 12;
                 decrement => {
-                    root.settings-changed(root.beats-per-bar - 1, root.count-in, root.quantize, root.click, root.click-level, root.length-bars);
+                    root.settings-changed(root.beats-per-bar - 1, root.count-in, root.quantize, root.click, root.click-level, root.length-bars, root.first-note);
                 }
                 increment => {
-                    root.settings-changed(root.beats-per-bar + 1, root.count-in, root.quantize, root.click, root.click-level, root.length-bars);
+                    root.settings-changed(root.beats-per-bar + 1, root.count-in, root.quantize, root.click, root.click-level, root.length-bars, root.first-note);
                 }
             }
             // Free, or the bars after which the recording ends by itself
             Stepper {
                 horizontal-stretch: 1;
-                focused: root.focused == 12;
+                focused: root.focused == 13;
                 adjusting: root.adjusting;
                 text: LoopLength.label(root.length-shown);
                 can-decrement: root.length-shown > 0;
                 can-increment: root.length-shown < root.longest-length;
                 decrement => {
-                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, root.click-level, LoopLength.at(LoopLength.index(root.length-shown) - 1));
+                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, root.click-level, LoopLength.at(LoopLength.index(root.length-shown) - 1), root.first-note);
                 }
                 increment => {
-                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, root.click-level, LoopLength.at(LoopLength.index(root.length-shown) + 1));
+                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, root.click-level, LoopLength.at(LoopLength.index(root.length-shown) + 1), root.first-note);
                 }
             }
             Button {
-                focused: root.focused == 13;
+                focused: root.focused == 14;
                 text: "Count-in";
                 active: root.count-in;
                 clicked => {
-                    root.settings-changed(root.beats-per-bar, !root.count-in, root.quantize, root.click, root.click-level, root.length-bars);
+                    root.settings-changed(root.beats-per-bar, !root.count-in, root.quantize, root.click, root.click-level, root.length-bars, root.first-note);
                 }
             }
             // With the click on, recordings are whole bars anyway
             Button {
-                focused: root.focused == 14;
+                focused: root.focused == 15;
                 text: "Quantize";
                 active: root.quantize || root.click;
                 clicked => {
-                    root.settings-changed(root.beats-per-bar, root.count-in, !root.quantize, root.click, root.click-level, root.length-bars);
+                    root.settings-changed(root.beats-per-bar, root.count-in, !root.quantize, root.click, root.click-level, root.length-bars, root.first-note);
                 }
             }
         }
@@ -519,26 +534,35 @@ export component LooperView inherits Rectangle {
         // ---------------- Click and level ----------------
         HorizontalLayout {
             spacing: Theme.space-md;
+            // Record waits for the first note played
             Button {
-                focused: root.focused == 15;
+                focused: root.focused == 16;
+                text: "First note";
+                active: root.first-note;
+                clicked => {
+                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, root.click-level, root.length-bars, !root.first-note);
+                }
+            }
+            Button {
+                focused: root.focused == 17;
                 text: "Click";
                 active: root.click;
                 clicked => {
-                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, !root.click, root.click-level, root.length-bars);
+                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, !root.click, root.click-level, root.length-bars, root.first-note);
                 }
             }
             Stepper {
                 width: 170px;
-                focused: root.focused == 16;
+                focused: root.focused == 18;
                 adjusting: root.adjusting;
                 text: "Click " + round(root.click-level * 100) + "%";
                 can-decrement: root.click-level > 0;
                 can-increment: root.click-level < 1;
                 decrement => {
-                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, max(0, round(root.click-level * 10 - 1) / 10), root.length-bars);
+                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, max(0, round(root.click-level * 10 - 1) / 10), root.length-bars, root.first-note);
                 }
                 increment => {
-                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, min(1, round(root.click-level * 10 + 1) / 10), root.length-bars);
+                    root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, min(1, round(root.click-level * 10 + 1) / 10), root.length-bars, root.first-note);
                 }
             }
             Rectangle {
@@ -554,7 +578,7 @@ export component LooperView inherits Rectangle {
             level-slider := Slider {
                 horizontal-stretch: 1;
                 value: root.level;
-                focused: root.focused == 17;
+                focused: root.focused == 19;
                 adjusting: root.adjusting;
                 changed(v) => {
                     root.level-changed(v);

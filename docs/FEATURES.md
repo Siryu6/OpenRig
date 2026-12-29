@@ -439,7 +439,7 @@ What OpenRig does, in more technical detail than the
   passwords, accounts or Wi-Fi. The remote control downloads and uploads
   backups too. See [BACKUP.md](BACKUP.md).
 - **Tuner** down to 38 Hz (7- and 8-string drop tunings, bass; the note shows within about 0.1 s of the pluck, even on a quiet input, and stays while the string rings out; analysis only while the tuner page is open; Mute, on by default and remembered with the reference pitch, silences the outputs only while the tuner is open, here or on the web remote) and
-  **looper** (record, overdub layers, undo, 30 s max) after the effects.
+  **looper** (record, overdub layers, undo and redo, 30 s max) after the effects.
   On the tempo of the preset (tap tempo on the page too, MIDI clock) and a
   bar of 2 to 12 beats (6/8, 9/8 and 12/8 click in eighth notes), the
   looper can count one bar in before a recording, or before an overdub
@@ -467,7 +467,14 @@ What OpenRig does, in more technical detail than the
   under a name (the date and time by default) as a WAV file with its bar
   grid in `loops/` of the data directory, and loaded back or deleted from
   the Loops list; a WAV file copied there is listed too, as a free-length
-  loop. The count-in, quantize, click and length settings are kept with
+  loop. Undo takes the last overdub off and Redo puts it back (MIDI CC63
+  and CC73), several steps either way, until a new overdub, recording,
+  clear or load. **First note**: Record arms the looper (WAITING FOR A
+  NOTE) and the recording starts on the first note played, when the input
+  reaches about -34 dBFS, with the 10 ms before it kept so the attack is
+  not cut; it goes before the count-in, a fixed length counts from there,
+  and any transport key while armed cancels (MIDI CC75 switches it). The
+  count-in, quantize, click, length and first note settings are kept with
   the session.
 - **Metronome**, independent of the looper, on any page: the top bar key
   (or `m`, or MIDI CC70) starts it, its panel sets the tempo (− / +, TAP),
@@ -487,7 +494,7 @@ What OpenRig does, in more technical detail than the
 - **MIDI** (feature `midi`, default): every USB / DIN MIDI input is heard,
   hot-plugged. Helix-compatible map: Program Change and CC0 banks for
   presets (or setlist slots), CC69 scenes, CC64 tap, CC68 tuner, CC70 metronome, CC49–56
-  footswitches, CC60–63 and CC66 looper, CC57–58 navigate the screen like
+  footswitches, CC60–63, CC66, CC73 and CC75 looper, CC57–58 navigate the screen like
   the encoder; MIDI clock sets the tempo; MIDI learn on any
   block parameter or on / off (expression pedals) with a heel / toe range,
   saved with the preset; an expression pedal set once in Settings → MIDI

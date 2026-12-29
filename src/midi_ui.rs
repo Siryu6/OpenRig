@@ -310,6 +310,9 @@ fn on_message(app: &App, state: &AppState, message: MidiMessage) {
         },
         MidiAction::Footswitch(slot, high) => live_ui::midi_switch(app, state, slot, high),
         MidiAction::Start => state.transport_start(),
+        MidiAction::Looper(pedalboard::midi::LooperAction::FirstNote(on)) => {
+            crate::looper_ui::set_first_note(app, state, on)
+        }
         MidiAction::Looper(action) => {
             use pedalboard::midi::LooperAction;
             state.looper_control(|looper| match action {
@@ -318,7 +321,9 @@ fn on_message(app: &App, state: &AppState, message: MidiMessage) {
                 LooperAction::Play => looper.play(),
                 LooperAction::Stop => looper.stop(),
                 LooperAction::Undo => looper.undo(),
+                LooperAction::Redo => looper.redo(),
                 LooperAction::HalfSpeed(on) => looper.set_half_speed(on),
+                LooperAction::FirstNote(_) => {}
             })
         }
         MidiAction::Tap => live_ui::tap(app, state),

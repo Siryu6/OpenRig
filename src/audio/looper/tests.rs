@@ -936,3 +936,178 @@ fn the_global_metronome_steps_aside_only_while_the_looper_clicks() {
     assert_eq!(looper.state(), LooperState::Stopped);
     assert!(!looper.clicking());
 }
+
+/// Loop of 0.5 with two overdubs of 0.25 and 0.125, playing
+fn two_overdubs() -> Looper {
+    let mut looper = Looper::new(1000.0);
+    looper.record();
+    run(&mut looper, 0.5, 100);
+    looper.overdub();
+    run(&mut looper, 0.25, 100);
+    looper.play();
+    looper.overdub();
+    run(&mut looper, 0.125, 100);
+    looper.play();
+    assert_eq!(looper.overdub_count(), 2);
+    looper
+}
+
+fn plays(looper: &mut Looper, expected: f32) -> bool {
+    run(looper, 0.0, 100)
+        .iter()
+        .all(|&s| (s - expected).abs() < 1e-6)
+}
+
+#[test]
+fn redo_puts_undone_overdubs_back_in_order() {
+    let mut looper = two_overdubs();
+    let all = 0.5 + 0.375 * OVERDUB_GAIN;
+    assert!(plays(&mut looper, all));
+    assert!(!looper.can_redo());
+
+    looper.undo();
+    looper.undo();
+    assert!(plays(&mut looper, 0.5));
+    assert!(looper.status().can_redo);
+
+    looper.redo();
+    assert_eq!(looper.overdub_count(), 1);
+    assert!(plays(&mut looper, 0.5 + 0.25 * OVERDUB_GAIN));
+    looper.redo();
+    assert!(plays(&mut looper, all));
+    assert!(!looper.can_redo());
+    // Nothing more to put back
+    looper.redo();
+    assert_eq!(looper.overdub_count(), 2);
+}
+
+#[test]
+fn a_new_overdub_recording_or_clear_drops_what_was_undone() {
+    let mut looper = two_overdubs();
+    looper.undo();
+    looper.overdub();
+    assert!(!looper.can_redo());
+    looper.play();
+
+    looper.undo();
+    looper.record();
+    assert!(!looper.can_redo());
+    run(&mut looper, 0.5, 100);
+    looper.play();
+
+    looper.overdub();
+    run(&mut looper, 0.25, 100);
+    looper.undo();
+    assert!(looper.can_redo());
+    looper.clear();
+    assert!(!looper.can_redo());
+}
+
+#[test]
+fn redo_while_overdubbing_keeps_the_overdub_and_plays_on() {
+    let mut looper = two_overdubs();
+    looper.undo();
+    looper.overdub();
+    run(&mut looper, 0.25, 10);
+    looper.undo();
+    looper.redo();
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.overdub_count(), 2);
+}
+
+#[test]
+fn redo_survives_a_stop_and_a_multiply() {
+    let mut looper = two_overdubs();
+    looper.undo();
+    looper.stop();
+    assert!(looper.can_redo());
+    assert!(looper.multiply(2));
+    looper.redo();
+    looper.play();
+    // The overdub repeats over the doubled loop
+    assert!(run(&mut looper, 0.0, 200)
+        .iter()
+        .all(|&s| (s - (0.5 + 0.375 * OVERDUB_GAIN)).abs() < 1e-6));
+}
+
+fn first_note() -> LooperSettings {
+    LooperSettings {
+        first_note: true,
+        ..LooperSettings::default()
+    }
+}
+
+#[test]
+fn first_note_waits_for_the_input_and_keeps_the_pre_roll() {
+    let mut looper = timed(first_note());
+    looper.record();
+    assert_eq!(looper.state(), LooperState::Armed);
+    // Noise below the level: still armed, nothing recorded
+    feed(
+        &mut looper,
+        std::iter::repeat_n(FIRST_NOTE_LEVEL / 2.0, 500),
+    );
+    assert_eq!(looper.state(), LooperState::Armed);
+    assert_eq!(looper.loop_length_seconds(), 0.0);
+
+    // The note: recording from the 10 frames (10 ms) before it
+    let note: Vec<f32> = (0..90).map(|i| if i < 40 { 0.5 } else { 0.0 }).collect();
+    feed(&mut looper, note.into_iter());
+    assert_eq!(looper.state(), LooperState::Recording);
+    assert_eq!(looper.position_seconds(), 0.1);
+    looper.play();
+    assert_eq!(looper.loop_length_seconds(), 0.1);
+
+    let out = feed(&mut looper, std::iter::repeat_n(0.0, 100));
+    assert!(out[..10]
+        .iter()
+        .all(|&s| (s - FIRST_NOTE_LEVEL / 2.0).abs() < 1e-6));
+    assert!(out[10..50].iter().all(|&s| s == 0.5));
+    assert!(out[50..].iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn a_note_right_after_arming_has_a_short_pre_roll() {
+    let mut looper = timed(first_note());
+    looper.record();
+    feed(&mut looper, [0.0, 0.0, 0.5].into_iter());
+    assert_eq!(looper.state(), LooperState::Recording);
+    assert_eq!(looper.position_seconds(), 0.003);
+}
+
+#[test]
+fn any_key_while_armed_cancels_and_undo_does_nothing() {
+    for key in [
+        Looper::record,
+        Looper::play,
+        Looper::stop,
+        Looper::overdub,
+        Looper::cycle,
+    ] {
+        let mut looper = timed(first_note());
+        looper.record();
+        looper.undo();
+        assert_eq!(looper.state(), LooperState::Armed);
+        key(&mut looper);
+        assert_eq!(looper.state(), LooperState::Stopped);
+        assert_eq!(looper.layer_count(), 0);
+    }
+}
+
+#[test]
+fn first_note_goes_before_the_count_in_and_keeps_fixed_lengths() {
+    // 120 BPM at 1000 Hz: bars of 2000 samples
+    let mut looper = timed(LooperSettings {
+        count_in: true,
+        length_bars: 1,
+        click_level: 0.0,
+        ..first_note()
+    });
+    looper.record();
+    assert_eq!(looper.state(), LooperState::Armed);
+    assert!(!looper.clicking());
+    feed(&mut looper, std::iter::repeat_n(0.0, 50));
+    feed(&mut looper, std::iter::repeat_n(0.5, 2500));
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.loop_bars(), 1);
+}

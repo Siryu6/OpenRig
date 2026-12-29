@@ -1,16 +1,21 @@
-//! What the looper buttons do: record, play, overdub, undo, multiply, settings
+//! What the looper buttons do: record, play, overdub, undo, redo, multiply,
+//! settings
 
 use super::*;
 
 impl Looper {
     /// Start recording a new loop (erases the current one), after a bar of
-    /// clicks with the count-in. During the count-in, cancels it.
+    /// clicks with the count-in, or on the first note played with First
+    /// note (which goes before the count-in). During the count-in or while
+    /// armed, cancels it.
     pub fn record(&mut self) {
-        if self.state == LooperState::CountIn {
-            self.cancel_count_in();
-            return;
+        match self.state {
+            LooperState::CountIn => return self.cancel_count_in(),
+            LooperState::Armed => return self.cancel_armed(),
+            _ => {}
         }
         self.garbage.append(&mut self.layers);
+        self.garbage.append(&mut self.undone);
         let frames = self.take_layer();
         self.layers.push(Layer { frames, length: 0 });
         self.loop_length = 0;
@@ -32,7 +37,11 @@ impl Looper {
         self.wave = [0.0; WAVE_POINTS];
         self.wave_version += 1;
         self.loop_id += 1;
-        if self.settings.count_in {
+        if self.settings.first_note {
+            self.armed_frames = 0;
+            self.count = 0;
+            self.state = LooperState::Armed;
+        } else if self.settings.count_in {
             self.start_count_in(LooperState::Recording);
         } else {
             self.count = 0;
@@ -109,6 +118,7 @@ impl Looper {
     pub fn play(&mut self) {
         match self.state {
             LooperState::CountIn => self.cancel_count_in(),
+            LooperState::Armed => self.cancel_armed(),
             LooperState::Recording => self.end_recording(LooperState::Playing),
             LooperState::Overdubbing => self.state = LooperState::Playing,
             LooperState::Stopped if self.loop_length > 0 => {
@@ -124,6 +134,7 @@ impl Looper {
     pub fn stop(&mut self) {
         match self.state {
             LooperState::CountIn => self.cancel_count_in(),
+            LooperState::Armed => self.cancel_armed(),
             LooperState::Recording => self.end_recording(LooperState::Stopped),
             _ => {
                 self.state = LooperState::Stopped;
@@ -139,10 +150,13 @@ impl Looper {
     pub fn overdub(&mut self) {
         match self.state {
             LooperState::CountIn => self.cancel_count_in(),
+            LooperState::Armed => self.cancel_armed(),
             LooperState::Recording => self.end_recording(LooperState::Overdubbing),
             LooperState::Overdubbing => {}
             _ if self.loop_length == 0 => {}
             _ => {
+                // A new overdub: what was undone cannot come back
+                self.garbage.append(&mut self.undone);
                 self.set_half_speed(false);
                 // The audio thread takes the layer: it must be ready
                 if self.spare.is_none() {
@@ -176,30 +190,55 @@ impl Looper {
         match self.state {
             LooperState::Stopped if self.loop_length == 0 => self.record(),
             LooperState::CountIn => self.cancel_count_in(),
+            LooperState::Armed => self.cancel_armed(),
             LooperState::Stopped | LooperState::Recording | LooperState::Overdubbing => self.play(),
             LooperState::Playing => self.overdub(),
         }
     }
 
-    /// Remove the last overdub layer. Nothing during a count-in: nothing
-    /// has been played yet, and the layers there were made before it (Stop
-    /// cancels a count-in, as on a Boss RC)
+    /// Take the last overdub layer off; Redo can put it back. Nothing
+    /// during a count-in: nothing has been played yet, and the layers there
+    /// were made before it (Stop cancels a count-in, as on a Boss RC)
     pub fn undo(&mut self) {
-        if self.state == LooperState::CountIn {
+        if matches!(self.state, LooperState::CountIn | LooperState::Armed) {
             return;
         }
         if self.state == LooperState::Overdubbing {
             self.state = LooperState::Playing;
         }
         if self.layers.len() > 1 {
-            self.garbage.extend(self.layers.pop());
+            self.undone.extend(self.layers.pop());
             self.loop_id += 1;
         }
+    }
+
+    /// An undone overdub can be put back (see [`Looper::redo`])
+    pub fn can_redo(&self) -> bool {
+        !self.undone.is_empty()
+            && self.loop_length > 0
+            && !matches!(
+                self.state,
+                LooperState::Armed | LooperState::CountIn | LooperState::Recording
+            )
+    }
+
+    /// Put the last undone overdub back, as it was. Overdubbing goes on
+    /// playing (as Undo does).
+    pub fn redo(&mut self) {
+        if !self.can_redo() || self.layers.len() >= self.max_layers {
+            return;
+        }
+        if self.state == LooperState::Overdubbing {
+            self.state = LooperState::Playing;
+        }
+        self.layers.extend(self.undone.pop());
+        self.loop_id += 1;
     }
 
     /// Erase the loop
     pub fn clear(&mut self) {
         self.garbage.append(&mut self.layers);
+        self.garbage.append(&mut self.undone);
         self.loop_length = 0;
         self.playhead = 0;
         self.fraction = 0.0;
