@@ -217,6 +217,26 @@ fn live(app: &App, state: &Arc<AppState>) {
             }
         }
     });
+    // A branch of a split fed by an input of the interface (-1: the signal
+    // reaching the split)
+    on!(
+        app,
+        state,
+        on_set_split_input,
+        |app, state, split, branch, input| {
+            let (Some(target), Ok(branch)) = (id(split), usize::try_from(branch)) else {
+                return;
+            };
+            let input = usize::try_from(input).ok();
+            if report(&app, state.set_split_input(target, branch, input)).is_some() {
+                let shown = rack_ui::input_index(input);
+                update_node(&app, split, |n| match branch {
+                    0 => n.input_a = shown,
+                    _ => n.input_b = shown,
+                });
+            }
+        }
+    );
 }
 
 /// The block editor: the block selected, its parameters and their layout

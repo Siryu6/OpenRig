@@ -31,6 +31,89 @@ pub(super) struct SplitProc {
     pub(super) compensation: Option<Box<[[DelayLine; 2]; 2]>>,
     /// Branches that ran last period: one that did not has stale delays
     ran: [bool; 2],
+    /// What feeds the top and bottom branches
+    pub(super) feeds: [Feed; 2],
+}
+
+/// What feeds a branch of a split: the signal reaching the split, or an
+/// input of the interface (a second player). A change of source fades
+/// the branch's input out, switches, and fades it in.
+pub(super) struct Feed {
+    /// Input of the interface (0 = the first); None: the split's signal
+    pub(super) input: Option<usize>,
+    /// Source chosen while the old one fades out
+    next: Option<Option<usize>>,
+    /// Ramped level of the source
+    gain: f32,
+    step: f32,
+}
+
+impl Feed {
+    fn new(input: Option<usize>, step: f32) -> Self {
+        Self {
+            input,
+            next: None,
+            gain: 1.0,
+            step,
+        }
+    }
+
+    /// True when the branch takes an input of the interface
+    pub(super) fn own(&self) -> bool {
+        self.input.is_some()
+    }
+
+    /// Take `input` from now on (after a fade)
+    pub(super) fn set(&mut self, input: Option<usize>) {
+        self.next = (input != self.input).then_some(input);
+    }
+
+    /// The branch does not run this period: a change needs no fade
+    fn idle(&mut self) {
+        if let Some(input) = self.next.take() {
+            self.input = input;
+        }
+    }
+
+    /// Put the branch's signal in `l` (and `r` when the branch is stereo),
+    /// which hold the split's signal: left as it is, or replaced by the
+    /// input (on both sides). An input the interface lacks (a preset made
+    /// on a bigger one, or the tuner muting) plays silence.
+    fn run(&mut self, l: &mut [f32], mut r: Option<&mut [f32]>, io: &ChainIo) {
+        if self.input.is_none() && self.next.is_none() && self.gain == 1.0 {
+            return;
+        }
+        let range = io.offset..io.offset + l.len();
+        let source = |input: Option<usize>| {
+            input.map(|port| io.inputs.get(port).and_then(|b| b.get(range.clone())))
+        };
+        let mut from = source(self.input);
+        for i in 0..l.len() {
+            let target = if self.next.is_some() { 0.0 } else { 1.0 };
+            ramp(&mut self.gain, target, self.step);
+            match from {
+                None => {
+                    l[i] *= self.gain;
+                    if let Some(r) = r.as_deref_mut() {
+                        r[i] *= self.gain;
+                    }
+                }
+                Some(buffer) => {
+                    let x = buffer.and_then(|b| b.get(i)).map_or(0.0, |x| x * self.gain);
+                    l[i] = x;
+                    if let Some(r) = r.as_deref_mut() {
+                        r[i] = x;
+                    }
+                }
+            }
+            if self.gain == 0.0 {
+                if let Some(input) = self.next.take() {
+                    self.input = input;
+                    from = source(input);
+                }
+            }
+        }
+    }
 }
 
 /// What the chain spec sets on a split
@@ -41,6 +124,7 @@ pub(super) struct SplitSettings {
     pub(super) select_a: bool,
     pub(super) mix: f32,
     pub(super) pan: [f32; 2],
+    pub(super) inputs: [Option<usize>; 2],
 }
 
 /// Frames a run of blocks is late by
@@ -136,37 +220,77 @@ pub(super) fn has_send(nodes: &[ProcNode]) -> bool {
     })
 }
 
-/// Process two branches, at the same time when one may go to another core
+/// Where a branch starts, for its returns and sends: where the split is,
+/// or, fed by an input of the interface (`own`), at no latency and after
+/// no send
+fn enter(io: &mut ChainIo, own: bool, (latency, mark): (usize, Option<usize>)) {
+    (io.latency, io.send_mark) = if own { (0, None) } else { (latency, mark) };
+}
+
+/// The last send of a branch, for a return after the split: none from a
+/// branch fed by an input (`own`), whose sends take another signal
+fn leave(io: &ChainIo, own: bool, mark: Option<usize>) -> Option<usize> {
+    if own {
+        mark
+    } else {
+        io.send_mark
+    }
+}
+
+/// Process `nodes` as a branch fed by an input of the interface (`own`)
+/// or not
+fn process_branch(
+    nodes: &mut [ProcNode],
+    l: &mut [f32],
+    r: &mut [f32],
+    io: &mut ChainIo,
+    own: bool,
+) {
+    let at = (io.latency, io.send_mark);
+    enter(io, own, at);
+    process_nodes(nodes, l, r, io);
+    io.send_mark = leave(io, own, at.1);
+}
+
+/// Process two branches (fed by inputs of the interface or not: `own`),
+/// at the same time when one may go to another core
 #[allow(clippy::too_many_arguments)]
 fn process_branches(
     offload: Offload,
+    own: [bool; 2],
     io: &mut ChainIo,
     top: &mut [ProcNode],
     [tl, tr]: [&mut [f32]; 2],
     bottom: &mut [ProcNode],
     [bl, br]: [&mut [f32]; 2],
 ) {
-    let (latency, mark) = (io.latency, io.send_mark);
+    let at = (io.latency, io.send_mark);
     let mut other = io.without_sends();
     match offload {
         Offload::Bottom => {
+            enter(io, own[0], at);
+            enter(&mut other, own[1], at);
             dsp_pool::join(
                 || process_nodes(top, tl, tr, io),
                 || process_nodes(bottom, bl, br, &mut other),
             );
+            io.send_mark = leave(io, own[0], at.1);
         }
         Offload::Top => {
+            enter(io, own[1], at);
+            enter(&mut other, own[0], at);
             dsp_pool::join(
                 || process_nodes(bottom, bl, br, io),
                 || process_nodes(top, tl, tr, &mut other),
             );
+            io.send_mark = leave(io, own[1], at.1);
         }
         Offload::None => {
-            process_nodes(top, tl, tr, io);
             // Each branch starts where the split does
-            let top_mark = std::mem::replace(&mut io.send_mark, mark);
-            io.latency = latency;
-            process_nodes(bottom, bl, br, io);
+            process_branch(top, tl, tr, io, own[0]);
+            let top_mark = std::mem::replace(&mut io.send_mark, at.1);
+            io.latency = at.0;
+            process_branch(bottom, bl, br, io, own[1]);
             io.send_mark = io.send_mark.max(top_mark);
         }
     }
@@ -185,6 +309,7 @@ impl SplitProc {
         sample_rate: f32,
     ) -> Self {
         let buffer = || vec![0.0; max_block].into_boxed_slice();
+        let step = 1.0 / (sample_rate * SPLIT_RAMP_SECONDS).max(1.0);
         // The blocks are settled: each branch starts at the delay of their
         // latency, and a change from there fades along with the block's own
         // (one asked for before the first period included)
@@ -206,7 +331,7 @@ impl SplitProc {
             pan: settings.pan.map(|p| p.clamp(-1.0, 1.0)),
             pan_now: [0.0; 2],
             top_gain: 0.0,
-            step: 1.0 / (sample_rate * SPLIT_RAMP_SECONDS).max(1.0),
+            step,
             offload: Offload::choose(&top, &bottom),
             top,
             bottom,
@@ -218,6 +343,7 @@ impl SplitProc {
             bottom_buf: [buffer(), buffer()],
             compensation,
             ran: [true; 2],
+            feeds: settings.inputs.map(|input| Feed::new(input, step)),
         };
         split.top_gain = split.target();
         split.pan_now = split.pan_target();
@@ -268,7 +394,10 @@ impl SplitProc {
     /// `l.len()` must not exceed the branch buffer size
     pub(super) fn process(&mut self, l: &mut [f32], r: &mut [f32], io: &mut ChainIo) {
         let ran = self.ran;
+        let own = self.feeds.each_ref().map(Feed::own);
         if !self.enabled {
+            // The split's signal goes through: no branch is fed
+            self.feeds.iter_mut().for_each(Feed::idle);
             let stereo = self.stereo_in.then_some(&mut *r);
             let [delay, _] = self.delays();
             compensate(&mut self.compensation, 0, !ran[0], delay, l, stereo);
@@ -285,9 +414,13 @@ impl SplitProc {
             let [bl, br] = &mut self.bottom_buf;
             let (bl, br) = (&mut bl[..n], &mut br[..n]);
             bl.copy_from_slice(if self.stereo_in { r } else { l });
+            let [top_feed, bottom_feed] = &mut self.feeds;
+            top_feed.run(l, None, io);
+            bottom_feed.run(bl, None, io);
             let tr = &mut self.top_buf[1][..n];
             process_branches(
                 self.offload,
+                own,
                 io,
                 &mut self.top,
                 [&mut *l, &mut *tr],
@@ -324,7 +457,13 @@ impl SplitProc {
             } else {
                 (&mut self.bottom, self.bottom_stereo, 1)
             };
-            process_nodes(branch, l, r, io);
+            if let Some(idle) = self.feeds.get_mut(1 - side) {
+                idle.idle();
+            }
+            if let Some(feed) = self.feeds.get_mut(side) {
+                feed.run(l, self.stereo_in.then_some(&mut *r), io);
+            }
+            process_branch(branch, l, r, io, own[side]);
             let delay = self.delays()[side];
             let right = branch_stereo.then_some(&mut *r);
             compensate(&mut self.compensation, side, !ran[side], delay, l, right);
@@ -354,8 +493,13 @@ impl SplitProc {
         {
             let [tl, tr] = &mut self.top_buf;
             let [bl, br] = &mut self.bottom_buf;
+            let [top_feed, bottom_feed] = &mut self.feeds;
+            let stereo_in = self.stereo_in;
+            top_feed.run(&mut tl[..n], stereo_in.then_some(&mut tr[..n]), io);
+            bottom_feed.run(&mut bl[..n], stereo_in.then_some(&mut br[..n]), io);
             process_branches(
                 self.offload,
+                own,
                 io,
                 &mut self.top,
                 [&mut tl[..n], &mut tr[..n]],

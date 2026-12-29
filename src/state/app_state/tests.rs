@@ -1652,3 +1652,37 @@ fn a_setlist_switch_undone_plays_the_slot_left() {
     assert_eq!(state.chain().parameters(od).first(), Some(&0.9));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn split_branch_inputs_are_saved_with_the_preset() {
+    let (state, dir) = state();
+    let split = state.add_split(SplitType::Lr).unwrap();
+    let inputs = |state: &AppState| match state.chain().find(split) {
+        Some(ChainNode::Split { branch_inputs, .. }) => *branch_inputs,
+        _ => panic!("no split"),
+    };
+    // Fed by the chain: nothing new in the file, older apps read it as before
+    let plain = state.save_preset("Solo".into()).unwrap();
+    let saved = |id: &str| {
+        let found = std::fs::read_dir(dir.join("presets"))
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().contains(id))
+            .unwrap();
+        std::fs::read_to_string(found.path()).unwrap()
+    };
+    assert!(!saved(&plain).contains("branch_inputs"));
+
+    state.set_split_input(split, 1, Some(1)).unwrap();
+    assert!(state.set_split_input(split, 2, Some(1)).is_err());
+    assert!(state.set_split_input(split, 0, Some(99)).is_err());
+    assert!(state.set_split_input(99, 0, None).is_err());
+    let duo = state.save_preset("Duo".into()).unwrap();
+    assert!(saved(&duo).contains("branch_inputs"));
+
+    state.load_preset(&plain).unwrap();
+    assert_eq!(inputs(&state), [None, None]);
+    state.load_preset(&duo).unwrap();
+    assert_eq!(inputs(&state), [None, Some(1)]);
+    let _ = std::fs::remove_dir_all(dir);
+}

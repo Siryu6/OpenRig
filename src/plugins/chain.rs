@@ -218,6 +218,13 @@ pub enum ChainCommand {
         instance_id: usize,
         pan: [f32; 2],
     },
+    /// What feeds a branch of a split (0 top, 1 bottom): the signal
+    /// reaching the split (None) or an input of the interface
+    SetSplitInput {
+        instance_id: usize,
+        branch: usize,
+        input: Option<usize>,
+    },
     /// Bypassed, a block lets its tail ring out, or not
     SetTrails {
         instance_id: usize,
@@ -241,7 +248,8 @@ impl ChainCommand {
             | ChainCommand::SetTrails { instance_id, .. }
             | ChainCommand::SetSplitAb { instance_id, .. }
             | ChainCommand::SetSplitMix { instance_id, .. }
-            | ChainCommand::SetSplitPan { instance_id, .. } => instance_id,
+            | ChainCommand::SetSplitPan { instance_id, .. }
+            | ChainCommand::SetSplitInput { instance_id, .. } => instance_id,
             ChainCommand::SetTempo { .. } | ChainCommand::Transport(_) => return None,
         })
     }
@@ -503,8 +511,10 @@ fn spill_nodes(nodes: &mut [ProcNode], mut ringing: bool) -> bool {
                 ringing |= tail;
             }
             ProcNode::Split(split) => {
-                let top = spill_nodes(&mut split.top, ringing);
-                let bottom = spill_nodes(&mut split.bottom, ringing);
+                // A branch fed by an input gets silence from now on
+                let [top_in, bottom_in] = split.feeds.each_ref().map(|feed| ringing && !feed.own());
+                let top = spill_nodes(&mut split.top, top_in);
+                let bottom = spill_nodes(&mut split.bottom, bottom_in);
                 ringing = top || bottom;
             }
             // A return brings in its input instead: silence from now on
@@ -559,6 +569,11 @@ fn apply_to(nodes: &mut [ProcNode], command: &ChainCommand) -> bool {
                         }
                         ChainCommand::SetSplitPan { pan, .. } => {
                             split.pan = pan.map(|p| p.clamp(-1.0, 1.0))
+                        }
+                        ChainCommand::SetSplitInput { branch, input, .. } => {
+                            if let Some(feed) = split.feeds.get_mut(branch) {
+                                feed.set(input);
+                            }
                         }
                         ChainCommand::SetParameter { .. }
                         | ChainCommand::SetTrails { .. }
@@ -766,6 +781,7 @@ impl EffectChain {
                     ab_select_a,
                     mix_ratio,
                     pan,
+                    branch_inputs,
                     ..
                 } => {
                     // Each side of an L/R split gets a mono signal
@@ -784,6 +800,7 @@ impl EffectChain {
                         select_a: *ab_select_a,
                         mix: *mix_ratio,
                         pan: *pan,
+                        inputs: *branch_inputs,
                     };
                     let split = SplitProc::new(
                         settings,

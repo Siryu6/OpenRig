@@ -88,6 +88,7 @@ fn test_split_node_on_main_line() {
         ab_select_a: true,
         mix_ratio: 0.5,
         pan: [0.0, 0.0],
+        branch_inputs: [None; 2],
         num_inputs: 2,
         num_outputs: 2,
     }];
@@ -119,6 +120,7 @@ fn test_split_with_top_chain_plugin() {
         ab_select_a: true,
         mix_ratio: 0.5,
         pan: [0.0, 0.0],
+        branch_inputs: [None; 2],
         num_inputs: 2,
         num_outputs: 2,
     }];
@@ -165,6 +167,7 @@ fn test_split_with_bottom_chain_plugin() {
         ab_select_a: true,
         mix_ratio: 0.5,
         pan: [0.0, 0.0],
+        branch_inputs: [None; 2],
         num_inputs: 2,
         num_outputs: 2,
     }];
@@ -216,6 +219,7 @@ fn test_split_with_both_chains() {
         ab_select_a: true,
         mix_ratio: 0.5,
         pan: [0.0, 0.0],
+        branch_inputs: [None; 2],
         num_inputs: 2,
         num_outputs: 2,
     }];
@@ -268,6 +272,7 @@ fn test_plugin_after_split_returns_to_main_line() {
             ab_select_a: true,
             mix_ratio: 0.5,
             pan: [0.0, 0.0],
+            branch_inputs: [None; 2],
             num_inputs: 2,
             num_outputs: 2,
         },

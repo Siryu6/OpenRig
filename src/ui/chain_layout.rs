@@ -36,6 +36,9 @@ pub struct FlatNode {
     pub mix_ratio: f32,
     /// Mix split: position of the top and bottom branches
     pub pan: [f32; 2],
+    /// Split: input of the interface feeding the top and bottom branches
+    /// (None: the signal reaching the split)
+    pub inputs: [Option<usize>; 2],
 }
 
 /// Straight line segment
@@ -228,6 +231,7 @@ impl Builder<'_> {
                     ab_select_a: true,
                     mix_ratio: 0.5,
                     pan: [0.0, 0.0],
+                    inputs: [None; 2],
                 });
                 (centre, centre)
             }
@@ -240,6 +244,7 @@ impl Builder<'_> {
                 ab_select_a,
                 mix_ratio,
                 pan,
+                branch_inputs,
                 ..
             } => {
                 self.layout.nodes.push(FlatNode {
@@ -256,6 +261,7 @@ impl Builder<'_> {
                     ab_select_a: *ab_select_a,
                     mix_ratio: *mix_ratio,
                     pan: *pan,
+                    inputs: *branch_inputs,
                 });
                 if !has_branches(top_chain, bottom_chain) {
                     // Drop above / below an empty split to start a branch
@@ -473,6 +479,7 @@ mod tests {
             ab_select_a: true,
             mix_ratio: 0.5,
             pan: [0.0, 0.0],
+            branch_inputs: [None; 2],
             num_inputs: 1,
             num_outputs: 1,
         }

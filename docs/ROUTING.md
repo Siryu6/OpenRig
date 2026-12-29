@@ -27,7 +27,9 @@ In the JACK callback, for each period:
    into the signal at its place (at 100% mix, the default, the input
    replaces it); a **Send** block adds the signal at its place to one of 4
    **send buses**, while the signal carries on. Both are mono or stereo like
-   the path at that point.
+   the path at that point. A **split branch** can also take an interface
+   input instead of the signal reaching the split (see
+   [Split branch inputs](#split-branch-inputs)).
 3. The **looper** plays and records on the main mix only. The
    **metronome** clicks on the main mix after it (never recorded).
 4. The **output router** fills each output from the main mix, a send bus
@@ -38,8 +40,9 @@ In the JACK callback, for each period:
    **limiter**, after the level and before the meters. A stereo pair shares
    one limiter, so the image does not move.
 
-While the tuner mutes (open, with its Mute switch on), the returns and the inputs passed straight through
-are silent too. During a preset crossfade, the old chain's sends fade out
+While the tuner mutes (open, with its Mute switch on), the returns, the
+split branches fed by an input and the inputs passed straight through are
+silent too. During a preset crossfade, the old chain's sends fade out
 with its sound and the new chain's sends fade in. A send in the unselected
 branch of an A/B split is silent, as that branch is not processed. Level,
 mix and bypass changes of a send or return are ramped over 10 ms; a change
@@ -181,6 +184,40 @@ another output or bring another instrument in. A return on an input the
 interface does not have plays silence (scaled by its mix), so a preset made
 on a larger interface still loads.
 
+## Split branch inputs
+
+Each branch of a split takes **Chain** (the signal reaching the split, the
+default) or an interface input (**In 1**, **In 2**…). This gives a second
+player a branch of their own: a guitarist on input 1, a friend on input 2,
+an L/R split at the start of the chain with its bottom branch on **In 2**,
+then each side sent to its own output in Routing. Both players share the
+preset, its scenes, the tuner and the footswitches.
+
+- **Where.** Select the split in the rack, then the plug button: one
+  stepper per branch (A/B, or L/R). A branch fed by an input shows a small
+  `IN 2` tag on the line leaving the split.
+- **Signal.** The input replaces the split's signal at the start of that
+  branch, on both sides when the branch is stereo. The rest is a split as
+  before: A/B selects, Mix blends and pans, L/R puts the branches on their
+  sides. A bypassed split plays the chain's signal only, and the unselected
+  branch of an A/B split is not processed (its input is not heard).
+- **Changes** are live (no chain rebuild): the branch's input fades out
+  over 10 ms, switches, then fades in. Scenes do not change it: it is part
+  of the preset, like the blocks.
+- **Missing input.** A branch on an input the interface does not have (a
+  preset made on a larger one) plays silence; the tag and the stepper show
+  it in the warning colour (`NOT FOUND`).
+- **Latency.** A branch fed by an input starts at no latency: the blocks
+  before the split do not delay it, and a Return or Send inside it counts
+  from the start of the branch. The split still aligns its branches with
+  each other (the earlier branch waits for the later one), and the latency
+  reported to JACK for an output is that of the main mix, so it may be a
+  little higher than what the second player's branch really has.
+- **Saved** in the preset as `branch_inputs` on the split (`[null, 1]`: top
+  from the chain, bottom from input 2; 0 is the first input). The field is
+  left out when both branches take the chain, so older presets and older
+  apps read the file as before.
+
 ## Latency
 
 Some blocks are late: an LV2 plugin reports how many frames on its
@@ -208,7 +245,8 @@ Wherever two paths meet again, the earlier one is delayed to match:
   and the bypass crossfade does not comb.
 - **Returns.** A Return delays its input by the latency of the chain before
   it, so the input meets the signal at its place. After a Send on the same
-  path (an effect loop), only the latency since that Send is added.
+  path (an effect loop), only the latency since that Send is added. In a
+  split branch fed by an input, the chain before it starts at that branch.
 - **Sends** are not delayed. Each bus has a latency range, reported to
   JACK with the output that plays it.
 
@@ -235,7 +273,8 @@ when it has some.
 - `src/plugins/scanner.rs`: the Send and Return blocks (`SEND_URI`,
   `RETURN_URI`, their parameters).
 - `src/plugins/chain.rs`: `ChainIo`; `src/plugins/chain/route.rs`:
-  `RouteProc` that runs those blocks.
+  `RouteProc` that runs those blocks; `src/plugins/chain/split.rs`: `Feed`,
+  what feeds each branch of a split.
 - `src/audio/latency.rs`: `DelayLine`, and the latency reports
   (`LatencyReport`, `BlockLatency`).
 - `src/audio/jack_client.rs`: the ports, the callback and the JACK

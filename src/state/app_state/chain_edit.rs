@@ -161,6 +161,28 @@ impl AppState {
         })
     }
 
+    /// Feed branch `branch` (0 top, 1 bottom) of a split with an input of
+    /// the interface (0 = the first), or with the signal reaching the split
+    /// (None): a live change, faded out and in
+    pub fn set_split_input(
+        &self,
+        split_id: usize,
+        branch: usize,
+        input: Option<usize>,
+    ) -> Result<()> {
+        self.tweak(|c| {
+            c.set_split_input(split_id, branch, input)?;
+            Ok((
+                (),
+                ChainCommand::SetSplitInput {
+                    instance_id: split_id,
+                    branch,
+                    input,
+                },
+            ))
+        })
+    }
+
     /// Place the branches of a Mix split between left and right. Panning
     /// changes how the chain is routed (stereo after the split), so turning
     /// it on or off rebuilds the chain (returns true); moving it is a live

@@ -21,6 +21,7 @@ fn split(id: usize, split_type: SplitType) -> ChainNode {
         ab_select_a: true,
         mix_ratio: 0.5,
         pan: [0.0, 0.0],
+        branch_inputs: [None; 2],
         num_inputs: 2,
         num_outputs: 2,
     }
@@ -78,6 +79,7 @@ fn split_spec(
         ab_select_a: true,
         mix_ratio,
         pan,
+        branch_inputs: [None; 2],
         num_inputs: 1,
         num_outputs: 2,
     }];
@@ -424,6 +426,7 @@ fn several_cores_play_exactly_what_one_core_plays() {
         ab_select_a: true,
         mix_ratio: 0.3,
         pan: [-0.5, 0.5],
+        branch_inputs: [None; 2],
         num_inputs: 1,
         num_outputs: 2,
     };
@@ -725,6 +728,7 @@ fn split_of(split_type: SplitType, top: Vec<ChainNode>, bottom: Vec<ChainNode>) 
         ab_select_a: true,
         mix_ratio: 0.5,
         pan: [-1.0, 1.0],
+        branch_inputs: [None; 2],
         num_inputs: 1,
         num_outputs: 2,
     }
@@ -992,4 +996,183 @@ fn chains_without_late_blocks_are_unchanged() {
     let (l, _) = impulse(&mut chain, 64);
     assert!(l[0].abs() > 1e-3, "{:?}", &l[..4]);
     assert_eq!(chain.latency(), 0);
+}
+
+/// A split whose branches take `inputs` (None: the split's signal)
+fn fed_split(
+    split_type: SplitType,
+    top: Vec<ChainNode>,
+    bottom: Vec<ChainNode>,
+    inputs: [Option<usize>; 2],
+    select_a: bool,
+) -> ChainNode {
+    ChainNode::Split {
+        instance_id: 1,
+        split_type,
+        enabled: true,
+        top_chain: top,
+        bottom_chain: bottom,
+        ab_select_a: select_a,
+        mix_ratio: 0.5,
+        pan: [0.0; 2],
+        branch_inputs: inputs,
+        num_inputs: 1,
+        num_outputs: 2,
+    }
+}
+
+fn build_fed(nodes: Vec<ChainNode>, stereo: bool) -> EffectChain {
+    let spec = ChainSpec {
+        nodes,
+        // -6 dB on the cabinet of the top branch
+        params: HashMap::from([(10, vec![20.0 * 0.5f32.log10()])]),
+        stereo,
+        ..Default::default()
+    };
+    let (chain, errors) = EffectChain::build(&spec, &Lv2Host::demo(), 48000.0, 64);
+    assert!(errors.is_empty(), "{errors:?}");
+    chain
+}
+
+#[test]
+fn a_branch_fed_by_input_2_plays_input_2() {
+    // Guitar (input 1, 1.0) on the top branch through a -6 dB cabinet,
+    // bass (input 2, 0.25) on the bottom branch: one per side
+    let mut chain = build_fed(
+        vec![fed_split(
+            SplitType::Lr,
+            vec![cab(10)],
+            vec![],
+            [None, Some(1)],
+            true,
+        )],
+        true,
+    );
+    let (left, right, _) = run_io(&mut chain);
+    assert!(settles_at(&left, 0.5), "{}", left[299]);
+    assert!(settles_at(&right, 0.25), "{}", right[299]);
+
+    // A/B on B: only the bass, whatever plays into the chain
+    let mut chain = build_fed(
+        vec![fed_split(
+            SplitType::Ab,
+            vec![cab(10)],
+            vec![],
+            [None, Some(1)],
+            false,
+        )],
+        true,
+    );
+    let (left, right, _) = run_io(&mut chain);
+    assert!(
+        settles_at(&left, 0.25) && settles_at(&right, 0.25),
+        "{}",
+        left[299]
+    );
+
+    // Mix: both players blended, the top branch fed by input 2 too
+    let mut chain = build_fed(
+        vec![fed_split(
+            SplitType::Mix,
+            vec![cab(10)],
+            vec![],
+            [Some(1), Some(0)],
+            true,
+        )],
+        false,
+    );
+    let (left, _, _) = run_io(&mut chain);
+    assert!(settles_at(&left, 0.5 * 0.125 + 0.5), "{}", left[299]);
+}
+
+#[test]
+fn a_branch_fed_by_a_missing_input_is_silent() {
+    let mut chain = build_fed(
+        vec![fed_split(
+            SplitType::Lr,
+            vec![cab(10)],
+            vec![],
+            [None, Some(5)],
+            true,
+        )],
+        true,
+    );
+    let (left, right, _) = run_io(&mut chain);
+    assert!(
+        settles_at(&left, 0.5) && settles_at(&right, 0.0),
+        "{}",
+        right[299]
+    );
+    // Without inputs at all (the tuner muting), too
+    let (left, right) = run(&mut chain, 1.0);
+    assert!(settles_at(&left, 0.5) && settles_at(&right, 0.0));
+}
+
+#[test]
+fn changing_the_input_of_a_branch_fades_out_and_in() {
+    let mut chain = build_fed(
+        vec![fed_split(SplitType::Lr, vec![], vec![], [None, None], true)],
+        true,
+    );
+    let (_, right, _) = run_io(&mut chain);
+    assert!(settles_at(&right, 1.0));
+    chain.apply(&ChainCommand::SetSplitInput {
+        instance_id: 1,
+        branch: 1,
+        input: Some(1),
+    });
+    let mut played = Vec::new();
+    for _ in 0..6 {
+        let (_, right, _) = run_io(&mut chain);
+        played.extend(right);
+    }
+    // 10 ms down to silence, then up to the bass: no jump on the way
+    let steps = played.windows(2).map(|w| (w[1] - w[0]).abs());
+    assert!(steps.fold(0.0f32, f32::max) < 0.01);
+    assert!(played.contains(&0.0));
+    assert!(settles_at(&played[played.len() - 300..], 0.25));
+    // And back to the chain
+    chain.apply(&ChainCommand::SetSplitInput {
+        instance_id: 1,
+        branch: 1,
+        input: None,
+    });
+    for _ in 0..6 {
+        run_io(&mut chain);
+    }
+    let (_, right, _) = run_io(&mut chain);
+    assert!(settles_at(&right, 1.0));
+}
+
+#[test]
+fn a_branch_fed_by_an_input_is_not_late_by_the_blocks_before_the_split() {
+    // A 48-frame block before the split: the guitar on branch A is late by
+    // it, the bass on branch B is not
+    let mut chain = build_fed(
+        vec![
+            late(20),
+            fed_split(SplitType::Ab, vec![], vec![], [None, Some(1)], false),
+        ],
+        false,
+    );
+    let mut sends: Vec<[Vec<f32>; 2]> = (0..MAX_SENDS)
+        .map(|_| [vec![0.0; 64], vec![0.0; 64]])
+        .collect();
+    let silent = [0.0f32; 64];
+    let mut out = Vec::new();
+    for block in 0..40 {
+        let mut bass = [0.0f32; 64];
+        if block == 32 {
+            bass[0] = 1.0;
+        }
+        let inputs: [&[f32]; 2] = [&silent, &bass];
+        let mut io = ChainIo::new(&inputs, &mut sends);
+        io.part(0, 64, 1.0, 1.0);
+        let (mut l, mut r) = ([0.0f32; 64], [0.0f32; 64]);
+        chain.process_io(&mut l, &mut r, &mut io);
+        if block >= 32 {
+            out.extend_from_slice(&l);
+        }
+    }
+    assert_eq!(arrival(&out), Some(0));
 }

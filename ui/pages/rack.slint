@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import { PositionedNode, Connector, DropSlotView, ParameterInfo, Levels } from "../types.slint";
 import { LevelMeter } from "../components/level_meter.slint";
 import { BlockShape } from "../components/block_shape.slint";
-import { Button, Icon, Knob, Segmented, Slider, Toggle, VDivider } from "../components/controls.slint";
+import { Button, Icon, Knob, Segmented, Slider, Stepper, Toggle, VDivider } from "../components/controls.slint";
 import { ParamFormat } from "plugin_editor.slint";
 
 // A list field of the knob strip (block settings, model): its name, what
@@ -88,6 +88,8 @@ export component PluginRack {
     in property <int> selected-instance-id: -1;
     in-out property <int> selected-index: -1;
     in-out property <bool> stereo-mode: false;
+    // Inputs of the audio interface (a split branch can take one)
+    in property <int> inputs: 1;
 
     // Tap on a node selects it, double tap opens it (index into positioned-nodes)
     callback node-tapped(int);
@@ -127,6 +129,7 @@ export component PluginRack {
     callback mix-ratio-changed(int, float);           // split instance-id, ratio
     callback split-type-clicked(int);                 // split instance-id
     callback pan-changed(int, float, float);          // split instance-id, pan A, pan B
+    callback input-changed(int, int, int);            // split instance-id, branch (0 A, 1 B), input (-1 the chain)
     callback stereo-mode-toggled(bool);
 
     // Layout constants (must match src/ui/chain_layout.rs)
@@ -187,6 +190,15 @@ export component PluginRack {
     private property <bool> pan-open: false;
     private property <bool> can-pan: root.has-selection && root.sel.is-split
         && root.sel.split-type == "mix" && root.stereo-mode;
+
+    // Input sheet of the selected split: what feeds each branch
+    private property <bool> input-open: false;
+    private property <bool> can-input: root.has-selection && root.sel.is-split;
+
+    // What feeds a branch: "Chain", or an input ("In 2")
+    pure function input-label(input: int) -> string {
+        input < 0 ? "Chain" : "In " + (input + 1)
+    }
 
     pure function pan-label(p: float) -> string {
         p < -0.005 ? "L " + round(-p * 100) : p > 0.005 ? "R " + round(p * 100) : "C"
@@ -356,6 +368,28 @@ export component PluginRack {
                                       node.split-type == "lr" ? "L/R" : "SPLIT";
                                 color: Theme.accent;
                                 font-size: Theme.font-caption + 1px;
+                                font-weight: Theme.weight-bold;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        // Branches fed by an input of the interface: "IN 2"
+                        // plugged on the line leaving the split
+                        for input[b] in node.is-split ? [node.input-a, node.input-b] : []: Rectangle {
+                            visible: input >= 0;
+                            x: (parent.width - self.width) / 2;
+                            y: b == 0 ? -self.height - 6px : parent.height + 6px;
+                            width: 36px;
+                            height: 16px;
+                            border-radius: Theme.radius-sm;
+                            background: Theme.display;
+                            border-width: 1px;
+                            border-color: input >= root.inputs ? Theme.warning : Theme.accent.with-alpha(0.6);
+                            Text {
+                                text: "IN " + (input + 1);
+                                color: input >= root.inputs ? Theme.warning : Theme.accent;
+                                font-size: Theme.font-caption - 1px;
                                 font-weight: Theme.weight-bold;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -890,12 +924,22 @@ export component PluginRack {
                         vertical-alignment: center;
                     }
                 }
+                Button {
+                    width: Theme.touch-target;
+                    icon: "plug";
+                    active: root.input-open || root.sel.input-a >= 0 || root.sel.input-b >= 0;
+                    clicked => {
+                        root.input-open = !root.input-open;
+                        root.pan-open = false;
+                    }
+                }
                 if root.can-pan: Button {
                     icon: "stereo";
                     text: "Pan";
                     active: root.pan-open || root.sel.pan-a != 0 || root.sel.pan-b != 0;
                     clicked => {
                         root.pan-open = !root.pan-open;
+                        root.input-open = false;
                     }
                 }
                 Button {
@@ -956,6 +1000,84 @@ export component PluginRack {
                 font-size: Theme.font-body;
                 font-weight: Theme.weight-semibold;
                 vertical-alignment: center;
+            }
+        }
+    }
+
+    // ---------------- Input sheet ----------------
+    // What feeds each branch of the selected split: the signal reaching
+    // it, or an input of the interface (a second player)
+    if root.input-open && root.can-input: Rectangle {
+        x: root.width - self.width - Theme.space-md;
+        y: root.height - root.panel-height - self.height - Theme.space-sm;
+        width: 380px;
+        height: 162px;
+        border-radius: Theme.radius-md;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+
+        // Swallow taps so they do not reach the canvas
+        TouchArea { }
+
+        VerticalLayout {
+            padding: Theme.space-md;
+            spacing: Theme.space-xs;
+
+            HorizontalLayout {
+                Text {
+                    horizontal-stretch: 1;
+                    text: "INPUT · what feeds each branch";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-caption;
+                    font-weight: Theme.weight-bold;
+                    letter-spacing: 0.8px;
+                    vertical-alignment: center;
+                }
+                Button {
+                    width: Theme.touch-target;
+                    icon: "close";
+                    clicked => {
+                        root.input-open = false;
+                    }
+                }
+            }
+
+            for branch[i] in root.sel.split-type == "lr" ? ["L", "R"] : ["A", "B"]: HorizontalLayout {
+                spacing: Theme.space-sm;
+                property <int> input: i == 0 ? root.sel.input-a : root.sel.input-b;
+                // Saved on a bigger interface: plays silence here
+                property <bool> missing: self.input >= root.inputs;
+                Text {
+                    width: 20px;
+                    text: branch;
+                    color: Theme.accent;
+                    font-size: Theme.font-body;
+                    font-weight: Theme.weight-bold;
+                    vertical-alignment: center;
+                }
+                Stepper {
+                    horizontal-stretch: 1;
+                    text: root.input-label(input);
+                    can-decrement: input >= 0;
+                    can-increment: input < root.inputs - 1;
+                    decrement => {
+                        root.input-changed(root.sel.instance-id, i, min(input, root.inputs) - 1);
+                    }
+                    increment => {
+                        root.input-changed(root.sel.instance-id, i, input + 1);
+                    }
+                }
+                Text {
+                    width: 72px;
+                    text: missing ? "NOT FOUND" : "";
+                    color: Theme.warning;
+                    font-size: Theme.font-caption;
+                    font-weight: Theme.weight-bold;
+                    letter-spacing: 0.8px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
             }
         }
     }

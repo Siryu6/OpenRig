@@ -53,6 +53,8 @@ export struct PositionedNode {
     mix-ratio: float,    // Mix split: 1.0 = all top branch (A), 0.0 = all bottom branch (B)
     pan-a: float,        // Mix split in stereo: branch position, -1 left … 1 right
     pan-b: float,
+    input-a: int,        // split: input feeding branch A, -1 the signal reaching the split
+    input-b: int,
     kind: string,        // drawing: "amp" | "combo" | "cab" | "pedal" | "space" | ""
     tint: color,         // the user's colour, else the family's
     t3k: bool,           // loads a TONE3000 download: shows the T3K mark
