@@ -102,13 +102,12 @@ impl Dynamics {
         let threshold = value(&self.threshold)?;
         let over = read(&self.input_gain).unwrap_or(0.0) - threshold;
         let above = output - read(&self.makeup).unwrap_or(0.0) - threshold;
-        (self.kind == Kind::Compressor && over > 0.0).then(|| {
-            if above <= 0.0 {
-                f32::INFINITY
-            } else {
-                over / above
-            }
-        })
+        let ratio = if above <= 0.0 {
+            f32::INFINITY
+        } else {
+            over / above
+        };
+        (self.kind == Kind::Compressor && over > 0.0).then_some(ratio)
     }
 }
 
