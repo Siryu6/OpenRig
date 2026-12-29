@@ -1,11 +1,11 @@
 import { Theme } from "../theme.slint";
-import { LooperState, SavedLoopInfo } from "../types.slint";
+import { LooperLane, LooperState, SavedLoopInfo } from "../types.slint";
 import { Badge, Button, Display, EmptyState, FocusHighlight, Icon, SectionHeader, Slider, Stepper } from "../components/controls.slint";
 import { Plot } from "../components/plot.slint";
 import { TextDialog } from "../components/text_dialog.slint";
 import { BeatLeds, Meter, TapKey, TempoStepper } from "../components/beat.slint";
 
-export { LooperState, SavedLoopInfo }
+export { LooperLane, LooperState, SavedLoopInfo }
 
 // Large transport key (record / overdub / play / stop), with a LED that
 // lights in its colour while that mode runs
@@ -142,6 +142,111 @@ component LoopWave inherits Plot {
     }
 }
 
+export global LaneState {
+    pure public function color(state: LooperState) -> color {
+        return state == LooperState.Recording || state == LooperState.CountIn || state == LooperState.Armed ? Theme.danger
+            : state == LooperState.Overdubbing ? Theme.warning
+            : state == LooperState.Playing ? Theme.success
+            : state == LooperState.Cued ? Theme.accent
+            : Theme.text-muted;
+    }
+    // A loop is there to show: not one being recorded from nothing
+    pure public function label(state: LooperState, length: float, ending: bool, ending-bars: int) -> string {
+        return state == LooperState.Armed ? "WAITING FOR A NOTE"
+            : state == LooperState.CountIn ? "COUNT-IN"
+            : state == LooperState.Cued ? "CUED"
+            : state == LooperState.Recording && ending ? "RECORDING TO BAR " + ending-bars
+            : state == LooperState.Recording ? "RECORDING"
+            : state == LooperState.Overdubbing ? "OVERDUBBING"
+            : state == LooperState.Playing ? "PLAYING"
+            : length > 0 ? "STOPPED" : "EMPTY";
+    }
+}
+
+// One track: its number, state, waveform and playhead, mute key and level.
+// Touched: selected.
+component Lane inherits Rectangle {
+    in property <int> number;
+    in property <LooperLane> lane;
+    in property <bool> selected;
+    callback select();
+    callback mute(bool);
+
+    private property <color> tone: LaneState.color(root.lane.state);
+
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent : Theme.edge-dark-soft;
+    background: root.selected ? Theme.accent-soft : transparent;
+
+    TouchArea {
+        clicked => {
+            root.select();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-sm;
+        padding-right: 3px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: Theme.space-sm;
+        Text {
+            width: 16px;
+            text: root.number;
+            color: root.selected ? Theme.accent : Theme.text-primary;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-bold;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 84px;
+            text: root.lane.muted && root.lane.length > 0 ? "MUTED"
+                : root.lane.state == LooperState.Stopped && root.lane.length == 0 ? "EMPTY"
+                : LaneState.label(root.lane.state, root.lane.length, false, 0);
+            color: root.lane.muted ? Theme.text-muted : root.tone;
+            font-size: Theme.font-caption;
+            font-weight: Theme.weight-bold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        LoopWave {
+            horizontal-stretch: 1;
+            wave: root.lane.wave;
+            progress: root.lane.length > 0 ? max(0, min(1, root.lane.position / root.lane.length)) : 0;
+            playhead: root.lane.state == LooperState.Playing || root.lane.state == LooperState.Overdubbing;
+            tone: root.lane.muted || root.lane.state == LooperState.Stopped ? Theme.text-muted : root.tone;
+        }
+        // Mute: the track plays on, silent
+        Rectangle {
+            width: 40px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: root.lane.muted ? Theme.text-primary : Theme.edge-dark-soft;
+            background: root.lane.muted ? Theme.text-primary : mute-ta.pressed ? Theme.key-pressed : Theme.key;
+            Text {
+                text: "M";
+                color: root.lane.muted ? Theme.background : Theme.text-secondary;
+                font-size: Theme.font-small;
+                font-weight: Theme.weight-bold;
+            }
+            mute-ta := TouchArea {
+                clicked => {
+                    root.mute(!root.lane.muted);
+                }
+            }
+        }
+        Text {
+            width: 40px;
+            text: round(root.lane.level * 100) + "%";
+            color: Theme.text-secondary;
+            font-size: Theme.font-small;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}
+
 // Looper: status (bar and beat, waveform), transport, multiply, half speed,
 // saved loops, level, and the tempo, bar, count-in and click settings.
 export component LooperView inherits Rectangle {
@@ -161,7 +266,9 @@ export component LooperView inherits Rectangle {
     in property <bool> half-speed: false;
     in property <bool> can-double: false;
     in property <bool> can-redo: false;
-    in property <[float]> wave: [];
+    // Every track, and the one the keys and the level act on (from 0)
+    in property <[LooperLane]> lanes: [];
+    in property <int> selected: 0;
     // Saved loops
     in-out property <bool> show-loops: false;
     in property <[SavedLoopInfo]> saved: [];
@@ -194,24 +301,24 @@ export component LooperView inherits Rectangle {
     callback multiply-clicked();
     callback half-speed-toggled();
     callback level-changed(float);
+    callback select-track(int);
+    callback select-next(bool);
+    callback mute-track(int, bool);
     callback loops-opened();
     callback save-loop(string);
     callback load-loop(string);
     callback delete-loop(string);
     // Encoder focus: Record, Overdub, Play, Stop, Undo, Redo, Clear, x2,
     // half speed, Loops, tempo, tap, bar, length, count-in, quantize, first
-    // note, click, click level, level
+    // note, click, click level, track, level
     in property <int> focused: -1;
     in property <bool> adjusting;
 
     private property <int> length-shown: LoopLength.shown(root.length-bars, root.longest-length);
 
-    private property <color> state-color:
-        root.state == LooperState.Recording || root.state == LooperState.CountIn || root.state == LooperState.Armed ? Theme.danger :
-        root.state == LooperState.Overdubbing ? Theme.warning :
-        root.state == LooperState.Playing ? Theme.success : Theme.text-muted;
-    private property <float> progress: root.loop-length > 0 ? max(0, min(1, root.current-position / root.loop-length)) : 0;
-    private property <bool> has-loop: root.loop-length > 0 && root.state != LooperState.Recording && root.state != LooperState.CountIn && root.state != LooperState.Armed;
+    private property <color> state-color: LaneState.color(root.state);
+    // Clear on an empty track clears them all
+    private property <bool> any-loop: root.lanes[0].length > 0 || root.lanes[1].length > 0 || root.lanes[2].length > 0 || root.lanes[3].length > 0;
     private property <bool> saving: false;
     private property <string> save-name: "";
     private property <string> confirm-delete-id: "";
@@ -224,16 +331,16 @@ export component LooperView inherits Rectangle {
         padding-top: Theme.space-md;
         spacing: Theme.space-md;
 
-        // ---------------- Status ----------------
+        // ---------------- Status: the selected track, then every track ----------------
         Display {
             vertical-stretch: 1;
             border-color: root.state == LooperState.Stopped ? Theme.edge-dark : root.state-color.with-alpha(0.6);
 
             VerticalLayout {
-                padding: Theme.space-md;
-                padding-left: Theme.space-lg;
-                padding-right: Theme.space-lg;
-                spacing: Theme.space-sm;
+                padding: Theme.space-sm;
+                padding-left: Theme.space-md;
+                padding-right: Theme.space-md;
+                spacing: 3px;
                 alignment: center;
 
                 HorizontalLayout {
@@ -248,13 +355,7 @@ export component LooperView inherits Rectangle {
                         }
                     }
                     Text {
-                        text: root.state == LooperState.Armed ? "WAITING FOR A NOTE" :
-                            root.state == LooperState.CountIn ? "COUNT-IN" :
-                            root.state == LooperState.Recording && root.ending ? "RECORDING TO BAR " + root.ending-bars :
-                            root.state == LooperState.Recording ? "RECORDING" :
-                            root.state == LooperState.Overdubbing ? "OVERDUBBING" :
-                            root.state == LooperState.Playing ? "PLAYING" :
-                            root.loop-length > 0 ? "STOPPED" : "EMPTY";
+                        text: LaneState.label(root.state, root.loop-length, root.ending, root.ending-bars) + "  ·  TRACK " + (root.selected + 1);
                         color: root.state-color;
                         font-size: Theme.font-small;
                         font-weight: Theme.weight-bold;
@@ -267,82 +368,52 @@ export component LooperView inherits Rectangle {
                             tone: "accent";
                         }
                     }
-                    Rectangle {
-                        horizontal-stretch: 1;
-                    }
+                    // On the bar grid: the bar (the beat while counting
+                    // in); else the time
                     Text {
-                        text: (root.loop-bars > 0 ? (root.loop-bars == 1 ? "1 bar" : root.loop-bars + " bars") : "")
-                            + (root.loop-bars > 0 && root.layer-count > 0 ? "  ·  " : "")
-                            + (root.layer-count == 0 || root.loop-length == 0 ? "" : root.layer-count == 1 ? "1 layer" : root.layer-count + " layers");
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-small;
-                        vertical-alignment: center;
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: Theme.space-sm;
-                    // On the bar grid: the bar (the beat while counting in),
-                    // big; else the time
-                    if root.beat > 0: VerticalLayout {
-                        alignment: end;
-                        Text {
-                            text: root.bar > 0 ? "BAR" : "GET READY";
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-caption;
-                            font-weight: Theme.weight-bold;
-                        }
-                    }
-                    Text {
-                        text: root.state == LooperState.CountIn ? root.beat
-                            : root.beat > 0 ? root.bar
-                            : TimeFormat.format(root.current-position);
+                        text: root.state == LooperState.CountIn ? "GET READY " + root.beat + " / " + root.beats
+                            : root.beat > 0 ? "BAR " + root.bar + (root.loop-bars > 0 ? " / " + root.loop-bars
+                                : root.state == LooperState.Recording && root.ending-bars > 0 ? " / " + root.ending-bars : "")
+                            : TimeFormat.format(root.current-position)
+                                + (root.loop-length > 0 && root.state != LooperState.Recording ? " / " + TimeFormat.format(root.loop-length) : "");
                         color: root.beat > 0 ? root.state-color : Theme.text-primary;
-                        font-size: Theme.font-display;
+                        font-size: Theme.font-title;
                         font-weight: Theme.weight-bold;
-                    }
-                    VerticalLayout {
-                        alignment: end;
-                        padding-bottom: 6px;
-                        Text {
-                            text: root.state == LooperState.CountIn ? "/ " + root.beats
-                                : root.beat > 0 && root.loop-bars > 0 ? "/ " + root.loop-bars
-                                : root.state == LooperState.Recording && root.ending-bars > 0 ? "/ " + root.ending-bars
-                                : root.beat > 0 ? ""
-                                : "/ " + TimeFormat.format(root.loop-length);
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-title;
-                        }
+                        vertical-alignment: center;
                     }
                     Rectangle {
                         horizontal-stretch: 1;
                     }
                     if root.beat > 0: VerticalLayout {
                         alignment: center;
-                        spacing: Theme.space-xs;
-                        Text {
-                            text: TimeFormat.format(root.current-position)
-                                + (root.loop-length > 0 && root.state != LooperState.Recording ? " / " + TimeFormat.format(root.loop-length) : "");
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-small;
-                            horizontal-alignment: right;
-                        }
                         BeatLeds {
                             beats: root.beats;
                             beat: root.beat;
                             tone: root.state-color;
-                            size: 18px;
+                            size: 14px;
                         }
+                    }
+                    Text {
+                        text: root.layer-count == 0 || root.loop-length == 0 ? "" : root.layer-count == 1 ? "1 layer" : root.layer-count + " layers";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-small;
+                        vertical-alignment: center;
                     }
                 }
 
-                LoopWave {
-                    height: 40px;
-                    wave: root.wave;
-                    bars: root.state == LooperState.Recording ? 0 : root.loop-bars;
-                    progress: root.progress;
-                    playhead: root.state == LooperState.Playing || root.state == LooperState.Overdubbing;
-                    tone: root.state == LooperState.Stopped ? Theme.text-secondary : root.state-color;
+                for lane[i] in root.lanes: Lane {
+                    vertical-stretch: 1;
+                    min-height: 26px;
+                    max-height: 40px;
+                    number: i + 1;
+                    lane: lane;
+                    selected: i == root.selected;
+                    select => {
+                        root.select-track(i);
+                    }
+                    mute(muted) => {
+                        root.mute-track(i, muted);
+                    }
                 }
             }
         }
@@ -424,9 +495,9 @@ export component LooperView inherits Rectangle {
                 horizontal-stretch: 1;
                 icon: "trash";
                 focused: root.focused == 6;
-                text: "Clear";
+                text: root.loop-length > 0 || root.state != LooperState.Stopped ? "Clear track" : "Clear all";
                 variant: "danger";
-                enabled: root.loop-length > 0 || root.layer-count > 0;
+                enabled: root.any-loop || root.state != LooperState.Stopped;
                 clicked => {
                     root.clear-clicked();
                 }
@@ -565,20 +636,23 @@ export component LooperView inherits Rectangle {
                     root.settings-changed(root.beats-per-bar, root.count-in, root.quantize, root.click, min(1, round(root.click-level * 10 + 1) / 10), root.length-bars, root.first-note);
                 }
             }
-            Rectangle {
-                width: Theme.space-md;
-            }
-            VerticalLayout {
-                alignment: center;
-                Icon {
-                    name: "volume";
-                    color: Theme.text-secondary;
+            // The track the keys and the level act on
+            Stepper {
+                width: 140px;
+                focused: root.focused == 19;
+                adjusting: root.adjusting;
+                text: "Track " + (root.selected + 1);
+                decrement => {
+                    root.select-next(false);
+                }
+                increment => {
+                    root.select-next(true);
                 }
             }
             level-slider := Slider {
                 horizontal-stretch: 1;
                 value: root.level;
-                focused: root.focused == 19;
+                focused: root.focused == 20;
                 adjusting: root.adjusting;
                 changed(v) => {
                     root.level-changed(v);
@@ -627,7 +701,7 @@ export component LooperView inherits Rectangle {
                     icon: "save";
                     text: "Save loop";
                     variant: "primary";
-                    enabled: root.has-loop;
+                    enabled: root.any-loop;
                     clicked => {
                         root.save-name = root.default-name;
                         root.saving = true;
@@ -732,7 +806,7 @@ export component LooperView inherits Rectangle {
     // Name of the loop to save: the date and time unless changed
     if root.saving: TextDialog {
         title: "Save loop";
-        hint: "Saves the loop as it sounds now, all layers mixed.";
+        hint: "Saves each track as it sounds now, its layers mixed, and a mix of them all.";
         placeholder: "Loop name";
         text <=> root.save-name;
         submit(name) => {

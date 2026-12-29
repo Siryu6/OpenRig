@@ -5,9 +5,13 @@
 //! name can be given. A WAV file dropped in the folder without its JSON file
 //! is listed too, under its file name, as a free-length loop.
 //!
+//! Loops on several tracks are saved as they are heard in the WAV file (the
+//! mixdown, to use anywhere), with each track in `<id>.tracks/<n>.wav`
+//! (n from 1) to load them back on their tracks.
+//!
 //! Reading and writing happen on a worker thread, never the audio one.
 
-use super::looper::LoopAudio;
+use super::looper::{LoopAudio, TrackAudio};
 use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,6 +30,8 @@ pub struct SavedLoop {
     pub bars: usize,
     pub bpm: f32,
     pub beats_per_bar: u8,
+    /// Tracks it has (1 for a single loop)
+    pub tracks: usize,
     /// When it was saved (last modified), for sorting
     modified: std::time::SystemTime,
 }
@@ -35,7 +41,29 @@ struct Meta {
     name: String,
     bpm: f32,
     beats_per_bar: u8,
+    /// Bars of the WAV file
     bars: usize,
+    /// Frames of the first loop recorded, which the others last a whole
+    /// number of, and its bars (0: the length of the WAV file)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    base: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    base_bars: usize,
+    /// The tracks: with two or more, each in its own file
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tracks: Vec<TrackMeta>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct TrackMeta {
+    /// From 1
+    track: usize,
+    level: f32,
+    muted: bool,
 }
 
 /// Folder of the saved loops in the data directory
@@ -68,6 +96,14 @@ fn meta_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.json"))
 }
 
+fn tracks_dir(dir: &Path, id: &str) -> PathBuf {
+    dir.join(format!("{id}.tracks"))
+}
+
+fn track_path(dir: &Path, id: &str, track: usize) -> PathBuf {
+    tracks_dir(dir, id).join(format!("{track}.wav"))
+}
+
 fn read_meta(dir: &Path, id: &str) -> Option<Meta> {
     let text = fs::read_to_string(meta_path(dir, id)).ok()?;
     serde_json::from_str(&text).ok()
@@ -86,7 +122,7 @@ pub fn list(dir: &Path) -> Vec<SavedLoop> {
                 return None;
             }
             let id = checked(path.file_stem()?.to_str()?).ok()?.to_string();
-            let reader = hound::WavReader::open(&path).ok()?;
+            let reader = hound::WavReader::open(path).ok()?;
             let spec = reader.spec();
             let seconds = reader.duration() as f32 / spec.sample_rate.max(1) as f32;
             let meta = read_meta(dir, &id);
@@ -99,6 +135,7 @@ pub fn list(dir: &Path) -> Vec<SavedLoop> {
                 bars: meta.as_ref().map_or(0, |m| m.bars),
                 bpm: meta.as_ref().map_or(crate::presets::DEFAULT_BPM, |m| m.bpm),
                 beats_per_bar: meta.as_ref().map_or(4, |m| m.beats_per_bar),
+                tracks: meta.as_ref().map_or(1, |m| m.tracks.len().max(1)),
                 id,
                 seconds,
                 modified,
@@ -110,16 +147,16 @@ pub fn list(dir: &Path) -> Vec<SavedLoop> {
 }
 
 /// The WAV file's bytes: 32-bit float, stereo
-fn encode(audio: &LoopAudio) -> Result<Vec<u8>> {
+fn encode(frames: &[f32], sample_rate: u32) -> Result<Vec<u8>> {
     let spec = hound::WavSpec {
         channels: 2,
-        sample_rate: audio.sample_rate,
+        sample_rate,
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
-    let mut bytes = std::io::Cursor::new(Vec::with_capacity(4 * audio.frames.len() + 64));
+    let mut bytes = std::io::Cursor::new(Vec::with_capacity(4 * frames.len() + 64));
     let mut writer = hound::WavWriter::new(&mut bytes, spec)?;
-    for &sample in &audio.frames {
+    for &sample in frames {
         writer.write_sample(sample)?;
     }
     writer.finalize()?;
@@ -148,32 +185,122 @@ pub fn save(
         })
         .find(|id| !wav_path(dir, id).exists())
         .unwrap_or(stem);
+    // A single loop as it is, several mixed down
+    let several = audio.tracks.len() > 1;
+    let frames = match audio.tracks.as_slice() {
+        [one] => std::borrow::Cow::Borrowed(&one.frames),
+        _ => std::borrow::Cow::Owned(audio.mixdown()),
+    };
+    let base = audio.base_frames();
+    let length = frames.len() / 2;
+    let bars = if base > 0 && length.is_multiple_of(base) {
+        audio.bars * (length / base)
+    } else {
+        0
+    };
     let meta = Meta {
         name: name.clone(),
         bpm: audio.bpm,
         beats_per_bar: audio.beats_per_bar,
-        bars: audio.bars,
+        bars,
+        base: audio.base,
+        base_bars: if audio.base > 0 { audio.bars } else { 0 },
+        // Unless one loop on track 1 at full level, unmuted (as older saves)
+        tracks: if several
+            || audio
+                .tracks
+                .first()
+                .is_some_and(|t| t.track > 0 || t.level != 1.0 || t.muted)
+        {
+            audio
+                .tracks
+                .iter()
+                .map(|t| TrackMeta {
+                    track: t.track + 1,
+                    level: t.level,
+                    muted: t.muted,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
     };
-    // The JSON file first: a WAV file alone would be listed as free length
+    if several {
+        let tracks = tracks_dir(dir, &id);
+        fs::create_dir_all(&tracks)
+            .with_context(|| format!("Cannot create {}", tracks.display()))?;
+        for track in &audio.tracks {
+            let path = track_path(dir, &id, track.track + 1);
+            crate::persist::write_atomic(&path, &encode(&track.frames, audio.sample_rate)?)?;
+        }
+    }
+    // The JSON file before the WAV file: a WAV file alone would be listed
+    // as free length
     crate::persist::write_atomic(&meta_path(dir, &id), &serde_json::to_vec_pretty(&meta)?)?;
-    crate::persist::write_atomic(&wav_path(dir, &id), &encode(audio)?)?;
+    crate::persist::write_atomic(&wav_path(dir, &id), &encode(&frames, audio.sample_rate)?)?;
     Ok(SavedLoop {
         id,
         name,
-        seconds: (audio.frames.len() / 2) as f32 / audio.sample_rate.max(1) as f32,
-        bars: audio.bars,
+        seconds: length as f32 / audio.sample_rate.max(1) as f32,
+        bars,
         bpm: audio.bpm,
         beats_per_bar: audio.beats_per_bar,
+        tracks: audio.tracks.len().max(1),
         modified: std::time::SystemTime::now(),
     })
 }
 
-/// Read the loop `id`: any PCM or float WAV, mono or stereo (the first two
-/// channels of more)
+/// Read the loop `id`: its tracks when it has several, else its WAV file
 pub fn load(dir: &Path, id: &str) -> Result<LoopAudio> {
     let path = wav_path(dir, checked(id)?);
+    let meta = read_meta(dir, id);
+    let read_track = |path: &Path, track: Option<&TrackMeta>| -> Result<(TrackAudio, u32)> {
+        let (frames, sample_rate) = read_wav(path)?;
+        Ok((
+            TrackAudio {
+                track: track.map_or(0, |t| t.track.saturating_sub(1)),
+                frames,
+                level: track.map_or(1.0, |t| t.level),
+                muted: track.is_some_and(|t| t.muted),
+            },
+            sample_rate,
+        ))
+    };
+    let (tracks, sample_rate) = match meta.as_ref().map(|m| m.tracks.as_slice()) {
+        Some(tracks @ [_, _, ..]) => {
+            let mut read = Vec::with_capacity(tracks.len());
+            let mut rate = 0;
+            for track in tracks {
+                let (audio, sample_rate) =
+                    read_track(&track_path(dir, id, track.track), Some(track))?;
+                read.push(audio);
+                rate = sample_rate;
+            }
+            (read, rate)
+        }
+        tracks => {
+            let (audio, rate) = read_track(&path, tracks.and_then(|t| t.first()))?;
+            (vec![audio], rate)
+        }
+    };
+    let base = meta.as_ref().map_or(0, |m| m.base);
+    Ok(LoopAudio {
+        tracks,
+        sample_rate,
+        bpm: meta.as_ref().map_or(crate::presets::DEFAULT_BPM, |m| m.bpm),
+        beats_per_bar: meta.as_ref().map_or(4, |m| m.beats_per_bar),
+        bars: meta
+            .as_ref()
+            .map_or(0, |m| if base > 0 { m.base_bars } else { m.bars }),
+        base,
+    })
+}
+
+/// Frames of a WAV file (any PCM or float, mono or stereo: the first two
+/// channels of more) and its sample rate
+fn read_wav(path: &Path) -> Result<(Vec<f32>, u32)> {
     let reader =
-        hound::WavReader::open(&path).with_context(|| format!("Cannot read {}", path.display()))?;
+        hound::WavReader::open(path).with_context(|| format!("Cannot read {}", path.display()))?;
     let spec = reader.spec();
     let samples: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Float => reader.into_samples::<f32>().collect::<Result<_, _>>()?,
@@ -190,14 +317,7 @@ pub fn load(dir: &Path, id: &str) -> Result<LoopAudio> {
         .chunks_exact(channels)
         .flat_map(|frame| [frame[0], frame[if channels > 1 { 1 } else { 0 }]])
         .collect();
-    let meta = read_meta(dir, id);
-    Ok(LoopAudio {
-        frames,
-        sample_rate: spec.sample_rate,
-        bpm: meta.as_ref().map_or(crate::presets::DEFAULT_BPM, |m| m.bpm),
-        beats_per_bar: meta.as_ref().map_or(4, |m| m.beats_per_bar),
-        bars: meta.as_ref().map_or(0, |m| m.bars),
-    })
+    Ok((frames, spec.sample_rate))
 }
 
 /// Delete the loop `id` (its JSON file too)
@@ -205,6 +325,7 @@ pub fn delete(dir: &Path, id: &str) -> Result<()> {
     let path = wav_path(dir, checked(id)?);
     fs::remove_file(&path).with_context(|| format!("Cannot delete {}", path.display()))?;
     let _ = fs::remove_file(meta_path(dir, id));
+    let _ = fs::remove_dir_all(tracks_dir(dir, id));
     crate::persist::sync_dir(dir);
     Ok(())
 }
@@ -240,13 +361,13 @@ mod tests {
     }
 
     fn audio() -> LoopAudio {
-        LoopAudio {
-            frames: (0..2000).map(|i| (i as f32 / 2000.0) - 0.5).collect(),
-            sample_rate: 48000,
-            bpm: 96.0,
-            beats_per_bar: 3,
-            bars: 2,
-        }
+        LoopAudio::single(
+            (0..2000).map(|i| (i as f32 / 2000.0) - 0.5).collect(),
+            48000,
+            96.0,
+            3,
+            2,
+        )
     }
 
     #[test]
@@ -299,8 +420,64 @@ mod tests {
         assert_eq!(listed[0].name, "my take");
         assert_eq!(listed[0].bars, 0);
         let loaded = load(tmp.path(), "my take").unwrap();
-        assert_eq!(loaded.frames, vec![0.0, 0.0, 0.5, 0.5, -0.5, -0.5]);
+        assert_eq!(
+            loaded.tracks[0].frames,
+            vec![0.0, 0.0, 0.5, 0.5, -0.5, -0.5]
+        );
         assert_eq!(loaded.sample_rate, 44100);
+    }
+
+    #[test]
+    fn tracks_come_back_on_their_tracks_with_a_mixdown() {
+        let tmp = TempDir::new();
+        let track = |track, frames: usize, value, level, muted| TrackAudio {
+            track,
+            frames: vec![value; 2 * frames],
+            level,
+            muted,
+        };
+        let audio = LoopAudio {
+            tracks: vec![
+                track(0, 1000, 0.25, 1.0, false),
+                track(2, 2000, 0.5, 0.5, false),
+                track(3, 1000, 0.75, 1.0, true),
+            ],
+            sample_rate: 48000,
+            bpm: 120.0,
+            beats_per_bar: 4,
+            bars: 1,
+            base: 1000,
+        };
+        let saved = save(tmp.path(), "Jam", &audio, at(20, 0, 0)).unwrap();
+        assert_eq!((saved.tracks, saved.bars), (3, 2));
+        assert_eq!(load(tmp.path(), &saved.id).unwrap(), audio);
+        // The WAV file is what is heard: levels and mutes applied
+        let (mix, _) = read_wav(&wav_path(tmp.path(), &saved.id)).unwrap();
+        assert_eq!(mix.len(), 2 * 2000);
+        assert!(mix.iter().all(|&s| s == 0.25 + 0.25));
+        assert!(track_path(tmp.path(), &saved.id, 3).exists());
+        assert_eq!(list(tmp.path())[0].tracks, 3);
+        delete(tmp.path(), &saved.id).unwrap();
+        assert!(!tracks_dir(tmp.path(), &saved.id).exists());
+    }
+
+    #[test]
+    fn one_track_keeps_its_level_and_mute() {
+        let tmp = TempDir::new();
+        let audio = LoopAudio {
+            tracks: vec![TrackAudio {
+                track: 0,
+                frames: vec![0.5; 2000],
+                level: 0.4,
+                muted: true,
+            }],
+            ..LoopAudio::single(Vec::new(), 48000, 120.0, 4, 0)
+        };
+        let saved = save(tmp.path(), "Quiet", &audio, at(21, 0, 0)).unwrap();
+        assert_eq!(load(tmp.path(), &saved.id).unwrap(), audio);
+        // The loop itself, as recorded
+        let (frames, _) = read_wav(&wav_path(tmp.path(), &saved.id)).unwrap();
+        assert!(frames.iter().all(|&s| s == 0.5));
     }
 
     #[test]

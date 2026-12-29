@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import {
-    View, PositionedNode, Connector, ParameterInfo, PluginItem, PresetInfo, SceneInfo, SceneSlotInfo, MenuItem, LooperState, SavedLoopInfo, ResourceStatus,
+    View, PositionedNode, Connector, ParameterInfo, PluginItem, PresetInfo, SceneInfo, SceneSlotInfo, MenuItem, LooperLane, LooperState, SavedLoopInfo, ResourceStatus,
     BlockFace, T3kTone, T3kModel, ModelChoice, DropSlotView, ColorChoice, WifiNetwork, Levels, LiveTile, RoutingOutput, RoutingBlock, CatalogItem, CatalogFamily, EqView, PlotHandle, Spectrum, DynView, DynLive, ScopeView, ScopeLive, StepView, StepLive, StepBox, EchoTap, FileSlot, BlockSetting, SystemSetting, NetMidiDevice
 } from "types.slint";
 // Pages
@@ -39,7 +39,7 @@ import { PlotEvents } from "components/plot.slint";
 
 // Re-export the data types used by the Rust side
 export { Backup, BackupFile, BackupPart, ChoiceSearch, Drives, Encoder, Features, ParamFormat, RemoteControl, PlotEvents, OutputMaster, Rigs, RigFileInfo, RigItem, RigsOnline, OnlineRig, OnlineDep, TextEdit, TextEditing, Theme }
-export { View, PositionedNode, Connector, ParameterInfo, PluginItem, PresetInfo, SceneInfo, SceneSlotInfo, MenuItem, LooperState, SavedLoopInfo, ResourceStatus, T3kTone, T3kModel, ModelChoice, DropSlotView, ColorChoice, CatalogItem, CatalogFamily, EqView, PlotHandle, Spectrum, DynView, DynLive, ScopeView, ScopeLive, StepView, StepLive, StepBox, EchoTap, FileSlot, BlockSetting, SystemSetting }
+export { View, PositionedNode, Connector, ParameterInfo, PluginItem, PresetInfo, SceneInfo, SceneSlotInfo, MenuItem, LooperLane, LooperState, SavedLoopInfo, ResourceStatus, T3kTone, T3kModel, ModelChoice, DropSlotView, ColorChoice, CatalogItem, CatalogFamily, EqView, PlotHandle, Spectrum, DynView, DynLive, ScopeView, ScopeLive, StepView, StepLive, StepBox, EchoTap, FileSlot, BlockSetting, SystemSetting }
 
 // A control the encoder stops on: its name, its row in a list
 struct EncoderStop {
@@ -116,7 +116,7 @@ export component App inherits Window {
     private property <int> page-focus: 0;
     private property <int> page-slots: root.current-view == View.presets ? root.presets.length
         : root.current-view == View.live ? root.live-tiles.length + (root.live-mode == "scenes" ? 4 : 3)
-        : root.current-view == View.looper ? 20
+        : root.current-view == View.looper ? 21
         : root.current-view == View.tuner ? 2
         : root.current-view == View.settings ? root.hardware-start + 1
         : root.current-view == View.hardware ? root.hw-i2c-start + (Features.gpio ? 1 : 0) + (Features.gpio && root.hardware-i2c ? (root.hardware-i2c-pots ? 2 : 3) : 0) : 0;
@@ -240,7 +240,9 @@ export component App inherits Window {
     in-out property <bool> looper-half-speed: false;
     in-out property <bool> looper-can-double: false;
     in-out property <bool> looper-can-redo: false;
-    in-out property <[float]> looper-wave: [];
+    // The four tracks, and the selected one (from 0)
+    in-out property <[LooperLane]> looper-lanes: [];
+    in-out property <int> looper-selected: 0;
     // Saved loops, the list shown and the name offered when saving
     in-out property <bool> looper-show-loops: false;
     in-out property <[SavedLoopInfo]> looper-saved: [];
@@ -658,6 +660,9 @@ export component App inherits Window {
     callback looper-redo();
     callback looper-clear();
     callback looper-level-changed(float);
+    callback looper-select(int);           // track, from 0
+    callback looper-select-next(bool);     // forward
+    callback looper-mute(int, bool);       // track, muted
     callback looper-settings-changed(int, bool, bool, bool, float, int, bool);
     callback looper-multiply();
     callback looper-half-speed-changed(bool);
@@ -872,13 +877,13 @@ export component App inherits Window {
         root.current-view == View.live ? root.tempo
             : root.current-view == View.looper ? (root.page-focus == 10 ? root.tempo : root.page-focus == 12 ? root.looper-beats-per-bar
                 : root.page-focus == 13 ? LoopLength.index(LoopLength.shown(root.looper-length-bars, root.looper-longest-length))
-                : root.page-focus == 18 ? root.looper-click-level : root.looper-level)
+                : root.page-focus == 18 ? root.looper-click-level : root.page-focus == 19 ? root.looper-selected : root.looper-level)
             : root.tuner-reference-pitch
     }
 
     // Encoder steps per unit of the page value (levels move by 5 %)
     function page-scale() -> float {
-        root.current-view == View.looper && (root.page-focus == 18 || root.page-focus == 19) ? 20 : 1
+        root.current-view == View.looper && (root.page-focus == 18 || root.page-focus == 20) ? 20 : 1
     }
 
     function set-looper-settings(beats: int, count-in: bool, quantize: bool, click: bool, click-level: float, length: int, first-note: bool) {
@@ -903,6 +908,9 @@ export component App inherits Window {
                 LoopLength.at(max(0, min(LoopLength.index(root.looper-longest-length), round(v)))), root.looper-first-note);
         } else if (root.current-view == View.looper && root.page-focus == 18) {
             root.set-looper-settings(root.looper-beats-per-bar, root.looper-count-in, root.looper-quantize, root.looper-click, v, root.looper-length-bars, root.looper-first-note);
+        } else if (root.current-view == View.looper && root.page-focus == 19) {
+            root.looper-selected = max(0, min(3, round(v)));
+            root.looper-select(root.looper-selected);
         } else if (root.current-view == View.looper) {
             root.looper-level = max(0, min(1, v));
             root.looper-level-changed(root.looper-level);
@@ -1883,7 +1891,8 @@ export component App inherits Window {
                 can-double: root.looper-can-double;
                 can-redo: root.looper-can-redo;
                 first-note: root.looper-first-note;
-                wave: root.looper-wave;
+                lanes: root.looper-lanes;
+                selected: root.looper-selected;
                 show-loops <=> root.looper-show-loops;
                 saved: root.looper-saved;
                 default-name: root.looper-default-name;
@@ -1899,6 +1908,16 @@ export component App inherits Window {
                 }
                 multiply-clicked => {
                     root.looper-multiply();
+                }
+                select-track(i) => {
+                    root.looper-selected = i;
+                    root.looper-select(i);
+                }
+                select-next(forward) => {
+                    root.looper-select-next(forward);
+                }
+                mute-track(i, muted) => {
+                    root.looper-mute(i, muted);
                 }
                 half-speed-toggled => {
                     root.looper-half-speed = !root.looper-half-speed;

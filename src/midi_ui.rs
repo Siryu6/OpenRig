@@ -323,6 +323,11 @@ fn on_message(app: &App, state: &AppState, message: MidiMessage) {
                 LooperAction::Undo => looper.undo(),
                 LooperAction::Redo => looper.redo(),
                 LooperAction::HalfSpeed(on) => looper.set_half_speed(on),
+                LooperAction::Track(track) => looper.select(track),
+                LooperAction::TrackStep(step) => {
+                    looper.select_next(step == pedalboard::midi::Step::Next)
+                }
+                LooperAction::Mute(on) => looper.set_muted(looper.selected(), on),
                 LooperAction::FirstNote(_) => {}
             })
         }
