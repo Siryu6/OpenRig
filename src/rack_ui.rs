@@ -47,6 +47,8 @@ pub(crate) fn refresh_chain(app: &App, state: &AppState) {
                 mix_ratio: n.mix_ratio,
                 pan_a: n.pan[0],
                 pan_b: n.pan[1],
+                input_a: input_index(n.inputs[0]),
+                input_b: input_index(n.inputs[1]),
                 kind: scanner::shape(&n.uri).into(),
                 tint: rgb(block_tint(state, &chain, n.instance_id, &n.uri)),
                 t3k: !n.is_split
@@ -89,6 +91,12 @@ pub(crate) fn refresh_chain(app: &App, state: &AppState) {
     routing_ui::chain_changed(app, state);
     // Scenes and stomp switches follow the chain
     live_ui::refresh(app, state);
+}
+
+/// Input feeding a split branch, as the rack shows it: -1 for the signal
+/// reaching the split
+pub(crate) fn input_index(input: Option<usize>) -> i32 {
+    input.map_or(-1, |i| i32::try_from(i).unwrap_or(i32::MAX))
 }
 
 /// Name of a block: blocks loading a file are named after its tone

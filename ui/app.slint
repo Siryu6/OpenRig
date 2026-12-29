@@ -551,6 +551,7 @@ export component App inherits Window {
     callback set-split-mix-ratio(int, float);        // split instance-id, ratio
     callback set-split-type(int, string);            // split instance-id, "ab", "mix" or "lr"
     callback set-split-pan(int, float, float);       // split instance-id, pan A, pan B
+    callback set-split-input(int, int, int);         // split instance-id, branch (0 A, 1 B), input (-1 the chain)
 
     callback load-preset(string);
     callback save-preset(string);   // as a new preset
@@ -1517,6 +1518,7 @@ export component App inherits Window {
                 add-focused: root.add-focused;
                 stereo-mode <=> root.stereo-mode;
                 drop-slots: root.drop-slots;
+                inputs: root.routing-inputs;
                 parameters: root.selected-parameters;
                 strip-count: root.selected-strip-count;
                 uses-file: root.selected-uses-file;
@@ -1589,6 +1591,9 @@ export component App inherits Window {
                 }
                 pan-changed(id, a, b) => {
                     root.set-split-pan(id, a, b);
+                }
+                input-changed(id, branch, input) => {
+                    root.set-split-input(id, branch, input);
                 }
                 split-type-clicked(id) => {
                     root.target-split-index = id;

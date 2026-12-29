@@ -56,6 +56,11 @@ pub enum ChainNode {
         /// -1.0 = left, 0.0 = centre (both sides), 1.0 = right
         #[serde(default)]
         pan: [f32; 2],
+        /// What feeds the top and bottom branches: the signal reaching the
+        /// split (None), or an input of the interface (0 = the first), so
+        /// a second player can have a branch of their own
+        #[serde(default, skip_serializing_if = "is_chain_fed")]
+        branch_inputs: [Option<usize>; 2],
         /// Audio inputs
         num_inputs: usize,
         /// Audio outputs
@@ -84,6 +89,12 @@ impl ChainNode {
             ChainNode::Split { enabled, .. } => *enabled,
         }
     }
+}
+
+/// True when both branches of a split take the signal reaching it (what
+/// a preset leaves out)
+fn is_chain_fed(inputs: &[Option<usize>; 2]) -> bool {
+    inputs.iter().all(Option::is_none)
 }
 
 /// Every node of `nodes`, splits included, in processing order: a split,
@@ -147,6 +158,7 @@ mod tests {
             ab_select_a: true,
             mix_ratio: 0.5,
             pan: [0.0; 2],
+            branch_inputs: [None; 2],
             num_inputs: 1,
             num_outputs: 1,
         }
@@ -171,5 +183,31 @@ mod tests {
             .map(ChainNode::instance_id)
             .collect();
         assert_eq!(inside, [2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn splits_of_older_presets_take_the_chain_on_both_branches() {
+        let old = r#"{"Split": {"instance_id": 2, "split_type": "Lr", "enabled": true,
+            "top_chain": [], "bottom_chain": [], "ab_select_a": true, "mix_ratio": 0.5,
+            "num_inputs": 1, "num_outputs": 1}}"#;
+        let node: ChainNode = serde_json::from_str(old).unwrap();
+        assert!(matches!(
+            node,
+            ChainNode::Split {
+                branch_inputs: [None, None],
+                ..
+            }
+        ));
+        // Written back the same way; an input on a branch is kept
+        assert!(!serde_json::to_string(&node)
+            .unwrap()
+            .contains("branch_inputs"));
+        let mut fed = split(2, vec![], vec![]);
+        if let ChainNode::Split { branch_inputs, .. } = &mut fed {
+            *branch_inputs = [None, Some(1)];
+        }
+        let json = serde_json::to_string(&fed).unwrap();
+        assert!(json.contains(r#""branch_inputs":[null,1]"#), "{json}");
+        assert_eq!(serde_json::from_str::<ChainNode>(&json).unwrap(), fed);
     }
 }

@@ -57,6 +57,7 @@ fn preset() -> Preset {
                 ab_select_a: true,
                 mix_ratio: 0.5,
                 pan: [0.0, 0.0],
+                branch_inputs: [None; 2],
                 num_inputs: 1,
                 num_outputs: 1,
             },

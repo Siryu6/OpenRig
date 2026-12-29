@@ -304,6 +304,11 @@ What OpenRig does, in more technical detail than the
   shows the tone picture.
 - **Chain with splits**: serial chain plus nested A/B, Mix and L/R splits;
   a split's type can be changed from the rack (its blocks are kept).
+- **Two players on one board**: each branch of a split takes the chain's
+  signal or its own interface input (plug button on the split, `IN 2` tag
+  in the rack), so a second guitarist or a bassist on input 2 gets a branch
+  of their own, routed to their own output. Live, click-free change; a
+  missing input plays silence. See [ROUTING.md](ROUTING.md#split-branch-inputs).
 - **Latency compensation**: a plugin that reports latency
   (`lv2:reportsLatency`, e.g. a lookahead compressor or a pitch shifter)
   stays in time with the rest. The other branch of a split, the dry signal

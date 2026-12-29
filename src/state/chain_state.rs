@@ -217,6 +217,7 @@ impl EffectChainState {
             ab_select_a: true,
             mix_ratio: 0.5,
             pan: [0.0, 0.0],
+            branch_inputs: [None; 2],
             num_inputs: 1,
             num_outputs: 1,
         };
@@ -448,6 +449,30 @@ impl EffectChainState {
         }
     }
 
+    /// Feed branch `branch` (0 top, 1 bottom) of a split with an input
+    /// of the interface (0 = the first), or with the signal reaching the
+    /// split (None)
+    pub fn set_split_input(
+        &mut self,
+        split_id: usize,
+        branch: usize,
+        input: Option<usize>,
+    ) -> Result<()> {
+        match find_in_mut(&mut self.nodes, split_id) {
+            Some(ChainNode::Split { branch_inputs, .. }) => {
+                let slot = branch_inputs
+                    .get_mut(branch)
+                    .ok_or_else(|| anyhow!("A split has no branch {}", branch))?;
+                if let Some(i) = input.filter(|&i| i >= crate::audio::routing::MAX_PORTS) {
+                    return Err(anyhow!("No input {}", i + 1));
+                }
+                *slot = input;
+                Ok(())
+            }
+            _ => Err(anyhow!("Node {} is not a split", split_id)),
+        }
+    }
+
     pub fn parameters(&self, instance_id: usize) -> &[f32] {
         self.params
             .get(&instance_id)
@@ -583,6 +608,7 @@ impl EffectChainState {
                         split_type,
                         top_chain,
                         bottom_chain,
+                        branch_inputs,
                         num_inputs,
                         num_outputs,
                         ..
@@ -595,6 +621,8 @@ impl EffectChainState {
                         ab_select_a: true,
                         mix_ratio: 0.5,
                         pan: [0.0; 2],
+                        // Not changed by scenes: an edit of the preset
+                        branch_inputs,
                         num_inputs,
                         num_outputs,
                     },

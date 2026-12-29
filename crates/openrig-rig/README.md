@@ -99,6 +99,7 @@ Fields the view reads (everything else is carried untouched):
 | `Split.split_type` | `"Ab"` (one branch heard), `"Mix"` (blended), `"Lr"` (top left, bottom right) |
 | `Split.top_chain` / `bottom_chain` | Branches A and B, nodes again |
 | `Split.ab_select_a`, `mix_ratio`, `enabled` | Split settings |
+| `Split.branch_inputs` | Optional: what feeds the top and bottom branches, `null` for the signal reaching the split or an interface input (0 = the first), e.g. `[null, 1]`. Absent: both from the split |
 | `chain.files` | `{"<instance_id>": "<path>"}`: the model or impulse response of a built-in block |
 | `chain.param_files` | `{"<instance_id>": {"<parameter URI>": "<path>"}}`: files of LV2 plugins |
 | `chain.colors` | `{"<instance_id>": "<colour name>"}`: colours the user chose; a name outside the palette (see [`display`](#display)) is ignored by the app. The colour actually drawn is in `display` |
