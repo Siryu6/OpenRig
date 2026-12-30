@@ -238,15 +238,15 @@ fn leave(io: &ChainIo, own: bool, mark: Option<usize>) -> Option<usize> {
 }
 
 /// Process `nodes` as a branch fed by an input of the interface (`own`)
-/// or not
+/// or not, starting at `at` (the latency and last send where the split is)
 fn process_branch(
     nodes: &mut [ProcNode],
     l: &mut [f32],
     r: &mut [f32],
     io: &mut ChainIo,
     own: bool,
+    at: (usize, Option<usize>),
 ) {
-    let at = (io.latency, io.send_mark);
     enter(io, own, at);
     process_nodes(nodes, l, r, io);
     io.send_mark = leave(io, own, at.1);
@@ -287,10 +287,9 @@ fn process_branches(
         }
         Offload::None => {
             // Each branch starts where the split does
-            process_branch(top, tl, tr, io, own[0]);
-            let top_mark = std::mem::replace(&mut io.send_mark, at.1);
-            io.latency = at.0;
-            process_branch(bottom, bl, br, io, own[1]);
+            process_branch(top, tl, tr, io, own[0], at);
+            let top_mark = io.send_mark;
+            process_branch(bottom, bl, br, io, own[1], at);
             io.send_mark = io.send_mark.max(top_mark);
         }
     }
@@ -463,7 +462,8 @@ impl SplitProc {
             if let Some(feed) = self.feeds.get_mut(side) {
                 feed.run(l, self.stereo_in.then_some(&mut *r), io);
             }
-            process_branch(branch, l, r, io, own[side]);
+            let at = (io.latency, io.send_mark);
+            process_branch(branch, l, r, io, own[side], at);
             let delay = self.delays()[side];
             let right = branch_stereo.then_some(&mut *r);
             compensate(&mut self.compensation, side, !ran[side], delay, l, right);

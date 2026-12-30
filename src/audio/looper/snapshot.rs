@@ -30,29 +30,6 @@ pub struct LoopAudio {
 }
 
 impl LoopAudio {
-    /// One loop on the first track, at full level
-    pub fn single(
-        frames: Vec<f32>,
-        sample_rate: u32,
-        bpm: f32,
-        beats_per_bar: u8,
-        bars: usize,
-    ) -> Self {
-        Self {
-            tracks: vec![TrackAudio {
-                track: 0,
-                frames,
-                level: 1.0,
-                muted: false,
-            }],
-            sample_rate,
-            bpm,
-            beats_per_bar,
-            bars,
-            base: 0,
-        }
-    }
-
     /// Frames of the base (see [`LoopAudio::base`])
     pub fn base_frames(&self) -> usize {
         if self.base > 0 {
@@ -77,7 +54,7 @@ impl LoopAudio {
             .filter(|&n| n > 0);
         let longest = lengths.clone().max().unwrap_or(0);
         let together = lengths.try_fold(1usize, |all, n| (all / gcd(all, n)).checked_mul(n));
-        let most = ((self.sample_rate as f32).min(MAX_LOOP_RATE) * MAX_LOOP_SECONDS) as usize;
+        let most = max_samples(self.sample_rate as f32);
         let length = together
             .filter(|&n| n <= most.max(longest))
             .unwrap_or(longest);
@@ -364,16 +341,7 @@ impl Looper {
             }
             let l = &mut *l;
             for track in &mut l.tracks {
-                // Moved out without giving up the room for every layer: the
-                // audio thread pushes overdub layers and must not reallocate
-                l.garbage.append(&mut track.layers);
-                l.garbage.append(&mut track.undone);
-                track.length = 0;
-                track.playhead = 0;
-                track.stopping = false;
-                track.state = LooperState::Stopped;
-                track.wave = [0.0; WAVE_POINTS];
-                track.wave_point = usize::MAX;
+                track.reset(&mut l.garbage);
             }
             for one in loaded {
                 let track = &mut l.tracks[one.track];
@@ -387,15 +355,12 @@ impl Looper {
                 track.muted = one.muted;
                 track.gain = track.target_gain();
             }
+            l.reset_grid();
             l.base = base;
-            l.grid = 0;
-            l.fraction = 0.0;
-            l.half_speed = false;
             l.count = 0;
             l.end_at = None;
             l.beat_length = beat_length;
             l.bar_length = beat_length * beats;
-            l.click_beat = usize::MAX;
             l.wave_version += 1;
             l.loop_id += 1;
             l.publish();

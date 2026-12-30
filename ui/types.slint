@@ -164,10 +164,11 @@ export enum LooperState {
 export struct LooperLane {
     state: LooperState,
     muted: bool,
-    level: float,       // 0.0 .. 1.0
+    level: float,       // 0.0 .. 1.0 from the slider (the engine takes up to 2.0)
     length: float,      // seconds
     position: float,    // seconds
     wave: [float],      // peaks 0..1 from its start to its end
+    bars: int,          // bar lines (0: not whole bars)
 }
 
 // A loop saved by the looper

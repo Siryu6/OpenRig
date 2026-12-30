@@ -1,5 +1,86 @@
 use super::*;
 
+/// What the tests read of the looper and its loops (the UI reads the
+/// status)
+impl Looper {
+    /// State of the selected track
+    fn state(&self) -> LooperState {
+        self.track().state
+    }
+
+    /// Loop length of the selected track in seconds (while recording: the
+    /// length so far)
+    fn loop_length_seconds(&self) -> f32 {
+        self.track().shown_length() as f32 / self.sample_rate
+    }
+
+    /// Where the selected track plays, 0 when stopped
+    fn position_seconds(&self) -> f32 {
+        self.track().position() as f32 / self.sample_rate
+    }
+
+    fn layer_count(&self) -> usize {
+        self.track().layers.len()
+    }
+
+    /// Overdubs on top of the selected track's recording
+    fn overdub_count(&self) -> usize {
+        self.layer_count().saturating_sub(1)
+    }
+
+    fn half_speed(&self) -> bool {
+        self.half_speed
+    }
+
+    fn muted(&self, track: usize) -> bool {
+        self.tracks.get(track).is_some_and(|t| t.muted)
+    }
+
+    /// Overview of the selected loop (see [`Looper::fill_waveform`]),
+    /// empty without a loop
+    fn waveform(&self) -> Vec<f32> {
+        let mut wave = [0.0; WAVE_POINTS];
+        let len = self.fill_waveform(self.selected, &mut wave);
+        wave[..len].to_vec()
+    }
+
+    /// Longest of [`LENGTH_BARS`] a recording at `bpm` in the bars of the
+    /// settings can last
+    fn longest_length(&self, bpm: f32) -> u8 {
+        longest_length(
+            self.sample_rate,
+            self.max_samples,
+            bpm,
+            self.settings.beats_per_bar,
+        )
+    }
+}
+
+impl LoopAudio {
+    /// One loop on the first track, at full level
+    pub(crate) fn single(
+        frames: Vec<f32>,
+        sample_rate: u32,
+        bpm: f32,
+        beats_per_bar: u8,
+        bars: usize,
+    ) -> Self {
+        Self {
+            tracks: vec![TrackAudio {
+                track: 0,
+                frames,
+                level: 1.0,
+                muted: false,
+            }],
+            sample_rate,
+            bpm,
+            beats_per_bar,
+            bars,
+            base: 0,
+        }
+    }
+}
+
 /// Left output for `value` on the left and `value / 2` on the right;
 /// checks that the right side follows
 fn run(looper: &mut Looper, value: f32, n: usize) -> Vec<f32> {
@@ -377,6 +458,8 @@ fn a_fixed_length_too_long_for_the_buffer_is_shortened() {
     assert_eq!(looper.state(), LooperState::Playing);
     assert_eq!(looper.loop_length_seconds(), 16.0);
     assert_eq!(looper.loop_bars(), 4);
+    // The lane draws them too
+    assert_eq!(looper.status().tracks[0].bars, 4);
 
     // Not even one bar fits: a free recording, up to the full buffer
     let mut looper = Looper::new(1000.0);
@@ -698,7 +781,10 @@ fn the_monitor_follows_the_looper() {
     let looper = Mutex::new(Looper::new(1000.0)); // 30000 frames max
     let monitor = looper.locked().monitor();
     Looper::control(&looper, |l| l.record());
-    assert_eq!(monitor.status().unwrap().state, LooperState::Recording);
+    assert_eq!(
+        monitor.status().unwrap().tracks[0].state,
+        LooperState::Recording
+    );
     // A recording's overview: at most every 40 ms (40 frames here)
     let mut l = looper.locked();
     run(&mut l, 0.5, 10);
@@ -1424,4 +1510,30 @@ fn the_mixdown_stays_within_the_buffer() {
     assert_eq!(mix(&[300, 400]).mixdown().len(), 2 * 1200);
     // Together only after more than 3 minutes: the longest
     assert_eq!(mix(&[90_000, 120_000]).mixdown().len(), 2 * 120_000);
+}
+
+#[test]
+fn undo_on_a_cued_overdub_cancels_only_it() {
+    let mut looper = one_track_playing();
+    looper.record();
+    run(&mut looper, 0.25, 100);
+    looper.play();
+    looper.overdub();
+    run(&mut looper, 0.25, 100);
+    looper.play();
+    assert_eq!(looper.layer_count(), 2);
+    looper.stop();
+    run(&mut looper, 0.0, 20);
+    looper.overdub();
+    assert_eq!(looper.state(), LooperState::Cued);
+    looper.undo();
+    // The overdub already recorded stays
+    assert_eq!(looper.layer_count(), 2);
+    let mut frames = 0;
+    while looper.state() == LooperState::Cued && frames < 300 {
+        run(&mut looper, 0.0, 1);
+        frames += 1;
+    }
+    assert_eq!(looper.state(), LooperState::Playing);
+    assert_eq!(looper.layer_count(), 2);
 }

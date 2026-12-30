@@ -202,7 +202,6 @@ component Lane inherits Rectangle {
         Text {
             width: 84px;
             text: root.lane.muted && root.lane.length > 0 ? "MUTED"
-                : root.lane.state == LooperState.Stopped && root.lane.length == 0 ? "EMPTY"
                 : LaneState.label(root.lane.state, root.lane.length, false, 0);
             color: root.lane.muted ? Theme.text-muted : root.tone;
             font-size: Theme.font-caption;
@@ -213,6 +212,7 @@ component Lane inherits Rectangle {
         LoopWave {
             horizontal-stretch: 1;
             wave: root.lane.wave;
+            bars: root.lane.bars;
             progress: root.lane.length > 0 ? max(0, min(1, root.lane.position / root.lane.length)) : 0;
             playhead: root.lane.state == LooperState.Playing || root.lane.state == LooperState.Overdubbing;
             tone: root.lane.muted || root.lane.state == LooperState.Stopped ? Theme.text-muted : root.tone;
@@ -401,10 +401,11 @@ export component LooperView inherits Rectangle {
                     }
                 }
 
+                // As tall as the display has room for, in reason
                 for lane[i] in root.lanes: Lane {
-                    vertical-stretch: 1;
                     min-height: 26px;
-                    max-height: 40px;
+                    preferred-height: 52px;
+                    max-height: 64px;
                     number: i + 1;
                     lane: lane;
                     selected: i == root.selected;
@@ -638,7 +639,7 @@ export component LooperView inherits Rectangle {
             }
             // The track the keys and the level act on
             Stepper {
-                width: 140px;
+                width: 170px;
                 focused: root.focused == 19;
                 adjusting: root.adjusting;
                 text: "Track " + (root.selected + 1);

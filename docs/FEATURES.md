@@ -485,7 +485,8 @@ What OpenRig does, in more technical detail than the
   thread), with one more kept ready for the next recording; each overdub
   gets the loop's length only. Undo takes the last overdub off and Redo puts it back (MIDI CC63
   and CC73), several steps either way, until a new overdub, recording,
-  clear or load. **First note**: Record arms the looper (WAITING FOR A
+  clear or load; on an overdub still waiting for the other loops, Undo
+  only cancels it. **First note**: Record arms the looper (WAITING FOR A
   NOTE) and the recording starts on the first note played, when the input
   reaches about -34 dBFS, with the 10 ms before it kept so the attack is
   not cut; it goes before the count-in, a fixed length counts from there,
