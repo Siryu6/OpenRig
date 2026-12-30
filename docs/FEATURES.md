@@ -361,7 +361,7 @@ What OpenRig does, in more technical detail than the
   goes by pages (arrows on the right) when it does not fit the screen. Arrange, in the
   editor, sets the order of a plugin's controls and which ones the knob
   strip shows, for every instance of the plugin (Reset goes back to the
-  plugin's order). Hold (0.35 s) and
+  plugin's order). Hold (about half a second) and
   release in place to bypass, hold and drag to move a block anywhere,
   including into a split branch. A quick swipe scrolls the rack.
 - **Real-time safe audio**: chains are built off the audio thread and swapped
