@@ -23,6 +23,8 @@ HeadRush, a Quad Cortex, a Boss…) works as is.
 | CC70 metronome on / off | None common (Helix Stadium uses a panel-button CC; Quad Cortex has none): a CC the Helix map leaves free |
 | CC73 looper redo, CC75 looper first note | None common (the Helix toggles undo and redo on CC63, one step only): CCs the Helix map leaves free, CC74 left to MPE synths (timbre) |
 | CC76 looper track, CC77 track mute | None common (the Helix looper has one track; Boss RC loopers map their tracks per unit): the next CCs the Helix map leaves free |
+| CC102–107 knob strip encoders turning, CC108–112 their push buttons | None common (Helix and Quad Cortex take no relative knobs for their parameters; MIDI control surfaces such as the Behringer X-Touch Mini send relative CCs of the user's choice): the MIDI specification leaves CC102–119 undefined, so no defined synth control is taken from the plugins |
+| Relative knobs in binary offset (64 ± n) | A relative mode every control surface offers (Behringer's "Relative 2", often named "binary offset"), as CC57 already reads |
 | MIDI clock (24 ppqn) drives the tempo, MIDI Start the first beat of the bar | MIDI 1.0 specification |
 | CC learn on any parameter, saved with the preset | Helix controller assign, Quad Cortex, Kemper |
 | The expression pedal assigned to a wah when it is added; auto on / off when the pedal moves | Helix / HX (EXP 1, wah auto-engage), Boss GT-1000, HeadRush |
@@ -53,14 +55,20 @@ HeadRush, a Quad Cortex, a Boss…) works as is.
 | CC75 | Looper: first note, 0–63 off, 64–127 on (Record then waits for the first note played) |
 | CC76 | Looper track: 0–3 track 1–4, 4 next, 5 previous (wrapping around). The looper CCs above act on the selected track |
 | CC77 | Looper: mute the selected track, 0–63 off, 64–127 on (it plays on, silent) |
+| CC102–106 | Knob strip encoders 1–5, as the I2C encoders turning: relative, as CC57 |
+| CC107 | Knob strip encoder 6, as the 6th I2C encoder: turns the strip's pages (relative, as CC57) |
+| CC108–112 | Knob strip encoders 1–5, as the I2C encoders' buttons: down at 64–127, up at 0–63. Released before 600 ms = press, held = long press |
 
 Loading the preset or the slot already active does nothing, so a controller
 that resends its PC does not interrupt tails.
 
-CC0, CC32, CC49–73, CC75–77 and CC120–127 (channel mode) are reserved: they
-cannot be learned. A preset that learned CC73 or CC75–77 before they drove the
-looper keeps the assignment, but the looper takes the messages: learn
-another CC.
+CC0, CC32, CC49–73, CC75–77, CC102–112 and CC120–127 (channel mode) are
+reserved: they cannot be learned, nor set as the expression pedal, and do
+not reach the LV2 plugins. A preset that learned CC73 or CC75–77 before they
+drove the looper, or CC102–112 before they drove the knob strip, keeps the
+assignment, but the fixed map takes the messages: learn another CC. An
+expression pedal set on CC102–112 before is dropped when the session loads
+(Settings → MIDI shows **None**): set it again on another CC.
 
 ### Navigation
 
@@ -74,6 +82,29 @@ mode (often called "Relative 1", "binary offset" or "64 ± n"), and a button
 to send CC58 as a momentary switch (127 down, 0 up). An absolute knob (0–127)
 is not suited: each value would read as a big jump. They keep working while
 a block is learning MIDI, so **Done** can still be reached.
+
+### Knob strip encoders
+
+CC102–112 drive the rack's knob strip as the
+[I2C encoders](FEATURES.md#features) (**External encoders**) do, from a MIDI control surface with endless
+knobs (Behringer X-Touch Mini, Arturia BeatStep, a DAW controller): knob k
+turns the k-th knob of the strip's page shown, CC107 turns the pages, and
+the buttons do what the I2C encoders' buttons do (a knob: press = back to
+its value before the turns, hold = its default; a switch flips; a list opens
+on a press, the turns then move through it and a press picks). Like the I2C
+encoders, they act on the rack page, on the block selected.
+
+Set each knob of the controller to send its CC in a relative mode, binary
+offset (64 ± n, as CC57), and each knob's push button to send its CC as a
+momentary switch (127 down, 0 up). On the X-Touch Mini, in the X-Touch
+Editor: encoders 1–6 in **CC** mode, **Relative 2**, CC102 to CC107; the
+encoder pushes of knobs 1–5 as **CC**, **Momentary**, CC108 to CC112, with
+127 on and 0 off. An absolute knob (0–127) is not suited: each value would
+read as a big jump. A message moves at most 8 steps. A push button that
+sends no release (a toggle, or 127 only) still works: until a button has
+sent a release once, each message is a press, with no hold. The same goes
+for CC58. A push in **Toggle** mode sends 127 then 0 on alternate pushes:
+every other push would hold, so set **Momentary**.
 
 ## Learning a controller
 
