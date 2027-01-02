@@ -40,6 +40,18 @@ const BYPASS_TARGET: i32 = -1;
 /// knob at 0) cannot run through a whole list
 #[cfg(feature = "midi")]
 const NAVIGATE_MAX_STEPS: u8 = 8;
+/// Buttons that tell a press from a long press: navigation, then the
+/// five knob strip encoders
+const BUTTONS: usize = 6;
+#[cfg(feature = "midi")]
+const NAVIGATE_BUTTON: usize = 0;
+/// `strip-encoder` actions (as `strip_ui`)
+#[cfg(feature = "midi")]
+const STRIP_TURN: i32 = 0;
+#[cfg(feature = "midi")]
+const STRIP_PRESS: i32 = 1;
+#[cfg(feature = "midi")]
+const STRIP_LONG_PRESS: i32 = 2;
 
 #[derive(Default)]
 #[cfg_attr(not(feature = "midi"), allow(dead_code))]
@@ -55,10 +67,14 @@ struct Midi {
     learn_target: Option<MidiTarget>,
     /// Settings → MIDI: the next controller moved is the expression pedal
     learn_expression: bool,
-    /// Navigation button presses so far; the one held down (0: none),
-    /// until it is released or a long press consumes it
-    nav_presses: u32,
-    nav_held: u32,
+    /// Button presses so far (CC 58, CC 108–112); the one each button
+    /// holds down (0: none), until it is released or a long press
+    /// consumes it: the navigation button, then the strip encoders'
+    presses: u32,
+    held: [u32; BUTTONS],
+    /// The button came up once (0–63): a controller that only sends the
+    /// down message never gets a long press, each message is a press
+    releases: [bool; BUTTONS],
     timer: Option<slint::Timer>,
     #[cfg(feature = "midi")]
     io: Option<crate::midi_io::MidiIo>,
@@ -345,7 +361,26 @@ fn on_message(app: &App, state: &AppState, message: MidiMessage) {
             None => {}
         },
         MidiAction::Navigate(steps) => navigate(app, steps),
-        MidiAction::NavigateButton(down) => navigate_button(app, down),
+        MidiAction::NavigateButton(down) => button(
+            app,
+            NAVIGATE_BUTTON,
+            down,
+            |app| crate::press_key(app, slint::platform::Key::Return),
+            |app| crate::press_key(app, slint::platform::Key::Escape),
+        ),
+        // As the I2C encoders: `strip_ui` acts on the rack page only
+        MidiAction::StripTurn(encoder, steps) => app.invoke_strip_encoder(
+            encoder as i32,
+            STRIP_TURN,
+            i32::from(steps.clamp(-(NAVIGATE_MAX_STEPS as i8), NAVIGATE_MAX_STEPS as i8)),
+        ),
+        MidiAction::StripButton(encoder, down) => button(
+            app,
+            NAVIGATE_BUTTON + 1 + encoder,
+            down,
+            move |app| app.invoke_strip_encoder(encoder as i32, STRIP_PRESS, 0),
+            move |app| app.invoke_strip_encoder(encoder as i32, STRIP_LONG_PRESS, 0),
+        ),
         MidiAction::Controller { controller, value } => controlled(app, state, controller, value),
     }
 }
@@ -364,35 +399,60 @@ fn navigate(app: &App, steps: i8) {
     }
 }
 
-/// CC 58: as the encoder's button, Return when released, or Escape once
-/// held for a long press
+/// A button sent as a CC, down at 64–127 and up at 0–63, as a hardware
+/// encoder's: `press` when it comes up before a long press, `hold` once
+/// held that long (nothing more when it comes up). Until the button has
+/// come up once, each down message is a press: a controller that sends no
+/// release would else hold every press (the strip resetting its knob).
+/// CC 58 sends Return and Escape; CC 108–112 the strip encoders' press and
+/// long press.
 #[cfg(feature = "midi")]
-fn navigate_button(app: &App, down: bool) {
-    use slint::platform::Key;
+fn button(
+    app: &App,
+    button: usize,
+    down: bool,
+    press: impl Fn(&App) + 'static,
+    hold: impl Fn(&App) + 'static,
+) {
+    let slot = button;
+    if slot >= BUTTONS {
+        return;
+    }
     if !down {
-        if MIDI.with(|m| std::mem::take(&mut m.borrow_mut().nav_held)) != 0 {
-            crate::press_key(app, Key::Return);
+        let held = MIDI.with(|m| {
+            let mut m = m.borrow_mut();
+            m.releases[slot] = true;
+            std::mem::take(&mut m.held[slot])
+        });
+        if held != 0 {
+            press(app);
         }
         return;
     }
-    let press = MIDI.with(|m| {
+    let id = MIDI.with(|m| {
         let mut m = m.borrow_mut();
-        m.nav_presses = m.nav_presses.wrapping_add(1).max(1);
-        m.nav_held = m.nav_presses;
-        m.nav_presses
+        m.releases[slot].then(|| {
+            m.presses = m.presses.wrapping_add(1).max(1);
+            m.held[slot] = m.presses;
+            m.presses
+        })
     });
+    let Some(id) = id else {
+        press(app);
+        return;
+    };
     let weak = app.as_weak();
     slint::Timer::single_shot(pedalboard::hardware::LONG_PRESS, move || {
         let held = MIDI.with(|m| {
             let mut m = m.borrow_mut();
-            let held = m.nav_held == press;
+            let held = m.held[slot] == id;
             if held {
-                m.nav_held = 0;
+                m.held[slot] = 0;
             }
             held
         });
         if let (true, Some(app)) = (held, weak.upgrade()) {
-            crate::press_key(&app, Key::Escape);
+            hold(&app);
         }
     });
 }

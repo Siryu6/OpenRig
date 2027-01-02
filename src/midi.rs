@@ -29,6 +29,9 @@
 //! | CC 75 | Looper: first note, 0–63 off, 64–127 on: Record then waits for a note (CC 74 is left to MPE synths) |
 //! | CC 76 | Looper track: 0–3 track 1–4, 4 next, 5 previous (the keys above act on it) |
 //! | CC 77 | Looper: mute the selected track, 0–63 off, 64–127 on |
+//! | CC 102–106 | Knob strip encoders 1–5, as the I2C encoders turning: relative, as CC 57 |
+//! | CC 107 | Knob strip encoder 6: turns the strip's pages |
+//! | CC 108–112 | Knob strip encoders 1–5 pushed: down at 64–127, up at 0–63; released quickly = press, held = long press |
 //! | MIDI clock | Tempo (when enabled) |
 //! | MIDI Start | The bar starts again on its first beat (when the clock is followed) |
 //!
@@ -77,6 +80,17 @@ impl Default for MidiSettings {
 }
 
 impl MidiSettings {
+    /// Back to what the app accepts, for settings saved by an older
+    /// version or by hand: an unknown channel listens to all of them, and
+    /// an expression pedal on a CC the fixed map took since then is
+    /// dropped (returned, to say so), else the map would eat its messages
+    pub fn sanitize(&mut self) -> Option<u8> {
+        if self.channel > 16 {
+            self.channel = OMNI;
+        }
+        self.expression.take_if(|cc| *cc > 127 || is_global(*cc))
+    }
+
     /// Whether messages of `channel` (0–15) are listened to
     pub fn listens(&self, channel: u8) -> bool {
         self.channel == OMNI || self.channel == channel + 1
@@ -249,6 +263,12 @@ pub enum MidiAction {
     Navigate(i8),
     /// CC 58: the navigation button, and whether it is down (64–127)
     NavigateButton(bool),
+    /// CC 102–107: turn knob strip encoder n (from 0; the last one turns
+    /// the pages) by n steps (negative: left)
+    StripTurn(usize, i8),
+    /// CC 108–112: the button of knob strip encoder n (from 0), and
+    /// whether it is down (64–127)
+    StripButton(usize, bool),
     /// A CC with no global meaning, for the learned assignments
     Controller {
         controller: u8,
@@ -285,13 +305,26 @@ pub const CC_LOOPER_REDO: u8 = 73;
 pub const CC_LOOPER_FIRST_NOTE: u8 = 75;
 pub const CC_LOOPER_TRACK: u8 = 76;
 pub const CC_LOOPER_MUTE: u8 = 77;
+/// The knob strip encoders (as the I2C ones): five knobs and the page
+/// encoder turning, as CC 57, then the five knobs' buttons, as CC 58. In
+/// the range the MIDI specification leaves undefined, so no defined synth
+/// control is taken from the plugins
+pub const CC_STRIP_FIRST: u8 = 102;
+pub const CC_STRIP_LAST: u8 = CC_STRIP_FIRST + 10;
+pub const CC_STRIP_TURN: std::ops::RangeInclusive<u8> = CC_STRIP_FIRST..=CC_STRIP_FIRST + 5;
+pub const CC_STRIP_BUTTON: std::ops::RangeInclusive<u8> = CC_STRIP_FIRST + 6..=CC_STRIP_LAST;
 
 /// CCs with a global meaning (or reserved for one, as on Helix): they
 /// cannot be learned by a block
 pub fn is_global(controller: u8) -> bool {
     matches!(
         controller,
-        CC_BANK_MSB | CC_BANK | 49..=73 | CC_LOOPER_FIRST_NOTE..=CC_LOOPER_MUTE | 120..=127
+        CC_BANK_MSB
+            | CC_BANK
+            | 49..=73
+            | CC_LOOPER_FIRST_NOTE..=CC_LOOPER_MUTE
+            | CC_STRIP_FIRST..=CC_STRIP_LAST
+            | 120..=127
     )
 }
 
@@ -311,6 +344,7 @@ pub fn global_name(controller: u8) -> &'static str {
         CC_METRONOME => "the metronome",
         CC_MODE => "the footswitch mode",
         CC_PRESET_STEP => "presets",
+        CC_STRIP_FIRST..=CC_STRIP_LAST => "the knob strip encoders",
         120..=127 => "channel mode messages",
         _ => "future global commands",
     }
@@ -395,6 +429,17 @@ pub fn action(message: MidiMessage, settings: &MidiSettings) -> Option<MidiActio
                 steps => Some(MidiAction::Navigate(steps)),
             },
             CC_NAVIGATE_BUTTON => Some(MidiAction::NavigateButton(high(value))),
+            c if CC_STRIP_TURN.contains(&c) => match navigation_steps(value) {
+                0 => None,
+                steps => Some(MidiAction::StripTurn(
+                    usize::from(c - CC_STRIP_TURN.start()),
+                    steps,
+                )),
+            },
+            c if CC_STRIP_BUTTON.contains(&c) => Some(MidiAction::StripButton(
+                usize::from(c - CC_STRIP_BUTTON.start()),
+                high(value),
+            )),
             c if is_global(c) => None,
             controller => Some(MidiAction::Controller { controller, value }),
         },
@@ -618,6 +663,19 @@ mod tests {
         assert_eq!(act(cc(58, 127)), Some(MidiAction::NavigateButton(true)));
         assert_eq!(act(cc(58, 0)), Some(MidiAction::NavigateButton(false)));
         assert_eq!(global_name(57), "navigation");
+        // Knob strip encoders: relative knobs (the 6th turns the pages)
+        // and the five knobs' buttons
+        assert_eq!(act(cc(102, 65)), Some(MidiAction::StripTurn(0, 1)));
+        assert_eq!(act(cc(106, 62)), Some(MidiAction::StripTurn(4, -2)));
+        assert_eq!(act(cc(107, 66)), Some(MidiAction::StripTurn(5, 2)));
+        assert_eq!(act(cc(104, 64)), None);
+        assert_eq!(act(cc(108, 127)), Some(MidiAction::StripButton(0, true)));
+        assert_eq!(act(cc(112, 0)), Some(MidiAction::StripButton(4, false)));
+        assert_eq!(global_name(102), "the knob strip encoders");
+        assert_eq!(global_name(112), "the knob strip encoders");
+        assert!(is_global(107) && is_global(110));
+        assert!(!is_global(101) && !is_global(113));
+        assert_eq!((*CC_STRIP_TURN.start(), *CC_STRIP_BUTTON.end()), (102, 112));
         assert_eq!(act(cc(70, 127)), Some(MidiAction::Metronome(true)));
         assert_eq!(act(cc(70, 0)), Some(MidiAction::Metronome(false)));
         assert_eq!(global_name(70), "the metronome");
@@ -675,6 +733,24 @@ mod tests {
         assert_eq!(switch_move(false, true, false), Release);
         assert_eq!(switch_move(false, true, true), Release);
         assert_eq!(switch_move(true, true, true), Press);
+    }
+
+    #[test]
+    fn sanitize_drops_an_expression_pedal_the_map_took() {
+        let mut settings = MidiSettings {
+            channel: 20,
+            expression: Some(104),
+            ..MidiSettings::default()
+        };
+        assert_eq!(settings.sanitize(), Some(104));
+        assert_eq!((settings.channel, settings.expression), (OMNI, None));
+        let mut settings = MidiSettings {
+            channel: 3,
+            expression: Some(2),
+            ..MidiSettings::default()
+        };
+        assert_eq!(settings.sanitize(), None);
+        assert_eq!((settings.channel, settings.expression), (3, Some(2)));
     }
 
     #[test]
@@ -769,6 +845,8 @@ mod tests {
         assert_eq!(for_plugins(&[0xc0, 3], &omni), None);
         assert_eq!(for_plugins(&[0xb0, 69, 1], &omni), None);
         assert_eq!(for_plugins(&[0xb0, 57, 65], &omni), None);
+        assert_eq!(for_plugins(&[0xb0, 105, 65], &omni), None);
+        assert!(for_plugins(&[0xb0, 91, 40], &omni).is_some());
         assert_eq!(for_plugins(&[0xf8], &omni), None);
         assert_eq!(for_plugins(&[0x90, 60], &omni), None);
         let ch2 = MidiSettings { channel: 2, ..omni };

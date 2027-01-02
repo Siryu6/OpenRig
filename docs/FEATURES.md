@@ -528,7 +528,7 @@ What OpenRig does, in more technical detail than the
   hot-plugged. Helix-compatible map: Program Change and CC0 banks for
   presets (or setlist slots), CC69 scenes, CC64 tap, CC68 tuner, CC70 metronome, CC49–56
   footswitches, CC60–63, CC66, CC73 and CC75–77 looper, CC57–58 navigate the screen like
-  the encoder; MIDI clock sets the tempo; MIDI learn on any
+  the encoder, CC102–112 turn and push the knob strip like the I2C encoders; MIDI clock sets the tempo; MIDI learn on any
   block parameter or on / off (expression pedals) with a heel / toe range,
   saved with the preset; an expression pedal set once in Settings → MIDI
   is assigned to the pedal of every block that has one (a wah stating
@@ -577,6 +577,8 @@ What OpenRig does, in more technical detail than the
   detent, reverse; it says which addresses answered. Without boards, keys
   `a s d f g h` turn encoders 1–6 (shifted: the other way) and `z x c v b n`
   press them (shifted: hold), on the rack page.
+  A MIDI controller with endless knobs does the same with CC102–107 and
+  CC108–112 (see [MIDI.md](MIDI.md#knob-strip-encoders)).
   The M5Stack 8Angle (0x43) has potentiometers instead: pots 1–5 set the
   parameters of the strip's page shown across their range (log scale for
   frequencies, rounded for integers, a list's options first to last, a

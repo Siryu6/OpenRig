@@ -162,8 +162,11 @@ impl AppState {
         *self.rig_author.locked() = session.rig_author;
         self.tuner.locked().set_settings(session.tuner);
         let mut midi = session.midi;
-        if midi.channel > 16 {
-            midi.channel = crate::midi::OMNI;
+        if let Some(cc) = midi.sanitize() {
+            warn!(
+                cc,
+                "Expression pedal CC now belongs to the fixed MIDI map: set another one"
+            );
         }
         *self.midi.locked() = midi;
         if let Some(scene_id) = &session.scene_id {
