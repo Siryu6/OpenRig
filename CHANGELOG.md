@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0](https://github.com/Siryu6/OpenRig/compare/v0.35.0...v0.36.0) - 2027-01-02
+
+### Added
+
+- *(midi)* CC102–112 drive the knob strip like the I2C encoders ([#454](https://github.com/Siryu6/OpenRig/pull/454))
+- *(ui)* easier editing on a touchscreen ([#451](https://github.com/Siryu6/OpenRig/pull/451))
+
 ## [0.35.0](https://github.com/Siryu6/OpenRig/compare/v0.34.1...v0.35.0) - 2026-12-29
 
 ### Added
