@@ -1,5 +1,6 @@
 import { PlotColors, Theme } from "../theme.slint";
 import { PlotHandle } from "../types.slint";
+import { DragArea } from "drag_area.slint";
 
 // Pieces of the views drawn above a block's parameters (EQ, level curve,
 // scope) and of the Routing view's output EQ. Rust draws them
@@ -235,14 +236,21 @@ export component Handle inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    touch := TouchArea {
+    touch := DragArea {
         enabled: root.handle.shown;
-        moved => {
-            if !self.pressed {
+        // Where the finger holds the dot, from its centre: it follows without a jump
+        property <length> grip-x;
+        property <length> grip-y;
+        drag-started => {
+            self.grip-x = self.mouse-x - root.hit / 2;
+            self.grip-y = self.mouse-y - root.hit / 2;
+        }
+        dragged => {
+            if !self.dragging {
                 return;
             }
-            let fx = (root.x - root.plot-x + self.mouse-x) / root.plot-width;
-            let fy = 1 - (root.y - root.plot-y + self.mouse-y) / root.plot-height;
+            let fx = (root.x - root.plot-x + self.mouse-x - self.grip-x) / root.plot-width;
+            let fy = 1 - (root.y - root.plot-y + self.mouse-y - self.grip-y) / root.plot-height;
             root.drag(max(0, min(1, fx)), max(0, min(1, fy)));
         }
         changed pressed => {
@@ -250,7 +258,7 @@ export component Handle inherits Rectangle {
                 root.released();
             }
         }
-        double-clicked => {
+        double-tapped => {
             root.double-tapped();
         }
     }
@@ -270,5 +278,8 @@ export component BlockHandle inherits Handle {
     }
     released => {
         PlotEvents.released();
+    }
+    double-tapped => {
+        PlotEvents.double-tapped(self.handle.name);
     }
 }

@@ -1,0 +1,83 @@
+// The touch area of a control a finger drags or taps (Knob, Slider, a plot's
+// Handle, a block of the rack): tells a tap from a drag, and finds double taps.
+//
+// Slint's own `double-clicked` wants both taps within 10px of each other: fine
+// for a mouse, too close for a finger. Once Slint takes a wider distance for
+// touch, `waiting`, `second`, `first-x`, `first-y`, `reach` and the timer can
+// give way to it.
+//
+// Its users answer the callbacks below, never `pointer-event` or `moved`:
+// theirs would replace the ones here.
+export component DragArea inherits TouchArea {
+    callback grabbed();             // finger down
+    callback drag-started();        // it went further than a tap does
+    callback dragged();             // each move while down: `dragging` says if it is a drag yet
+    callback let-go(bool);          // finger up (true: cancelled, as by a scroll)
+    callback double-tapped();       // before the `let-go` of the second tap
+    out property <bool> dragging: false;
+
+    // A finger always slides a little: less than this is still a tap
+    private property <length> slop: 10px;
+    // How far from the first tap the second one may land
+    private property <length> reach: 40px;
+    // The finger down can still make a tap
+    private property <bool> tap: false;
+    // Tapped once, waiting for the second tap
+    private property <bool> waiting: false;
+    private property <bool> second: false;
+    private property <length> first-x;
+    private property <length> first-y;
+
+    // The finger down did something else (a hold): letting go is not a tap
+    public function not-a-tap() {
+        root.tap = false;
+    }
+
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.cancel) {
+            root.tap = false;
+            root.waiting = false;
+            root.let-go(true);
+            root.dragging = false;
+        } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+            root.second = root.waiting && abs(self.mouse-x - root.first-x) < root.reach
+                && abs(self.mouse-y - root.first-y) < root.reach;
+            root.waiting = false;
+            root.first-x = self.mouse-x;
+            root.first-y = self.mouse-y;
+            root.tap = true;
+            root.dragging = false;
+            root.grabbed();
+        } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+            if (root.tap && root.second) {
+                root.double-tapped();
+            } else if (root.tap) {
+                root.waiting = true;
+            }
+            root.tap = false;
+            root.let-go(false);
+            root.dragging = false;
+        }
+    }
+    moved => {
+        if (!self.pressed) {
+            return;
+        }
+        if (!root.dragging && (abs(self.mouse-x - self.pressed-x) >= root.slop
+            || abs(self.mouse-y - self.pressed-y) >= root.slop)) {
+            root.tap = false;
+            root.dragging = true;
+            root.drag-started();
+        }
+        root.dragged();
+    }
+
+    // Time left for the second tap
+    Timer {
+        interval: 500ms;
+        running: root.waiting;
+        triggered => {
+            root.waiting = false;
+        }
+    }
+}

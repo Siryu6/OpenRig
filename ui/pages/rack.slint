@@ -3,6 +3,7 @@ import { PositionedNode, Connector, DropSlotView, ParameterInfo, Levels } from "
 import { LevelMeter } from "../components/level_meter.slint";
 import { BlockShape } from "../components/block_shape.slint";
 import { Button, Icon, Knob, Segmented, Slider, Stepper, Toggle, VDivider } from "../components/controls.slint";
+import { DragArea } from "../components/drag_area.slint";
 import { ParamFormat } from "plugin_editor.slint";
 
 // A list field of the knob strip (block settings, model): its name, what
@@ -169,8 +170,6 @@ export component PluginRack {
     private property <length> drag-dx;
     private property <length> drag-dy;
     private property <bool> drag-moved: false;
-    // A block is held: the canvas must not scroll under the finger
-    private property <bool> holding: false;
     private property <PositionedNode> dragged: root.positioned-nodes[max(0, min(root.positioned-nodes.length - 1, root.drag-index))];
     // Drop point in layout units
     private property <float> drop-x: root.dragged.x + root.cell-width / 2 + root.drag-dx / 1px;
@@ -229,8 +228,10 @@ export component PluginRack {
             flick := Flickable {
                 content-width: canvas-area.content-width;
                 content-height: canvas-area.content-height;
-                interactive: !root.holding && (canvas-area.content-width > canvas-area.width
-                    || canvas-area.content-height > canvas-area.height);
+                // Never turned off while a block is pressed: it would miss the
+                // release, and pan with the mouse although the button is up
+                interactive: canvas-area.content-width > canvas-area.width
+                    || canvas-area.content-height > canvas-area.height;
 
                 canvas := Rectangle {
                     width: canvas-area.content-width;
@@ -396,32 +397,29 @@ export component PluginRack {
                             }
                         }
 
-                        node-ta := TouchArea {
-                            pointer-event(event) => {
-                                if (event.kind == PointerEventKind.down) {
-                                    node-el.lifted = false;
-                                    root.holding = true;
-                                } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
-                                    root.holding = false;
-                                    if (root.drag-index == idx) {
-                                        if (event.kind == PointerEventKind.up) {
-                                            if (root.over-trash) {
-                                                root.remove-node-clicked(node.instance-id);
-                                                if (idx == root.selected-index) {
-                                                    root.selected-index = -1;
-                                                }
-                                            } else if (root.drag-moved) {
-                                                root.node-dropped(node.instance-id, root.drop-x, root.drop-y);
-                                            } else if (!node.is-split) {
-                                                // Held and released in place: bypass
-                                                root.node-long-pressed(node.instance-id);
+                        node-ta := DragArea {
+                            grabbed => {
+                                node-el.lifted = false;
+                            }
+                            let-go(cancelled) => {
+                                if (root.drag-index == idx) {
+                                    if (!cancelled) {
+                                        if (root.over-trash) {
+                                            root.remove-node-clicked(node.instance-id);
+                                            if (idx == root.selected-index) {
+                                                root.selected-index = -1;
                                             }
+                                        } else if (root.drag-moved) {
+                                            root.node-dropped(node.instance-id, root.drop-x, root.drop-y);
+                                        } else if (!node.is-split) {
+                                            // Held and released in place: bypass
+                                            root.node-long-pressed(node.instance-id);
                                         }
-                                        root.drag-index = -1;
                                     }
+                                    root.drag-index = -1;
                                 }
                             }
-                            moved => {
+                            dragged => {
                                 if (root.drag-index == idx) {
                                     root.drag-dx = self.mouse-x - self.pressed-x;
                                     root.drag-dy = self.mouse-y - self.pressed-y;
@@ -435,19 +433,20 @@ export component PluginRack {
                                     root.node-tapped(idx);
                                 }
                             }
-                            double-clicked => {
-                                if (!node-el.lifted) {
-                                    root.node-double-tapped(idx);
-                                }
+                            double-tapped => {
+                                root.node-double-tapped(idx);
                             }
                         }
 
-                        // Hold: lift the block, to move it (drag) or bypass it (release)
+                        // Hold: lift the block, to move it (drag) or bypass it (release).
+                        // The Flickable passes a press on after 100ms, and may turn it into
+                        // a scroll for 500ms: lift after that, so it cannot take the block back
                         Timer {
-                            interval: 350ms;
+                            interval: 420ms;
                             running: node-ta.pressed && !node-el.lifted;
                             triggered => {
                                 node-el.lifted = true;
+                                node-ta.not-a-tap();
                                 root.drag-dx = 0;
                                 root.drag-dy = 0;
                                 root.drag-moved = false;
@@ -545,6 +544,8 @@ export component PluginRack {
             y: root.height - self.height;
             height: root.strip-height;
             background: Theme.panel;
+            // A tap beside a control stays here instead of clearing the selection
+            TouchArea { }
 
             Rectangle {
                 y: 0;
@@ -827,6 +828,8 @@ export component PluginRack {
             y: root.height - self.height;
             height: root.panel-height;
             background: Theme.panel;
+            // A tap beside a control stays here instead of clearing the selection
+            TouchArea { }
 
             Rectangle {
                 y: 0;
@@ -911,6 +914,7 @@ export component PluginRack {
                     mix-slider := Slider {
                         width: 120px;
                         value: 1 - root.sel.mix-ratio;
+                        default-value: 0.5;
                         changed(v) => {
                             root.mix-ratio-changed(root.sel.instance-id, 1 - v);
                         }
@@ -1142,6 +1146,7 @@ export component PluginRack {
                     maximum: 1;
                     centered: true;
                     value: pan;
+                    default-value: 0;
                     // Snaps to the centre
                     changed(v) => {
                         if (i == 0) {

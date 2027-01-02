@@ -2,6 +2,7 @@ import { Features } from "../features.slint";
 import { Theme } from "../theme.slint";
 import { Encoder } from "../encoder.slint";
 import { Icon } from "icon.slint";
+import { DragArea } from "drag_area.slint";
 
 export { Icon }
 
@@ -350,6 +351,7 @@ export component Toggle inherits Rectangle {
 // ---------------------------------------------------------------------------
 // Horizontal slider (value in [minimum, maximum]). Controlled: shows the live
 // drag value while pressed, then `value` (owned by the parent / backend).
+// Double tap: back to `default-value`.
 // ---------------------------------------------------------------------------
 export component Slider inherits Rectangle {
     in property <bool> focused: false;
@@ -361,6 +363,7 @@ export component Slider inherits Rectangle {
     in property <float> minimum: 0.0;
     in property <float> maximum: 1.0;
     in property <bool> enabled: true;
+    in property <float> default-value: root.minimum;
     // Fill from the middle of the track (pan, balance) instead of its start
     in property <bool> centered: false;
     callback changed(float);
@@ -409,7 +412,7 @@ export component Slider inherits Rectangle {
         }
     }
 
-    ta := TouchArea {
+    ta := DragArea {
         enabled: root.enabled;
         function update(px: length) {
             let value = root.minimum + (root.maximum - root.minimum)
@@ -420,15 +423,15 @@ export component Slider inherits Rectangle {
                 root.changed(value);
             }
         }
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.down) {
-                self.update(self.mouse-x);
-            }
+        grabbed => {
+            root.live-value = root.value;
+            self.update(self.mouse-x);
         }
-        moved => {
-            if (self.pressed) {
-                self.update(self.mouse-x);
-            }
+        dragged => {
+            self.update(self.mouse-x);
+        }
+        double-tapped => {
+            root.changed(root.default-value);
         }
     }
 
@@ -478,8 +481,10 @@ export component Knob inherits Rectangle {
     // The value before the last change, for the A/B compare
     private property <float> previous: root.value;
     private property <bool> has-previous: false;
-    // The finger moved the knob: no double tap, no compare
+    // The finger down changed the value
     private property <bool> moved: false;
+    // The compare fired for the finger down
+    private property <bool> held: false;
 
     function set(v: float) {
         if (v != root.value) {
@@ -631,48 +636,56 @@ export component Knob inherits Rectangle {
     }
 
 
-    ta := TouchArea {
+    ta := DragArea {
         enabled: root.enabled;
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.down) {
-                root.live-value = root.value;
-                root.start-norm = root.norm;
-                root.start-y = self.mouse-y;
-                root.moved = false;
-            } else if (event.kind == PointerEventKind.up && root.moved) {
+        grabbed => {
+            root.live-value = root.value;
+            root.start-norm = root.norm;
+            root.moved = false;
+            root.held = false;
+        }
+        drag-started => {
+            // The value follows from here, without a jump
+            root.start-y = self.mouse-y;
+        }
+        dragged => {
+            if (!self.dragging) {
+                return;
+            }
+            // 160px of vertical travel = full range
+            root.pending = root.minimum + (root.maximum - root.minimum)
+                * max(0, min(1, root.start-norm + (root.start-y - self.mouse-y) / 160px));
+            if (root.integer) {
+                root.pending = round(root.pending);
+            }
+            if (root.pending != root.live-value) {
+                root.moved = true;
+                root.live-value = root.pending;
+                root.changed(root.pending);
+            }
+        }
+        let-go(cancelled) => {
+            if (root.moved) {
                 // The value before this drag
                 root.previous = root.minimum + (root.maximum - root.minimum) * root.start-norm;
                 root.has-previous = true;
             }
         }
-        moved => {
-            if (self.pressed) {
-                // 160px of vertical travel = full range
-                root.pending = root.minimum + (root.maximum - root.minimum)
-                    * max(0, min(1, root.start-norm + (root.start-y - self.mouse-y) / 160px));
-                if (root.integer) {
-                    root.pending = round(root.pending);
-                }
-                if (root.pending != root.live-value) {
-                    root.moved = true;
-                    root.live-value = root.pending;
-                    root.changed(root.pending);
-                }
-            }
-        }
-        double-clicked => {
-            if (!root.moved) {
-                root.set(root.default-value);
-            }
+        double-tapped => {
+            root.set(root.default-value);
         }
     }
 
     // Hold: A/B compare
     Timer {
         interval: 600ms;
-        running: ta.pressed && !root.moved && root.has-previous;
+        running: ta.pressed && !ta.dragging && !root.held && root.has-previous;
         triggered => {
-            root.moved = true;  // the release must not count as a tap
+            root.held = true;
+            ta.not-a-tap();
+            // Shown at once, and where a drag from here starts
+            root.live-value = root.previous;
+            root.start-norm = root.norm;
             root.set(root.previous);
         }
     }

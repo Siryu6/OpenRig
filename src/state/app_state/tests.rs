@@ -1606,6 +1606,36 @@ fn a_switch_is_no_longer_undone_once_the_new_preset_changes() {
 }
 
 #[test]
+fn a_new_chain_is_empty_and_what_it_replaced_comes_back() {
+    let (state, dir) = state();
+    let od = state.add_plugin(OD).unwrap();
+    let clean = state.save_preset("Clean".into()).unwrap();
+
+    // Nothing edited: nothing dropped, the preset is still saved
+    state.new_chain().unwrap();
+    assert_eq!(state.current_preset_id(), None);
+    assert!(state.chain().plugins().is_empty());
+    assert_eq!(state.dropped_edits(), None);
+    assert_eq!(state.list_presets().len(), 1);
+
+    // Edits to a preset come back, with the preset
+    state.load_preset(&clean).unwrap();
+    state.set_parameter(od, 0, 0.9).unwrap();
+    state.new_chain().unwrap();
+    assert_eq!(state.dropped_edits().as_deref(), Some("Clean"));
+    assert!(state.undo_switch().unwrap());
+    assert_eq!(state.current_preset_id(), Some(clean));
+    assert_eq!(state.chain().parameters(od).first(), Some(&0.9));
+
+    // Not once the new chain has a block: undoing would drop it
+    state.new_chain().unwrap();
+    state.add_plugin(DELAY).unwrap();
+    assert_eq!(state.dropped_edits(), None);
+    assert!(!state.undo_switch().unwrap());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_chain_never_saved_comes_back_unsaved() {
     let (state, dir) = state();
     let clean = state.save_preset("Clean".into()).unwrap();

@@ -108,6 +108,8 @@ What OpenRig does, in more technical detail than the
   800 × 480 a plain panel's bar still hides or shows it).
   The filter classes of LV2 (low-pass, high-pass, band-pass, comb,
   all-pass) count as filters in the browser and the views.
+  A double tap on a handle puts back the defaults of the controls it drags;
+  on an EQ band with a switch of its own, it switches the band instead.
   A drive or a filter shows its tone: its small-signal frequency response, measured
   on an instance of its own at the current settings (a quiet click after a
   short silence, on the chain builder thread) and drawn again when a
@@ -359,7 +361,7 @@ What OpenRig does, in more technical detail than the
   goes by pages (arrows on the right) when it does not fit the screen. Arrange, in the
   editor, sets the order of a plugin's controls and which ones the knob
   strip shows, for every instance of the plugin (Reset goes back to the
-  plugin's order). Hold (0.35 s) and
+  plugin's order). Hold (about half a second) and
   release in place to bypass, hold and drag to move a block anywhere,
   including into a split branch. A quick swipe scrolls the rack.
 - **Real-time safe audio**: chains are built off the audio thread and swapped
@@ -392,6 +394,7 @@ What OpenRig does, in more technical detail than the
   Save buttons (Presets page, Live page, and the top bar of the Rack and the
   block editor) and as a dot by the scene name. Loading another preset never
   asks: unsaved edits are dropped with a toast whose Undo brings them back.
+  Clear, on the Presets page, starts an empty chain the same way.
   Scenes are renamed, moved
   (the ones in between shift), copied and cleared from the Live page
   (Edit in Scenes mode); switches and MIDI follow the slots. A setlist maps footswitch

@@ -24,6 +24,14 @@ pub(crate) fn setup(app: &App, state: &Arc<AppState>) {
     on!(app, state, on_load_preset, |app, state, preset_id| {
         load_preset(&app, state, &preset_id);
     });
+    on!(app, state, on_new_chain, |app, state| {
+        if report(&app, state.new_chain()).is_some() {
+            app.set_selected_instance_id(-1);
+            refresh_chain(&app, state);
+            refresh_presets(&app, state);
+            tell_dropped_edits(&app, state);
+        }
+    });
     on!(app, state, on_delete_preset, |app, state, preset_id| {
         report(&app, state.delete_preset(&preset_id));
         refresh_presets(&app, state);
